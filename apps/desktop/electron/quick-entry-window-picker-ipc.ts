@@ -21,7 +21,9 @@ export function installQuickEntryWindowPicker(
   const picker = createQuickEntryWindowPicker({
     capture: createScreenshotCapture({
       getSources: options => desktopCapturer.getSources(options),
-      hasScreenPermission
+      hasScreenPermission,
+      // Every open window is rendered at this size; 2048 serves a vision model and the 96px preview.
+      maxEdge: 2048
     }),
     enumerate: async () => {
       if (!hasScreenPermission()) {

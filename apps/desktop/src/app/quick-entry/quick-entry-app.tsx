@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { I18nProvider, normalizeLocale, type Translations, useI18n } from '@/i18n'
 import { getRuntimeI18nLocale } from '@/i18n/runtime'
 import { isImeComposing, isSubmitEnter } from '@/lib/ime'
@@ -17,14 +18,6 @@ import {
 } from '@/store/quick-entry'
 
 import { QUICK_ENTRY_SMALL_BUTTON_STYLE, QuickEntryWindowPicker } from './quick-entry-window-picker'
-
-// Native select popups do not reliably inherit the closed control's colors.
-// Paint both sides of the contrast pair on every option so Chromium cannot
-// combine a dark-theme foreground with an OS-provided light popup surface.
-const QUICK_TARGET_OPTION_STYLE = {
-  backgroundColor: 'var(--ui-bg-elevated, var(--background))',
-  color: 'var(--ui-text-primary, var(--foreground))'
-}
 
 /**
  * The Quick Entry composer — the whole renderer surface of the global-hotkey
@@ -273,45 +266,48 @@ function QuickComposer() {
           >
             {copy.sendTo}
           </label>
-          <select
-            aria-label={copy.targetSession}
+          {/* An in-window list: on Windows a native select popup is a separate OS popup
+              that fights this window's hide-on-blur and its theme. Item-aligned may grow to
+              148 of the 168px window (popper gets ~75px, ~3 rows), and the scrollbar Radix hides
+              (unlayered, hence the `!`) is shown so the rest of the list reads as reachable. */}
+          <Select
             disabled={!state.connected || state.window !== null || state.submitting || state.unknownSubmitId !== null}
-            id="quick-entry-target"
-            onChange={event => dispatch({ target: event.target.value, type: 'target' })}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && !isImeComposing(event)) {
-                event.preventDefault()
-                dispatch({ type: 'dismiss' })
-              }
-            }}
-            style={{
-              background: 'transparent',
-              border: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.35))',
-              borderRadius: 6,
-              color: 'var(--foreground, #eee)',
-              fontSize: 11,
-              maxWidth: 320,
-              padding: '2px 6px'
-            }}
+            onValueChange={target => dispatch({ target, type: 'target' })}
             value={state.target}
           >
-            <option style={QUICK_TARGET_OPTION_STYLE} value={QUICK_TARGET_CURRENT}>
-              {copy.currentChat}
-            </option>
-            <option style={QUICK_TARGET_OPTION_STYLE} value={QUICK_TARGET_NEW}>
-              {copy.newSession}
-            </option>
-            {!quickTargetAvailable(state.target, state.sessions) && (
-              <option disabled style={QUICK_TARGET_OPTION_STYLE} value={state.target}>
-                {state.target}
-              </option>
-            )}
-            {state.sessions.map(session => (
-              <option key={session.id} style={QUICK_TARGET_OPTION_STYLE} value={session.id}>
-                {session.title}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={copy.targetSession}
+              className="w-auto"
+              id="quick-entry-target"
+              onKeyDown={event => {
+                if (event.key === 'Escape' && !isImeComposing(event)) {
+                  event.preventDefault()
+                  dispatch({ type: 'dismiss' })
+                }
+              }}
+              size="xs"
+              style={{ maxWidth: 320 }}
+            >
+              <SelectValue className="truncate" />
+            </SelectTrigger>
+            <SelectContent
+              className="[&_[data-radix-select-viewport]]:[scrollbar-color:color-mix(in_srgb,var(--dt-scrollbar-thumb)_40%,transparent)_transparent] [&_[data-radix-select-viewport]]:[scrollbar-width:thin]!"
+              position="item-aligned"
+            >
+              <SelectItem value={QUICK_TARGET_CURRENT}>{copy.currentChat}</SelectItem>
+              <SelectItem value={QUICK_TARGET_NEW}>{copy.newSession}</SelectItem>
+              {!quickTargetAvailable(state.target, state.sessions) && (
+                <SelectItem disabled value={state.target}>
+                  {state.target}
+                </SelectItem>
+              )}
+              {state.sessions.map(session => (
+                <SelectItem key={session.id} value={session.id}>
+                  {session.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <span style={{ flex: 1 }} />
           {state.window ? (
             <span

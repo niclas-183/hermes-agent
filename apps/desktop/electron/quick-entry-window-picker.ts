@@ -102,6 +102,7 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
 
   // OS window IDs can be recycled between listing and capture (even on X11).
   // Re-check both sides of the asynchronous thumbnail read, before exposing pixels.
+  // Not the title: browsers and terminals retitle live, and id + owner already pin the window.
   const validate = async (expected: EnumeratedWindow): Promise<'screen-permission' | 'unavailable' | null> => {
     const windows = await deps.enumerate()
 
@@ -116,7 +117,6 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       current.pid === expected.pid &&
       current.x11ParentId === expected.x11ParentId &&
       current.app === expected.app &&
-      current.title === expected.title &&
       current.bounds.width > 0 &&
       current.bounds.height > 0
       ? null
