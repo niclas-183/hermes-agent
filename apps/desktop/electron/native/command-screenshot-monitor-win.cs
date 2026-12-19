@@ -132,9 +132,11 @@ internal sealed class CommandScreenshotWindow : NativeWindow, IDisposable
         int flags = (ushort)Marshal.ReadInt16(data, 2);
         int key = (ushort)Marshal.ReadInt16(data, 6);
         bool extended = (flags & 2) != 0;
-        // AltGr's synthetic Left Ctrl carries scan code 0x21D.
-        bool synthetic = key == 0x11 && !extended && (makeCode & 0x200) != 0;
-        if (key == 0x11) key = extended ? 0xA3 : 0xA2;
+        // AltGr's synthetic Ctrl: a real Ctrl key always has scan code 0x1D, but
+        // the AltGr half arrives as 0x21D, or (seen on de-DE) with Right Alt's
+        // scan code 0x38 plus the E0 flag, which would otherwise read as Right Ctrl.
+        bool synthetic = key == 0x11 && (makeCode & 0xFF) != 0x1D;
+        if (key == 0x11) key = extended && !synthetic ? 0xA3 : 0xA2;
         if (key == 0x12) key = extended ? 0xA5 : 0xA4;
         if (key == 0x10) key = makeCode == 0x36 ? 0xA1 : 0xA0;
         if (key < 8 || key >= 255) return;
