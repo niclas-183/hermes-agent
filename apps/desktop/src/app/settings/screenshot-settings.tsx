@@ -3,9 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 import { Loader } from '@/components/ui/loader'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useI18n } from '@/i18n'
+import { isWindowsPlatform } from '@/lib/platform'
 
-import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
+import type { ScreenshotChord, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { ListRow, ToggleRow } from './primitives'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
@@ -102,6 +104,33 @@ export function ScreenshotSettings() {
     }
   }
 
+  const chooseChord = async (chord: ScreenshotChord) => {
+    if (chord === status?.chord) {
+      return
+    }
+
+    const id = ++requestId.current
+    const version = statusVersion.current
+    setBusy(true)
+    setError(null)
+
+    try {
+      const next = await api.setChord(chord)
+
+      if (id === requestId.current && version === statusVersion.current) {
+        setStatus(next)
+      }
+    } catch {
+      if (id === requestId.current) {
+        setError('saveFailed')
+      }
+    } finally {
+      if (id === requestId.current) {
+        setBusy(false)
+      }
+    }
+  }
+
   const descriptions: Record<ScreenshotStatus['state'], string> = {
     disabled: s.disabled,
     starting: s.starting,
@@ -121,12 +150,30 @@ export function ScreenshotSettings() {
     <>
       <ToggleRow
         checked={status?.enabled ?? false}
-        description={s.enabledDesc}
+        description={isWindowsPlatform() ? s.enabledDescWindows : s.enabledDesc}
         disabled={!status || busy}
         id={settingElementId(SETTING_IDS.keybinds.screenshot)}
         label={s.enabledTitle}
         onChange={enabled => void refresh(enabled)}
       />
+      {status?.chord && (
+        <ListRow
+          action={
+            <SegmentedControl
+              disabled={busy}
+              onChange={chord => void chooseChord(chord)}
+              options={[
+                { id: 'alt', label: s.chordAlt },
+                { id: 'ctrl', label: s.chordCtrl }
+              ]}
+              sizing="content"
+              value={status.chord}
+            />
+          }
+          description={s.chordDesc}
+          title={s.chordTitle}
+        />
+      )}
       {showStatus && (
         <ListRow
           action={

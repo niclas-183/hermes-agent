@@ -1461,6 +1461,12 @@ export const zhOverrides = {
       enabledTitle: '截图快捷键',
       enabledDesc:
         '在任意应用中同时按下左右两个 Command 键，即可截取最前面的窗口并附加到当前 Hermes 草稿。绝不会自动发送。默认关闭，仅适用于这台 Mac。窗口可能包含敏感内容，请在发送前检查附件。',
+      enabledDescWindows:
+        '在任意应用中同时按下左右两个 Alt 键（或左右两个 Ctrl 键，见下文），即可截取最前面的窗口并附加到当前 Hermes 草稿。绝不会自动发送。默认关闭，仅适用于这台电脑。窗口可能包含敏感内容，请在发送前检查附件。以管理员身份运行的应用位于前台时，快捷键无法检测按键。',
+      chordTitle: '快捷键按键',
+      chordDesc: '要同时按下的按键组合。如果左右两个 Alt 键会在你的应用中打开菜单，请选择 Ctrl。',
+      chordAlt: '左右两个 Alt 键',
+      chordCtrl: '左右两个 Ctrl 键',
       statusTitle: '截图快捷键状态',
       checking: '正在检查截图快捷键…',
       disabled: '截图快捷键已关闭。',

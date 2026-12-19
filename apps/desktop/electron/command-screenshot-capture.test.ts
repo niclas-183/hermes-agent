@@ -33,6 +33,24 @@ describe('Command screenshot capture', () => {
     expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
   })
 
+  it('captures at window size when the helper already reports physical pixels, bounded by 4096', async () => {
+    const image = { isEmpty: () => false, toPNG: () => png }
+    const sources = vi.fn(async () => [{ id: 'window:42:0', thumbnail: image }])
+    const physical = createScreenshotCapture({ getSources: sources, hasScreenPermission: () => true, maxScale: 1 })
+    const retina = createScreenshotCapture({ getSources: sources, hasScreenPermission: () => true })
+    const size = (call: number) =>
+      (sources.mock.calls[call] as unknown as [{ thumbnailSize: unknown }])[0].thumbnailSize
+
+    expect(await physical.take(7, physical.request(7, window)!)).toEqual({ ok: true, png })
+    expect(size(0)).toEqual({ width: 1200, height: 800 })
+    await physical.take(7, physical.request(7, { windowId: 42, width: 8192, height: 4096 })!)
+    expect(size(1)).toEqual({ width: 4096, height: 2048 })
+    await retina.take(7, retina.request(7, window)!)
+    expect(size(2)).toEqual({ width: 2400, height: 1600 })
+    await retina.take(7, retina.request(7, { windowId: 42, width: 4096, height: 1024 })!)
+    expect(size(3)).toEqual({ width: 4096, height: 1024 })
+  })
+
   it('drops denied, expired, concurrent and disabled captures without leaking a late image', async () => {
     const { capture, sources, permission } = setup()
     permission.mockReturnValue(false)

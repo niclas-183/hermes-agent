@@ -29,6 +29,7 @@ function installBridge() {
   const api = {
     getSettings: vi.fn<() => Promise<ScreenshotStatus>>(),
     setEnabled: vi.fn<(enabled: boolean) => Promise<ScreenshotStatus>>(),
+    setChord: vi.fn<(chord: 'alt' | 'ctrl') => Promise<ScreenshotStatus>>(),
     openPermissionSettings: vi.fn<(kind: 'input' | 'screen') => Promise<void>>().mockResolvedValue(undefined),
     onStatus: vi.fn((callback: (status: ScreenshotStatus) => void) => {
       onStatus = callback
@@ -155,5 +156,53 @@ describe('ScreenshotSettings', () => {
     vi.stubGlobal('hermesDesktop', {})
     const unsupported = render(<ScreenshotSettings />)
     expect(unsupported.container.childElementCount).toBe(0)
+  })
+
+  it('shows Windows copy and offers the chord only when main reports one', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+
+    try {
+      const { api, emit } = installBridge()
+      api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready' })
+      render(<ScreenshotSettings />)
+      expect(await screen.findByText(copy.ready)).toBeTruthy()
+      expect(screen.getByText(copy.enabledDescWindows)).toBeTruthy()
+      expect(screen.queryByText(copy.enabledDesc)).toBeNull()
+      expect(screen.queryByText(copy.chordTitle)).toBeNull()
+
+      await act(async () => emit({ enabled: true, state: 'ready', chord: 'alt' }))
+      const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+      expect(screen.getByText(copy.chordTitle)).toBeTruthy()
+      expect(pressed(copy.chordAlt)).toBe('true')
+      api.setChord.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'ctrl' })
+      await click(screen.getByRole('button', { name: copy.chordCtrl }))
+      expect(api.setChord).toHaveBeenCalledExactlyOnceWith('ctrl')
+      expect(pressed(copy.chordCtrl)).toBe('true')
+      expect(api.setEnabled).not.toHaveBeenCalled()
+
+      // An unconfirmed write keeps the last confirmed chord and says so.
+      api.setChord.mockRejectedValueOnce(new Error('Unconfirmed write'))
+      await click(screen.getByRole('button', { name: copy.chordAlt }))
+      expect(api.setChord).toHaveBeenLastCalledWith('alt')
+      expect(screen.getByText(copy.saveFailed)).toBeTruthy()
+      expect(pressed(copy.chordCtrl)).toBe('true')
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
+  it('keeps the macOS copy off Windows', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+
+    try {
+      const { api } = installBridge()
+      api.getSettings.mockResolvedValueOnce({ enabled: false, state: 'disabled' })
+      render(<ScreenshotSettings />)
+      expect(await screen.findByText(copy.enabledDesc)).toBeTruthy()
+      expect(screen.queryByText(copy.enabledDescWindows)).toBeNull()
+      expect(screen.queryByText(copy.chordTitle)).toBeNull()
+    } finally {
+      platform.mockRestore()
+    }
   })
 })

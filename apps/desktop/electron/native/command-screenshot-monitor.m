@@ -75,7 +75,7 @@ static NSDictionary *CommandCaptureWindow(NSArray *windows, pid_t frontmostPID) 
         || !isfinite(rect.size.width) || !isfinite(rect.size.height)
         || rect.size.width <= 0 || rect.size.height <= 0) continue;
     return @{ @"type": @"capture", @"windowId": wid,
-      @"width": @(rect.size.width), @"height": @(rect.size.height) };
+      @"width": @(rect.size.width), @"height": @(rect.size.height), @"pid": @(frontmostPID) };
   }
   return nil;
 }

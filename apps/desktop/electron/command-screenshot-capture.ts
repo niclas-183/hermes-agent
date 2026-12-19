@@ -9,6 +9,8 @@ interface ScreenshotSource {
 
 interface CaptureDependencies {
   hasScreenPermission(): boolean
+  /** Upper bound on thumbnail scale; 1 when the helper already reports physical pixels. */
+  maxScale?: number
   getSources(options: {
     types: ['window']
     thumbnailSize: { width: number; height: number }
@@ -17,7 +19,7 @@ interface CaptureDependencies {
 }
 
 /** A physical gesture grants one renderer one capture, not an arbitrary capture IPC. */
-export function createScreenshotCapture({ getSources, hasScreenPermission }: CaptureDependencies) {
+export function createScreenshotCapture({ getSources, hasScreenPermission, maxScale = 2 }: CaptureDependencies) {
   let pending: { id: string; owner: number; window: ScreenshotWindow; expires: number } | null = null
   let generation = 0
   let busy = false
@@ -61,7 +63,7 @@ export function createScreenshotCapture({ getSources, hasScreenPermission }: Cap
       try {
         // Retina detail, bounded for very large windows. No display fallback:
         // sharing the desktop would expose content the gesture did not select.
-        const scale = Math.min(2, 4096 / Math.max(window.width, window.height))
+        const scale = Math.min(maxScale, 4096 / Math.max(window.width, window.height))
 
         const sources = await getSources({
           types: ['window'],

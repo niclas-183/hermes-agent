@@ -1128,6 +1128,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     screenshot: {
       enabledTitle: string
       enabledDesc: string
+      enabledDescWindows: string
+      chordTitle: string
+      chordDesc: string
+      chordAlt: string
+      chordCtrl: string
       statusTitle: string
       checking: string
       disabled: string

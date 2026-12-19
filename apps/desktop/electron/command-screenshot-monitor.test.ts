@@ -124,3 +124,49 @@ test('stopping from the starting callback cancels the child before it can become
   child.emit('close', 0, null)
   assert.deepEqual(statuses, [{ type: 'starting' }, { type: 'stopped' }])
 })
+
+test('runs the unpacked Windows helper and keeps only a valid chord and owner pid', () => {
+  const child = new FakeChild()
+  const spawn = vi.fn((_command: string, _args: string[], _options: SpawnOptions) => child)
+  const captures: CommandScreenshotCapture[] = []
+  const statuses: CommandScreenshotStatus[] = []
+  const appPath = 'C:\\Program Files\\Hermes\\resources\\app.asar'
+  const helper = 'C:\\Program Files\\Hermes\\resources\\app.asar.unpacked\\dist\\native\\command-screenshot-monitor.exe'
+
+  assert.equal(resolveCommandScreenshotMonitorPath(appPath, 'win32'), helper)
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath, spawn })
+  monitor.start(
+    value => captures.push(value),
+    value => statuses.push(value),
+    true
+  )
+  assert.equal(spawn.mock.calls[0]?.[0], helper)
+  child.stdout.write('{"type":"ready"}\n')
+  child.stdout.write('{"type":"capture","chord":"shift","windowId":2,"width":100,"height":200,"pid":7}\n')
+  child.stdout.write('{"type":"capture","chord":"alt","windowId":2,"width":100,"height":200,"pid":0}\n')
+  child.stdout.write('{"type":"capture","chord":"alt","windowId":2,"width":100,"height":200,"pid":1.5}\n')
+  child.stdout.write('{"type":"capture","chord":"ctrl","windowId":2,"width":100,"height":200,"pid":4294967296}\n')
+  child.stdout.write('{"type":"capture","chord":"alt","windowId":3,"width":100,"height":200,"pid":"7"}\n')
+  child.stdout.write('{"type":"capture","chord":"alt","windowId":4,"width":100,"height":200,"pid":7,"title":"x"}\n')
+  child.stdout.write('{"type":"capture","chord":"ctrl","windowId":5,"width":10,"height":20,"pid":4294967295}\n')
+  child.stdout.write('{"type":"capture","windowId":6,"width":10,"height":20}\n')
+  assert.deepEqual(captures, [
+    { type: 'capture', chord: 'alt', windowId: 4, width: 100, height: 200, pid: 7 },
+    { type: 'capture', chord: 'ctrl', windowId: 5, width: 10, height: 20, pid: 4294967295 },
+    { type: 'capture', windowId: 6, width: 10, height: 20 }
+  ])
+  assert.deepEqual(statuses, [{ type: 'starting' }, { type: 'ready' }])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test('reports the gesture unavailable on platforms without a helper', () => {
+  const spawn = vi.fn()
+  const statuses: CommandScreenshotStatus[] = []
+  new CommandScreenshotMonitor({ platform: 'linux', spawn }).start(
+    () => assert.fail('unsupported platform delivered a capture'),
+    value => statuses.push(value)
+  )
+  assert.equal(spawn.mock.calls.length, 0)
+  assert.deepEqual(statuses, [{ type: 'error', code: 'unavailable' }])
+})

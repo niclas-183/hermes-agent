@@ -1761,6 +1761,13 @@ export const frOverrides = {
       enabledTitle: "Raccourci de capture d'écran",
       enabledDesc:
         "Appuyez simultanément sur les deux touches Commande depuis n'importe quelle application pour capturer sa fenêtre au premier plan et la joindre au brouillon Hermes actuel. Rien n'est envoyé automatiquement. Désactivé par défaut et limité à ce Mac. Le contenu peut être sensible : vérifiez la pièce jointe avant l'envoi.",
+      enabledDescWindows:
+        "Appuyez simultanément sur les deux touches Alt (ou les deux touches Ctrl, voir ci-dessous) depuis n'importe quelle application pour capturer sa fenêtre au premier plan et la joindre au brouillon Hermes actuel. Rien n'est envoyé automatiquement. Désactivé par défaut et limité à ce PC. Le contenu peut être sensible : vérifiez la pièce jointe avant l'envoi. Le raccourci ne détecte aucune touche tant qu'une application exécutée en tant qu'administrateur est au premier plan.",
+      chordTitle: 'Touches du raccourci',
+      chordDesc:
+        'La paire de touches à presser simultanément. Choisissez Ctrl si les deux touches Alt ouvrent des menus dans vos applications.',
+      chordAlt: 'Les deux touches Alt',
+      chordCtrl: 'Les deux touches Ctrl',
       statusTitle: "État du raccourci de capture d'écran",
       checking: "Vérification du raccourci de capture d'écran…",
       disabled: "Le raccourci de capture d'écran est désactivé.",

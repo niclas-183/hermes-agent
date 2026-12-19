@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Build-time only: the shipped app never needs clang or Xcode tools.
+// Build-time only: the shipped app never needs clang, Xcode tools or a .NET SDK.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { retryHeld } from '../../../scripts/build/frontend-common.mjs'
+import { resolveWindowsFrameworkCompiler } from './build-hud-modifier-monitor.mjs'
 import { macosSysroot, xcrunClangArgv } from './macos-sysroot.mjs'
 
 const script = fileURLToPath(import.meta.url)
@@ -17,6 +19,7 @@ export function buildCommandScreenshotMonitor({
   platform = process.platform,
   sysroot,
 } = {}) {
+  if (platform === 'win32') return buildWindows({ source, distDir })
   if (platform !== 'darwin') return null
   const output = resolve(distDir, 'native/command-screenshot-monitor')
   // ld64 signs the Mach-O ad hoc with its output FILE NAME as the identifier, so a pid-suffixed
@@ -38,6 +41,30 @@ export function buildCommandScreenshotMonitor({
     renameSync(staging, output)
     // electron-builder signs this Mach-O with the app; dist/** is already asarUnpack.
     console.log(`built ${output} (arm64 + x86_64)`)
+    return output
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true })
+  }
+}
+
+// Windows' in-box .NET Framework compiler, the same flags as the HUD helper. A
+// cross-host Windows package is refused by the HUD builder, so skip it here.
+function buildWindows({ source, distDir }) {
+  if (process.platform !== 'win32') return null
+  const output = resolve(distDir, 'native/command-screenshot-monitor.exe')
+  const stagingDir = `${output}.${process.pid}.tmp`
+  const staging = join(stagingDir, basename(output))
+  const nativeSource = name => resolve(source, 'apps/desktop/electron/native', name)
+  mkdirSync(stagingDir, { recursive: true })
+  try {
+    execFileSync(resolveWindowsFrameworkCompiler(), [
+      '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/warnaserror+',
+      '/reference:System.Windows.Forms.dll', `/out:${staging}`,
+      nativeSource('command-screenshot-monitor-win.cs'), nativeSource('command-screenshot-gesture.cs'),
+    ], { stdio: 'inherit', timeout: 120_000 })
+    // A scanner opens the exe the compiler just wrote; wait it out like publication does.
+    retryHeld(() => renameSync(staging, output))
+    console.log(`built ${output}`)
     return output
   } finally {
     rmSync(stagingDir, { recursive: true, force: true })
