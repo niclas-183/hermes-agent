@@ -6,19 +6,23 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor } from './command-screenshot-monitor'
-import type { ScreenshotStatus } from './command-screenshot-types'
+import type { ScreenshotChord, ScreenshotStatus } from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
 
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string }): () => void {
-  if (process.platform !== 'darwin') {
+  const mac = process.platform === 'darwin'
+  const windows = process.platform === 'win32'
+
+  if (!mac && !windows) {
     return () => undefined
   }
 
   const configPath = path.join(app.getPath('userData'), 'screenshot.json')
   const expectedUrl = new URL(rendererUrl)
   const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath() })
-  const hasScreenPermission = () => systemPreferences.getMediaAccessStatus('screen') === 'granted'
+  // Windows has no screen-capture consent gate for desktopCapturer.
+  const hasScreenPermission = () => !mac || systemPreferences.getMediaAccessStatus('screen') === 'granted'
 
   const capture = createScreenshotCapture({
     hasScreenPermission,
@@ -28,14 +32,23 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
   const recipients = new Map<number, () => void>()
   let lastRecipient: BrowserWindow | null = null
   let enabled = false
+  let chord: ScreenshotChord = 'alt'
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
   let generation = 0
 
   try {
-    enabled = JSON.parse(readFileSync(configPath, 'utf8')).enabled === true
+    const saved = JSON.parse(readFileSync(configPath, 'utf8'))
+    enabled = saved.enabled === true
+    chord = saved.chord === 'ctrl' ? 'ctrl' : 'alt'
   } catch {
     // Missing or malformed device preference must never opt the user in.
+  }
+
+  const save = (next: { enabled: boolean; chord: ScreenshotChord }) => {
+    mkdirSync(path.dirname(configPath), { recursive: true })
+    writeFileSync(`${configPath}.tmp`, JSON.stringify(next), { mode: 0o600 })
+    renameSync(`${configPath}.tmp`, configPath)
   }
 
   const status = (): ScreenshotStatus => ({
@@ -44,7 +57,8 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
       ? 'disabled'
       : monitorState === 'ready' && !hasScreenPermission()
         ? 'screen-permission'
-        : monitorState
+        : monitorState,
+    ...(windows ? { chord } : {})
   })
 
   const trustedWindow = (event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null => {
@@ -76,6 +90,13 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     monitor.start(
       window => {
         if (disposed || !enabled || current !== generation) {
+          return
+        }
+
+        // Hermes's own window is never a capture target; on Windows the helper
+        // reports both chords and the setting picks one without a restart. A
+        // Windows capture without a pid cannot prove it is not Hermes's own.
+        if (window.pid === process.pid || (windows && (window.pid === undefined || window.chord !== chord))) {
           return
         }
 
@@ -176,9 +197,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     }
 
     // Persist first: a failed authoritative write must not leave a live monitor.
-    mkdirSync(path.dirname(configPath), { recursive: true })
-    writeFileSync(`${configPath}.tmp`, JSON.stringify({ enabled: value }), { mode: 0o600 })
-    renameSync(`${configPath}.tmp`, configPath)
+    save({ enabled: value, chord })
     enabled = value
     generation += 1
     capture.clear()
@@ -187,7 +206,7 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     if (enabled) {
       start(true)
 
-      if (!hasScreenPermission()) {
+      if (mac && !hasScreenPermission()) {
         // Zero-size thumbnails skip content capture and may never request TCC
         // consent. Request the smallest thumbnail only on explicit opt-in;
         // discard it rather than retaining or attaching permission-probe pixels.
@@ -203,6 +222,18 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
 
     return status()
   })
+  handle('settings:chord', (_event, value) => {
+    if (value !== 'alt' && value !== 'ctrl') {
+      throw new Error('Screenshot chord must be alt or ctrl')
+    }
+
+    // The helper reports both chords; main filters, so no restart is needed.
+    save({ enabled, chord: value })
+    chord = value
+    publish()
+
+    return status()
+  })
   handle('capture', async (event, requestId) => {
     const result = await capture.take(event.sender.id, requestId)
 
@@ -213,6 +244,10 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
     return result
   })
   handle('permission', async (_event, kind) => {
+    if (!mac) {
+      throw new Error('Screenshot permissions are macOS-only')
+    }
+
     const pane = kind === 'input' ? 'Privacy_ListenEvent' : kind === 'screen' ? 'Privacy_ScreenCapture' : null
 
     if (!pane) {

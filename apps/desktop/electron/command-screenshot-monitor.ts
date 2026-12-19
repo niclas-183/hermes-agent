@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { ScreenshotWindow } from './command-screenshot-types'
@@ -16,10 +16,13 @@ interface MonitorOptions extends NativeGestureOptions {
 }
 
 export function resolveCommandScreenshotMonitorPath(
-  appPath = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  appPath = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+  platform: NodeJS.Platform = process.platform
 ): string {
+  const file = `dist/native/command-screenshot-monitor${platform === 'win32' ? '.exe' : ''}`
+
   // Executables cannot run inside ASAR. dist/** is already explicitly unpacked.
-  return resolve(appPath, 'dist/native/command-screenshot-monitor').replace(/\.asar(?=[/\\])/g, '.asar.unpacked')
+  return (platform === 'win32' ? win32.resolve : resolve)(appPath, file).replace(/\.asar(?=[/\\])/g, '.asar.unpacked')
 }
 
 function parseCapture(message: Record<string, unknown>): CommandScreenshotCapture | null {
@@ -44,7 +47,24 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     return null
   }
 
-  return { type: 'capture', windowId, width, height }
+  const { chord, pid } = message
+
+  if (chord !== undefined && chord !== 'alt' && chord !== 'ctrl') {
+    return null
+  }
+
+  if (pid !== undefined && (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff)) {
+    return null
+  }
+
+  return {
+    type: 'capture',
+    windowId,
+    width,
+    height,
+    ...(chord === undefined ? {} : { chord }),
+    ...(pid === undefined ? {} : { pid })
+  }
 }
 
 /** Own one passive native monitor. Call stop() before app quit or disabling the gesture. */
@@ -54,12 +74,12 @@ export class CommandScreenshotMonitor {
   constructor(private readonly options: MonitorOptions = {}) {
     this.monitor = new NativeGestureMonitor({
       ...options,
-      path: resolveCommandScreenshotMonitorPath(options.appPath),
+      path: resolveCommandScreenshotMonitorPath(options.appPath, options.platform),
       parseGesture: parseCapture
     })
   }
 
-  /** Only explicit user intent may pass requestPermission=true (opens the macOS prompt). */
+  /** Only explicit user intent may pass requestPermission=true (opens the macOS prompt; Windows ignores it). */
   start(
     onCapture: (capture: CommandScreenshotCapture) => void,
     onStatus: (status: CommandScreenshotStatus) => void,
@@ -67,7 +87,9 @@ export class CommandScreenshotMonitor {
   ): void {
     this.stop()
 
-    if ((this.options.platform ?? process.platform) !== 'darwin') {
+    const platform = this.options.platform ?? process.platform
+
+    if (platform !== 'darwin' && platform !== 'win32') {
       onStatus({ type: 'error', code: 'unavailable' })
 
       return

@@ -950,6 +950,12 @@ export const zhHantSettings = {
       enabledTitle: '螢幕截圖快速鍵',
       enabledDesc:
         '在任何應用程式中同時按下左右兩個 Command 鍵，即可擷取最前方的視窗並附加到目前的 Hermes 草稿。絕不會自動傳送。預設關閉，僅適用於這台 Mac。視窗可能包含敏感內容，請在傳送前檢查附件。',
+      enabledDescWindows:
+        '在任何應用程式中同時按下左右兩個 Alt 鍵（或左右兩個 Ctrl 鍵，見下方），即可擷取最前方的視窗並附加到目前的 Hermes 草稿。絕不會自動傳送。預設關閉，僅適用於這台電腦。視窗可能包含敏感內容，請在傳送前檢查附件。以系統管理員身分執行的應用程式位於前景時，快速鍵無法偵測按鍵。',
+      chordTitle: '快速鍵按鍵',
+      chordDesc: '要同時按下的按鍵組合。如果左右兩個 Alt 鍵會在您的應用程式中開啟選單，請選擇 Ctrl。',
+      chordAlt: '左右兩個 Alt 鍵',
+      chordCtrl: '左右兩個 Ctrl 鍵',
       statusTitle: '螢幕截圖快速鍵狀態',
       checking: '正在檢查螢幕截圖快速鍵…',
       disabled: '螢幕截圖快速鍵已關閉。',

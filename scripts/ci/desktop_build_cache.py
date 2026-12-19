@@ -40,6 +40,8 @@ _INPUT_FILES = (
     "apps/desktop/scripts/build-command-screenshot-monitor.mjs",
     "apps/desktop/scripts/build-hud-modifier-monitor.mjs",
     "apps/desktop/electron/native/command-screenshot-monitor.m",
+    "apps/desktop/electron/native/command-screenshot-monitor-win.cs",
+    "apps/desktop/electron/native/command-screenshot-gesture.cs",
     "apps/desktop/electron/native/hud-modifier-gesture.h",
     "apps/desktop/electron/native/hud-modifier-gesture.cs",
     "apps/desktop/electron/native/hud-modifier-monitor.m",

@@ -1332,6 +1332,12 @@ export const en: Translations = {
       enabledTitle: 'Screenshot shortcut',
       enabledDesc:
         'Press both Command keys together from any app to capture its frontmost window and attach it to your current Hermes draft. Never sends automatically. Off by default; applies only to this Mac. Window contents may be sensitive — review the attachment before sending.',
+      enabledDescWindows:
+        'Press both Alt keys together (or both Ctrl keys, see below) from any app to capture its frontmost window and attach it to your current Hermes draft. Never sends automatically. Off by default; applies only to this PC. Window contents may be sensitive — review the attachment before sending. The shortcut cannot see keys while an app running as administrator is focused.',
+      chordTitle: 'Shortcut keys',
+      chordDesc: 'Which pair of keys to press together. Choose Ctrl if both Alt keys open menus in your apps.',
+      chordAlt: 'Both Alt keys',
+      chordCtrl: 'Both Ctrl keys',
       statusTitle: 'Screenshot shortcut status',
       checking: 'Checking screenshot shortcut…',
       disabled: 'Screenshot shortcut is off.',

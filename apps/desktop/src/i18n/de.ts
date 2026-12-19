@@ -1752,6 +1752,13 @@ export const deOverrides = {
       enabledTitle: 'Screenshot-Kurzbefehl',
       enabledDesc:
         'Drücken Sie in einer beliebigen App beide Befehlstasten gleichzeitig, um deren vorderstes Fenster aufzunehmen und an Ihren aktuellen Hermes-Entwurf anzuhängen. Es wird nie automatisch gesendet. Standardmäßig aus; gilt nur für diesen Mac. Fensterinhalte können vertraulich sein – prüfen Sie den Anhang vor dem Senden.',
+      enabledDescWindows:
+        'Drücken Sie in einer beliebigen App beide Alt-Tasten gleichzeitig (oder beide Strg-Tasten, siehe unten), um deren vorderstes Fenster aufzunehmen und an Ihren aktuellen Hermes-Entwurf anzuhängen. Es wird nie automatisch gesendet. Standardmäßig aus; gilt nur für diesen PC. Fensterinhalte können vertraulich sein – prüfen Sie den Anhang vor dem Senden. Der Kurzbefehl erkennt keine Tasten, solange eine als Administrator ausgeführte App im Vordergrund ist.',
+      chordTitle: 'Tasten für den Kurzbefehl',
+      chordDesc:
+        'Welches Tastenpaar Sie gleichzeitig drücken. Wählen Sie Strg, wenn beide Alt-Tasten in Ihren Apps Menüs öffnen.',
+      chordAlt: 'Beide Alt-Tasten',
+      chordCtrl: 'Beide Strg-Tasten',
       statusTitle: 'Status des Screenshot-Kurzbefehls',
       checking: 'Screenshot-Kurzbefehl wird geprüft…',
       disabled: 'Der Screenshot-Kurzbefehl ist aus.',

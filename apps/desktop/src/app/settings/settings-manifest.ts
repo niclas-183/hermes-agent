@@ -3,7 +3,7 @@ import { getRuntimeI18nLocale } from '@/i18n/runtime'
 import { isLocalGatewayTarget } from '@/lib/gateway-autostart'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
 import { hostHas } from '@/lib/host-capabilities'
-import { isBrowserHostedDesktop } from '@/lib/platform'
+import { isBrowserHostedDesktop, isWindowsPlatform } from '@/lib/platform'
 import { NATIVE_NOTIFICATION_KINDS } from '@/store/native-notifications'
 import { canUseQuickEntry } from '@/store/quick-entry'
 import { $connection } from '@/store/session'
@@ -443,9 +443,12 @@ export const SETTINGS_MANIFEST = {
     },
     screenshot: {
       subpage: 'screen-capture',
-      keywords: ['screenshot', 'screen capture', 'window', 'attach', 'command keys'],
+      keywords: ['screenshot', 'screen capture', 'window', 'attach', 'command keys', 'alt keys', 'ctrl keys'],
       available: () => Boolean(window.hermesDesktop?.screenshot),
-      copy: t => ({ label: t.settings.screenshot.enabledTitle, description: t.settings.screenshot.enabledDesc })
+      copy: t => ({
+        label: t.settings.screenshot.enabledTitle,
+        description: isWindowsPlatform() ? t.settings.screenshot.enabledDescWindows : t.settings.screenshot.enabledDesc
+      })
     }
   },
   notifications: {

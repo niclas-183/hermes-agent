@@ -1756,6 +1756,12 @@ export const esOverrides = {
       enabledTitle: 'Atajo de captura de pantalla',
       enabledDesc:
         'Pulsa las dos teclas Comando a la vez desde cualquier app para capturar su ventana frontal y adjuntarla a tu borrador actual de Hermes. Nunca se envía automáticamente. Desactivado por defecto; se aplica solo a este Mac. El contenido de la ventana puede ser confidencial: revisa el adjunto antes de enviarlo.',
+      enabledDescWindows:
+        'Pulsa las dos teclas Alt a la vez (o las dos teclas Ctrl, ver abajo) desde cualquier app para capturar su ventana frontal y adjuntarla a tu borrador actual de Hermes. Nunca se envía automáticamente. Desactivado por defecto; se aplica solo a este PC. El contenido de la ventana puede ser confidencial: revisa el adjunto antes de enviarlo. El atajo no detecta teclas mientras una app ejecutada como administrador está en primer plano.',
+      chordTitle: 'Teclas del atajo',
+      chordDesc: 'Qué par de teclas pulsar a la vez. Elige Ctrl si las dos teclas Alt abren menús en tus apps.',
+      chordAlt: 'Las dos teclas Alt',
+      chordCtrl: 'Las dos teclas Ctrl',
       statusTitle: 'Estado del atajo de captura',
       checking: 'Comprobando el atajo de captura…',
       disabled: 'El atajo de captura está desactivado.',

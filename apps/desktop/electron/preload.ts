@@ -212,12 +212,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       return () => ipcRenderer.removeListener('hermes:hud-modifier:status', listener)
     }
   } satisfies HudModifierApi,
-  // macOS native screenshot gesture; captures require a main-issued request.
+  // macOS / Windows native screenshot gesture; captures require a main-issued request.
   screenshot:
-    process.platform === 'darwin'
+    process.platform === 'darwin' || process.platform === 'win32'
       ? {
           getSettings: () => ipcRenderer.invoke('hermes:screenshot:settings:get'),
           setEnabled: enabled => ipcRenderer.invoke('hermes:screenshot:settings:set', enabled),
+          setChord: chord => ipcRenderer.invoke('hermes:screenshot:settings:chord', chord),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
           capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),
           onStatus: callback => {

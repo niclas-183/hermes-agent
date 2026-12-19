@@ -44,4 +44,11 @@ describe('buildCommandScreenshotMonitor argv', () => {
     expect(buildCommandScreenshotMonitor({ distDir, platform: 'linux' })).toBeNull()
     expect(execFileSync).not.toHaveBeenCalled()
   })
+
+  it.skipIf(process.platform === 'win32')('leaves the Windows helper to a Windows host', () => {
+    const distDir = path.join(os.tmpdir(), 'csm-never')
+
+    expect(buildCommandScreenshotMonitor({ distDir, platform: 'win32' })).toBeNull()
+    expect(execFileSync).not.toHaveBeenCalled()
+  })
 })
