@@ -95,17 +95,30 @@ describe('Quick Entry window picker', () => {
       windows[2].pid = 999
     } else {
       getSources.mockImplementationOnce(async () => {
-        if (timing === 'owner lost') {
-          windows[2].pid = 0
-        } else {
-          windows[2].title = 'Private Journal'
-        }
+        windows[2].pid = timing === 'owner lost' ? 0 : 999
         return [source('window:12:0')]
       })
     }
-    expect(await picker.capture(7, listed.windows[1].id)).toMatchObject({ ok: false })
+    expect(await picker.capture(7, listed.windows[1].id)).toEqual({ ok: false, reason: 'unavailable' })
     expect(getSources).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1)
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it('captures a window that retitles itself between listing and capture', async () => {
+    const { getSources, picker, windows } = setup()
+    const listed = await picker.list(7)
+    if (!listed.ok) {
+      throw Error('list failed')
+    }
+    windows[2].title = 'Inbox (3)'
+    getSources.mockImplementationOnce(async () => {
+      windows[2].title = 'Inbox (4)'
+      return [source('window:12:0')]
+    })
+    expect(await picker.capture(7, listed.windows[1].id)).toMatchObject({
+      label: 'Mail \u2014 Invoice 2041.pdf',
+      ok: true
+    })
   })
 
   it('invalidates pending captures when the owner hides, navigates or exits', async () => {

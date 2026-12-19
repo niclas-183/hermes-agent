@@ -1,8 +1,8 @@
-/** Regression coverage for #77429: native picker options must paint a readable surface. */
+/** Quick Entry composer contracts, including the in-window "Send to" list (#77429, #173104). */
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { QuickEntryStatePush } from '@/store/quick-entry'
 
@@ -12,6 +12,11 @@ const initialHermesDesktop = window.hermesDesktop
 
 describe('QuickEntryApp', () => {
   let pushState: ((payload: QuickEntryStatePush) => void) | undefined
+
+  // jsdom has no scrollIntoView; the item-aligned list focuses its selected item with it.
+  beforeAll(() => {
+    HTMLElement.prototype.scrollIntoView ??= () => undefined
+  })
 
   beforeEach(() => {
     pushState = undefined
@@ -136,22 +141,44 @@ describe('QuickEntryApp', () => {
     expect((input as HTMLInputElement).value).toBe('review')
   })
 
-  it('paints every native target option with matching theme foreground and background tokens', () => {
+  it('picks a target from the in-window list without dismissing the draft, then sends there', async () => {
+    const { dismiss } = window.hermesDesktop!.quickEntry!
+    const submit = vi.fn(async () => ({ ok: true }))
+    Object.assign(window.hermesDesktop!.quickEntry!, { submit })
     render(<QuickEntryApp />)
+    act(() =>
+      pushState?.({ connected: true, locale: 'en', sessions: [{ id: 'session-1', title: 'A recent session' }] })
+    )
+    const input = screen.getByRole('textbox') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'review' } })
+    const target = screen.getByRole('combobox', { name: 'Target chat' })
 
-    act(() => {
-      pushState?.({
-        connected: true,
-        sessions: [{ id: 'session-1', title: 'A recent session' }]
-      })
+    fireEvent.click(target)
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+      'Current chat',
+      'New chat',
+      'A recent session'
+    ])
+    // Escape with the list open closes only the list.
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    fireEvent.click(target)
+    fireEvent.click(screen.getByRole('option', { name: 'A recent session' }))
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(dismiss).not.toHaveBeenCalled()
+    expect(input.value).toBe('review')
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
     })
+    expect(submit).toHaveBeenCalledExactlyOnceWith({ target: 'session-1', text: 'review' })
+  })
 
-    const options = screen.getAllByRole('option') as HTMLOptionElement[]
-    expect(options).toHaveLength(3)
-
-    for (const option of options) {
-      expect(option.style.color).toBe('var(--ui-text-primary, var(--foreground))')
-      expect(option.style.backgroundColor).toBe('var(--ui-bg-elevated, var(--background))')
-    }
+  it('dismisses the composer on Escape from the closed target control', () => {
+    render(<QuickEntryApp />)
+    act(() => pushState?.({ connected: true, locale: 'en', sessions: [] }))
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Target chat' }), { key: 'Escape' })
+    expect(window.hermesDesktop!.quickEntry!.dismiss).toHaveBeenCalledTimes(1)
   })
 })

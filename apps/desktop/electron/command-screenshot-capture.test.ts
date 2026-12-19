@@ -81,4 +81,23 @@ describe('Command screenshot capture', () => {
     finish([{ id: 'window:42:0', thumbnail: { isEmpty: () => false, toPNG: () => png } }])
     expect(await pending).toEqual({ ok: false, reason: 'expired' })
   })
+
+  it('keeps the requested thumbnail box within maxEdge for a very large window', async () => {
+    const wide = { windowId: 42, width: 3440, height: 1440 }
+    const requested: number[] = []
+
+    const getSources = async ({ thumbnailSize }: { thumbnailSize: { width: number; height: number } }) => {
+      requested.push(Math.max(thumbnailSize.width, thumbnailSize.height))
+
+      return [{ id: 'window:42:0', thumbnail: { isEmpty: () => false, toPNG: () => png } }]
+    }
+
+    for (const maxEdge of [undefined, 2048]) {
+      const capture = createScreenshotCapture({ getSources, hasScreenPermission: () => true, maxEdge })
+      expect(await capture.take(7, capture.request(7, wide)!)).toEqual({ ok: true, png })
+    }
+
+    // The default keeps the /screenshot command's 4096 bound; a caller's maxEdge caps every source.
+    expect(requested).toEqual([4096, 2048])
+  })
 })
