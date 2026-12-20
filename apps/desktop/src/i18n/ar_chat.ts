@@ -215,6 +215,15 @@ export const arChat = {
       url: 'عنوان URL',
       windowTitle: 'عنوان النافذة',
       characters: (count, formatted) => (count === 1 ? 'حرف واحد' : `${formatted} حرفًا`),
+      // Arabic counts: 1 and 2 have their own forms, 3–10 take the plural, 11 and up the singular.
+      secretsHidden: (count, formatted) =>
+        count === 1
+          ? 'تم إخفاء قيمة سرية واحدة'
+          : count === 2
+            ? 'تم إخفاء قيمتين سريتين'
+            : count % 100 >= 3 && count % 100 <= 10
+              ? `تم إخفاء ${formatted} قيم سرية`
+              : `تم إخفاء ${formatted} قيمة سرية`,
       openScreenshot: 'فتح لقطة الشاشة',
       openWindowText: 'فتح نص النافذة',
       removeAppshot: app => `إزالة لقطة التطبيق من ${app}`,

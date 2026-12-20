@@ -231,6 +231,7 @@ export const zhHantChat = {
       url: 'URL',
       windowTitle: '視窗標題',
       characters: (_count, formatted) => `${formatted} 個字元`,
+      secretsHidden: (_count, formatted) => `已隱藏 ${formatted} 項敏感資訊`,
       openScreenshot: '開啟螢幕截圖',
       openWindowText: '開啟視窗文字',
       removeAppshot: app => `移除來自 ${app} 的應用程式快照`,

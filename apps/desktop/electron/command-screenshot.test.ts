@@ -232,7 +232,8 @@ describe('Windows screenshot window text', () => {
       ok: true,
       context: { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' },
       text: 'meeting notes',
-      truncated: false
+      truncated: false,
+      redactions: 0
     })
     expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
     expect(await invoke('text', event, 42)).toEqual({ ok: false, reason: 'disabled' })
@@ -243,6 +244,37 @@ describe('Windows screenshot window text', () => {
     expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('keepassxc.exe'))
     expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
+  })
+
+  it('hands the renderer a redacted read and never logs the secret', async () => {
+    const secret = 'ghp_' + 'abcdef1234567890ABCDEF1234567890abcdef'
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValueOnce({
+      ...notepad,
+      context: { app: 'Helium', process: 'helium.exe', title: `${secret} - Helium`, url: 'example.com/r?token=abc123#t' },
+      text: `export GITHUB_TOKEN=${secret}`
+    })
+    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    const { event, sender } = subscribe()
+    const requestId = gesture(sender)
+    await invoke('capture', event, requestId)
+
+    const result = await invoke('text', event, requestId)
+
+    expect(result).toEqual({
+      ok: true,
+      context: {
+        app: 'Helium',
+        process: 'helium.exe',
+        title: '«redacted:github-token» - Helium',
+        url: 'example.com/r?token=«redacted:query:token»'
+      },
+      text: 'export GITHUB_TOKEN=«redacted:github-token»',
+      truncated: false,
+      redactions: 3
+    })
+    expect(JSON.stringify(result)).not.toContain('abc123')
+    expect(log.mock.calls.flat().join('\n')).not.toContain(secret)
   })
 
   it('drops text nobody fetched after its TTL, without waiting for another gesture', async () => {

@@ -297,19 +297,22 @@ describe('renderer result and log', () => {
       ok: true,
       context: notepad,
       text: ok.text,
-      truncated: false
+      truncated: false,
+      redactions: 0
     })
     expect(toScreenshotTextResult({ ...parsedOk, text: '', partial: true, source: 'none' })).toEqual({
       ok: true,
       context: notepad,
       text: '',
-      truncated: false
+      truncated: false,
+      redactions: 0
     })
     expect(toScreenshotTextResult({ status: 'unavailable', reason: 'elevated', context: notepad })).toEqual({
       ok: true,
       context: notepad,
       text: '',
-      truncated: false
+      truncated: false,
+      redactions: 0
     })
     expect(toScreenshotTextResult({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toEqual({
       ok: false,
@@ -320,6 +323,42 @@ describe('renderer result and log', () => {
     for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'helper-error'] as const) {
       expect(toScreenshotTextResult({ status: 'unavailable', reason })).toEqual({ ok: false, reason: 'unavailable' })
     }
+  })
+
+  it('redacts the title, URL and text before handing them over, and counts every value', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9' + '.eyJzdWIiOiIxMjM0NTY3ODkwIn0' + '.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
+    const context = {
+      ...notepad,
+      title: 'Password: hunter2 - Notepad',
+      url: 'https://deploy:Hunter22@ci.example.com/run?sig=abc#access_token=xyz'
+    }
+
+    expect(toScreenshotTextResult({ ...parsedOk, context, text: `Authorization: Bearer ${jwt}` })).toEqual({
+      ok: true,
+      context: {
+        ...notepad,
+        title: 'Password: «redacted:password» - Notepad',
+        // The fragment goes too: an implicit OAuth flow leaves its token there.
+        url: 'https://deploy:«redacted:url-password»@ci.example.com/run?sig=«redacted:query:sig»'
+      },
+      text: 'Authorization: Bearer «redacted:jwt»',
+      truncated: false,
+      redactions: 4
+    })
+    expect(toScreenshotTextResult({ status: 'unavailable', reason: 'elevated', context })).toMatchObject({
+      context: { title: 'Password: «redacted:password» - Notepad' },
+      redactions: 3
+    })
+  })
+
+  it('keeps no URL that was only a fragment', () => {
+    expect(toScreenshotTextResult({ ...parsedOk, context: { ...notepad, url: '#top' } })).toEqual({
+      ok: true,
+      context: notepad,
+      text: ok.text,
+      truncated: false,
+      redactions: 0
+    })
   })
 
   it('logs every read without text, never the text, title or URL', () => {

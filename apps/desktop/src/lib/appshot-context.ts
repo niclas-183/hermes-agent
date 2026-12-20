@@ -8,9 +8,12 @@
  *   App: Helium (helium.exe)
  *   Window: YouTube - Helium
  *   URL: youtube.com/watch?v=abc
+ *   Note: 2 credential-like values were redacted.   (only when main redacted any)
  *   Note: ...            (only when the body is nearly empty)
  *   ---
  *   <body text>
+ *
+ * Title, URL and text arrive already redacted by main (`electron/redact-secrets.ts`).
  */
 import {
   SCREENSHOT_TEXT_MAX_CHARS,
@@ -21,6 +24,8 @@ export interface AppshotText {
   context: ScreenshotWindowContext
   text: string
   truncated: boolean
+  /** How many credential-like values main replaced with `«redacted:…»` in the title, URL and text. */
+  redactions?: number
 }
 
 const HEADER = '[Appshot]'
@@ -28,10 +33,22 @@ const SEPARATOR = '---'
 // Below this many characters of body the screenshot is the real content.
 const NOTE_BELOW_CHARS = 200
 
-const PAGE_NOTE =
-  'Full page text was not available from this app; the screenshot shows the visible part. If the URL is public, it can be fetched, or a matching connector or tool can be used.'
+const PAGE_NOTE = 'Full page text was not available from this app; the screenshot shows the visible part.'
+
+// Only for a URL with nothing redacted: next to a removed token or one-time code, a hint to fetch it misleads.
+const FETCH_HINT = 'If the URL is public, it can be fetched, or a matching connector or tool can be used.'
 
 const WINDOW_NOTE = 'Full window text was not available from this app; the screenshot shows the visible part.'
+
+const REDACTED_MARKER = '«redacted'
+
+const redactionNote = (count: number) =>
+  count === 1 ? '1 credential-like value was redacted.' : `${count} credential-like values were redacted.`
+
+const REDACTION_NOTE_RE = /^(\d+) credential-like values? (?:was|were) redacted\.$/
+
+const missingTextNote = (url: string) =>
+  !url ? WINDOW_NOTE : url.includes(REDACTED_MARKER) ? PAGE_NOTE : `${PAGE_NOTE} ${FETCH_HINT}`
 
 const TRUNCATED_SUFFIX = `\n\n[Truncated by Hermes: the window had more than ${SCREENSHOT_TEXT_MAX_CHARS.toLocaleString('en-US')} characters of text.]`
 
@@ -50,7 +67,7 @@ export interface FormatAppshotOptions {
 }
 
 export function formatAppshotText(
-  { context, text, truncated }: AppshotText,
+  { context, text, truncated, redactions = 0 }: AppshotText,
   { textRemoved = false }: FormatAppshotOptions = {}
 ): string {
   const title = oneLine(context.title)
@@ -65,8 +82,12 @@ export function formatAppshotText(
     lines.push(`URL: ${url}`)
   }
 
+  if (redactions > 0) {
+    lines.push(`Note: ${redactionNote(redactions)}`)
+  }
+
   if (!textRemoved && text.trim().length < NOTE_BELOW_CHARS) {
-    lines.push(`Note: ${url ? PAGE_NOTE : WINDOW_NOTE}`)
+    lines.push(`Note: ${missingTextNote(url)}`)
   }
 
   lines.push(SEPARATOR, truncated ? `${text}${TRUNCATED_SUFFIX}` : text)
@@ -74,7 +95,9 @@ export function formatAppshotText(
   return lines.join('\n')
 }
 
-type HeaderField = (value: string, context: Partial<ScreenshotWindowContext>) => boolean
+type AppshotHeader = Partial<ScreenshotWindowContext> & { redactions?: number }
+
+type HeaderField = (value: string, context: AppshotHeader) => boolean
 
 const HEADER_FIELDS: Record<string, HeaderField> = {
   'App: ': (value, context) => {
@@ -99,11 +122,19 @@ const HEADER_FIELDS: Record<string, HeaderField> = {
 
     return true
   },
-  // Derived from the body on every format; nothing to read back.
-  'Note: ': () => true
+  // The redaction count is read back; the missing-text note is derived on every format.
+  'Note: ': (value, context) => {
+    const redactions = REDACTION_NOTE_RE.exec(value)
+
+    if (redactions) {
+      context.redactions = Number(redactions[1])
+    }
+
+    return true
+  }
 }
 
-function readHeaderLine(line: string, context: Partial<ScreenshotWindowContext>): boolean {
+function readHeaderLine(line: string, context: AppshotHeader): boolean {
   const prefix = Object.keys(HEADER_FIELDS).find(key => line.startsWith(key))
 
   return prefix !== undefined && HEADER_FIELDS[prefix]!(line.slice(prefix.length), context)
@@ -117,7 +148,7 @@ export function parseAppshotText(content: string): AppshotText | null {
     return null
   }
 
-  const context: Partial<ScreenshotWindowContext> = {}
+  const context: AppshotHeader = {}
 
   for (const line of content.slice(HEADER.length + 1, end).split('\n')) {
     if (!readHeaderLine(line, context)) {
@@ -140,6 +171,7 @@ export function parseAppshotText(content: string): AppshotText | null {
       ...(context.url ? { url: context.url } : {})
     },
     text: truncated ? body.slice(0, -TRUNCATED_SUFFIX.length) : body,
-    truncated
+    truncated,
+    ...(context.redactions ? { redactions: context.redactions } : {})
   }
 }

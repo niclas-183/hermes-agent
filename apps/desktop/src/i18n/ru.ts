@@ -3165,6 +3165,8 @@ export const ruOverrides = {
       url: 'URL',
       windowTitle: 'Заголовок окна',
       characters: (count, formatted) => `${formatted} ${RU_PLURAL(count, 'символ', 'символа', 'символов')}`,
+      secretsHidden: (count, formatted) =>
+        `${RU_PLURAL(count, 'Скрыт', 'Скрыто', 'Скрыто')} ${formatted} ${RU_PLURAL(count, 'секрет', 'секрета', 'секретов')}`,
       openScreenshot: 'Открыть снимок экрана',
       openWindowText: 'Открыть текст окна',
       removeAppshot: app => `Удалить аппшот из ${app}`,

@@ -4369,6 +4369,8 @@ export const deOverrides = {
       url: 'URL',
       windowTitle: 'Fenstertitel',
       characters: (count, formatted) => (count === 1 ? '1 Zeichen' : `${formatted} Zeichen`),
+      secretsHidden: (count, formatted) =>
+        count === 1 ? '1 vertraulicher Wert ausgeblendet' : `${formatted} vertrauliche Werte ausgeblendet`,
       openScreenshot: 'Screenshot öffnen',
       openWindowText: 'Fenstertext öffnen',
       removeAppshot: app => `Appshot von ${app} entfernen`,

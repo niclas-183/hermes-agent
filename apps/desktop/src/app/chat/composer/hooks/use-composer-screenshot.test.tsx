@@ -159,7 +159,7 @@ describe('screenshot window text', () => {
   it('attaches the window text, headed by its window context, as a labelled file after the image', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
-    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 })
     mount('main', 'primary')
     fire('gesture')
 
@@ -173,11 +173,26 @@ describe('screenshot window text', () => {
     expect($notifications.get()).toEqual([])
   })
 
+  it('carries the redaction count main reported into the header and the appshot tag', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    const read = { context: notepad, text: 'token «redacted:github-token»', truncated: false, redactions: 2 }
+    captureText.mockResolvedValue({ ok: true, ...read })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    const [text, options] = onAttachText.mock.calls[0]!
+    expect(text).toContain('\nNote: 2 credential-like values were redacted.\n')
+    expect(parseAppshotText(text)).toEqual(read)
+    expect(options?.appshot).toMatchObject({ read })
+  })
+
   it('still attaches the window context when the app exposed no text', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
     const helium = { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' }
-    captureText.mockResolvedValue({ ok: true, context: helium, text: '', truncated: false })
+    captureText.mockResolvedValue({ ok: true, context: helium, text: '', truncated: false, redactions: 0 })
     mount('main', 'primary')
     fire('gesture')
 
@@ -192,7 +207,7 @@ describe('screenshot window text', () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
     const app = "Evil $' $& $` App"
-    captureText.mockResolvedValueOnce({ ok: true, context: { ...notepad, app }, text: 'x', truncated: false })
+    captureText.mockResolvedValueOnce({ ok: true, context: { ...notepad, app }, text: 'x', truncated: false, redactions: 0 })
     mount('main', 'primary')
     fire('first')
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
@@ -207,7 +222,7 @@ describe('screenshot window text', () => {
   it('tells a messaging chat that window text cannot be attached there, never that a paste is too large', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
-    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'x'.repeat(100), truncated: false })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'x'.repeat(100), truncated: false, redactions: 0 })
     // What attachPastedText does in a messaging chat when the caller passes onMessagingChat.
     onAttachText.mockImplementationOnce(async (_text, options) => {
       options?.onMessagingChat?.()
@@ -274,7 +289,7 @@ describe('screenshot window text', () => {
   it('tags the screenshot and its text with one appshot id, carried in the screenshot file name', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
-    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 })
     const hook = mount('main', 'primary')
     fire('gesture')
 
@@ -285,7 +300,7 @@ describe('screenshot window text', () => {
     expect((file as File).name).toBe(`appshot_${id}.png`)
     expect(onAttachText.mock.calls[0]![1]?.appshot).toEqual({
       id,
-      read: { context: notepad, text: 'meeting notes', truncated: false }
+      read: { context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }
     })
     expect(hook.scope.attachments.$attachments.get().map(attachment => attachment.appshot?.id)).toEqual([id])
 
@@ -304,7 +319,7 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
 
     hook.scope.attachments.clear()
-    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false }))
+    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }))
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
     expect(onAttachText.mock.calls[0]![1]?.isCurrent?.()).toBe(false)
@@ -320,7 +335,7 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
 
     hook.rerender({ sessionKey: 'draft-b' })
-    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false }))
+    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }))
     expect(onAttachText).not.toHaveBeenCalled()
     expect($notifications.get()).toEqual([])
   })

@@ -4376,6 +4376,7 @@ export const frOverrides = {
       url: 'URL',
       windowTitle: 'Titre de la fenêtre',
       characters: (count, formatted) => (count <= 1 ? `${formatted} caractère` : `${formatted} caractères`),
+      secretsHidden: (count, formatted) => (count <= 1 ? `${formatted} secret masqué` : `${formatted} secrets masqués`),
       openScreenshot: 'Ouvrir la capture d’écran',
       openWindowText: 'Ouvrir le texte de la fenêtre',
       removeAppshot: app => `Supprimer l’appshot de ${app}`,

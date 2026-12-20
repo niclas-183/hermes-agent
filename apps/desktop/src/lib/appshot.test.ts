@@ -6,6 +6,7 @@ import {
   appshotIdFromPath,
   appshotIncludedParts,
   appshotLabel,
+  appshotRedactions,
   appshotUrlHost,
   formatAppshotWithout,
   groupAppshotRefs,
@@ -111,6 +112,31 @@ describe('appshot parts', () => {
       text: 'Video page text',
       truncated: true
     })
+  })
+
+  it('counts only the redactions in the parts still included, in the detail and in the file', () => {
+    const read: AppshotText = {
+      context: {
+        app: 'Helium',
+        process: 'helium.exe',
+        title: '«redacted:github-token» - Helium',
+        url: 'example.com/r?token=«redacted:query:token»'
+      },
+      text: 'key «redacted:api-key» and «redacted:jwt»',
+      truncated: false,
+      redactions: 4
+    }
+
+    expect(appshotRedactions(read)).toBe(4)
+    expect(appshotRedactions(read, ['url'])).toBe(3)
+    expect(appshotRedactions(read, ['text', 'title'])).toBe(1)
+    expect(appshotRedactions(read, ['text', 'title', 'url'])).toBe(0)
+    expect(appshotRedactions({ ...helium, redactions: 0 }, ['url'])).toBe(0)
+    // A sentinel the window itself showed never raises main's count.
+    expect(appshotRedactions({ ...read, redactions: 1 }, ['url'])).toBe(1)
+
+    expect(parseAppshotText(formatAppshotWithout(read, ['text']))?.redactions).toBe(2)
+    expect(formatAppshotWithout(read, ['text', 'title', 'url'])).not.toContain('redacted.')
   })
 })
 

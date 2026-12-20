@@ -4359,6 +4359,7 @@ export const esOverrides = {
       url: 'URL',
       windowTitle: 'Título de la ventana',
       characters: (count, formatted) => (count === 1 ? '1 carácter' : `${formatted} caracteres`),
+      secretsHidden: (count, formatted) => (count === 1 ? '1 secreto oculto' : `${formatted} secretos ocultos`),
       openScreenshot: 'Abrir captura de pantalla',
       openWindowText: 'Abrir texto de la ventana',
       removeAppshot: app => `Quitar appshot de ${app}`,

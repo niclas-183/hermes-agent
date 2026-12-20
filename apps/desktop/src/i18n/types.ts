@@ -3334,6 +3334,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       url: string
       windowTitle: string
       characters: (count: number, formatted: string) => string
+      /** Credential-like values main redacted from the window read before attaching it. */
+      secretsHidden: (count: number, formatted: string) => string
       openScreenshot: string
       openWindowText: string
       removeAppshot: (app: string) => string

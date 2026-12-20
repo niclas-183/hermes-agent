@@ -16,6 +16,7 @@ import {
   type AppshotIncludedParts,
   appshotIncludedParts,
   appshotLabel,
+  appshotRedactions,
   type AppshotRefGroup,
   type AppshotTextPart
 } from '@/lib/appshot'
@@ -54,6 +55,8 @@ interface AppshotModel {
   imageIsFull: boolean
   /** The worst of its attachments' upload states, shown as an image chip shows its own. */
   uploadState?: ComposerAttachment['uploadState']
+  /** Credential-like values main redacted in the parts still included. */
+  redactions: number
 }
 
 const NO_PARTS: AppshotIncludedParts = { text: undefined, title: undefined, url: undefined }
@@ -234,7 +237,8 @@ function AppshotDetail({
         }
       : undefined
 
-  const characters = parts.text ? copy.characters(parts.text.length, new Intl.NumberFormat(locale).format(parts.text.length)) : ''
+  const format = new Intl.NumberFormat(locale).format
+  const characters = parts.text ? copy.characters(parts.text.length, format(parts.text.length)) : ''
 
   return (
     <PopoverContent
@@ -307,6 +311,11 @@ function AppshotDetail({
           />
         )}
       </ul>
+      {model.redactions > 0 && (
+        <p className="text-xs text-muted-foreground" data-slot="appshot-redactions">
+          {copy.secretsHidden(model.redactions, format(model.redactions))}
+        </p>
+      )}
       {parts.text && textOpen && (
         <div
           aria-label={copy.windowText}
@@ -352,7 +361,8 @@ export function ComposerAppshotChip({
     thumbnail: image.thumbnailUrl || image.previewUrl,
     image: image.previewUrl || image.thumbnailUrl,
     imageIsFull: Boolean(image.previewUrl),
-    uploadState: worstUploadState(image, text)
+    uploadState: worstUploadState(image, text),
+    redactions: textTag ? appshotRedactions(textTag.read, textTag.removed) : 0
   }
 
   // The chip and its detail go with it: focus goes back to where the person writes.
@@ -450,7 +460,8 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
     parts: read ? appshotIncludedParts(read) : NO_PARTS,
     thumbnail: src ?? undefined,
     image: zoomSrc ?? src ?? undefined,
-    imageIsFull: Boolean(zoomSrc)
+    imageIsFull: Boolean(zoomSrc),
+    redactions: read ? appshotRedactions(read) : 0
   }
 
   // Without the read, the text is one action away: the file opens as any sent file does.

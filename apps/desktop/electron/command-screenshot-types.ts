@@ -43,7 +43,15 @@ export interface ScreenshotWindowContext {
  * `disabled` also covers an unknown, expired or already-read request.
  */
 export type ScreenshotTextResult =
-  | { ok: true; context: ScreenshotWindowContext; text: string; truncated: boolean }
+  | {
+      ok: true
+      /** Title, URL and text with every credential-like value replaced by `«redacted:<label>»`; the URL has no fragment. */
+      context: ScreenshotWindowContext
+      text: string
+      truncated: boolean
+      /** How many values main redacted in the title, URL and text together. */
+      redactions: number
+    }
   | { ok: false; reason: 'denied'; app: string }
   | { ok: false; reason: 'disabled' | 'unavailable' }
 

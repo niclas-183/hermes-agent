@@ -9,6 +9,7 @@ import {
   type ScreenshotTextResult,
   type ScreenshotWindowContext
 } from './command-screenshot-types'
+import { redactSecrets, redactUrl } from './redact-secrets'
 
 /**
  * Apps whose window text is never read: password managers and the Windows
@@ -282,18 +283,34 @@ export function extractWindowText({
   })
 }
 
+/**
+ * A known window's read as the renderer gets it: title, URL and text redacted here, the one
+ * choke point, so no credential the window showed crosses IPC. The URL also loses its fragment.
+ */
+function redactedRead(context: ScreenshotWindowContext, text: string, truncated: boolean): ScreenshotTextResult {
+  const title = redactSecrets(context.title)
+  const url = context.url === undefined ? undefined : redactUrl(context.url)
+  const body = redactSecrets(text)
+
+  return {
+    ok: true,
+    context: { app: context.app, process: context.process, title: title.text, ...(url?.text ? { url: url.text } : {}) },
+    text: body.text,
+    truncated,
+    redactions: title.count + (url?.count ?? 0) + body.count
+  }
+}
+
 /** What the renderer may learn: the window's context and text, or why there is none. Never the process path. */
 export function toScreenshotTextResult(result: WindowTextResult): ScreenshotTextResult {
   switch (result.status) {
     case 'ok':
-      return { ok: true, context: result.context, text: result.text, truncated: result.truncated }
+      return redactedRead(result.context, result.text, result.truncated)
     case 'denied':
       return { ok: false, reason: 'denied', app: result.app }
     case 'unavailable':
       // A known window still goes out with an empty body; only an unknown one is unavailable.
-      return result.context
-        ? { ok: true, context: result.context, text: '', truncated: false }
-        : { ok: false, reason: 'unavailable' }
+      return result.context ? redactedRead(result.context, '', false) : { ok: false, reason: 'unavailable' }
   }
 }
 

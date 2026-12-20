@@ -27,6 +27,24 @@ describe('formatAppshotText', () => {
     )
   })
 
+  it('names how many values were redacted, and keeps the fetch hint off a URL that lost one', () => {
+    const redactedUrl = { ...helium, url: 'example.com/reset?token=«redacted:query:token»' }
+    const content = formatAppshotText({ context: redactedUrl, text: '', truncated: false, redactions: 3 })
+
+    expect(content.split('\n').slice(3, 6)).toEqual([
+      'URL: example.com/reset?token=«redacted:query:token»',
+      'Note: 3 credential-like values were redacted.',
+      'Note: Full page text was not available from this app; the screenshot shows the visible part.'
+    ])
+    expect(content).not.toContain('fetched')
+    expect(formatAppshotText({ context: notepad, text: 'x', truncated: false, redactions: 1 })).toContain(
+      '\nNote: 1 credential-like value was redacted.\n'
+    )
+    expect(formatAppshotText({ context: helium, text: 'x'.repeat(300), truncated: false, redactions: 0 })).not.toContain(
+      'Note:'
+    )
+  })
+
   it('omits an empty title and a missing URL, and words the note for a window', () => {
     expect(formatAppshotText({ context: notepad, text: 'short', truncated: false })).toBe(
       [
@@ -105,7 +123,9 @@ describe('parseAppshotText', () => {
       { context: notepad, text: '', truncated: true },
       { context: notepad, text: '\n  leading and trailing whitespace\n\n', truncated: false },
       { context: { app: 'Foo (x86)', process: 'foo(1).exe', title: '---' }, text: '---\nApp: x (y)', truncated: false },
-      { context: { ...helium, title: 'Größe 日本 😀' }, text: 'Grüße\r\n😀', truncated: false }
+      { context: { ...helium, title: 'Größe 日本 😀' }, text: 'Grüße\r\n😀', truncated: false },
+      { context: helium, text: 'token «redacted:github-token»', truncated: false, redactions: 1 },
+      { context: { ...helium, url: 'example.com/?code=«redacted:query:code»' }, text: longBody, truncated: true, redactions: 12 }
     ]
 
     for (const value of cases) {

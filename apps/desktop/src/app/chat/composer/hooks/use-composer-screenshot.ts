@@ -112,7 +112,13 @@ export function useComposerScreenshot({
 
         if (result.ok) {
           // Attached even with an empty body: the header still names the window (and its URL).
-          const read = { context: result.context, text: result.text, truncated: result.truncated }
+          // Main already redacted it; the tag keeps the count for the detail and for rewrites.
+          const read = {
+            context: result.context,
+            text: result.text,
+            truncated: result.truncated,
+            redactions: result.redactions
+          }
 
           await attachPastedText?.(formatAppshotText(read), {
             appshot: { id: appshotId, read },

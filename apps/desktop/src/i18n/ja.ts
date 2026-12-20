@@ -2957,6 +2957,7 @@ export const jaOverrides = {
       url: 'URL',
       windowTitle: 'ウィンドウタイトル',
       characters: (_count, formatted) => `${formatted} 文字`,
+      secretsHidden: (_count, formatted) => `機密情報 ${formatted} 件を非表示`,
       openScreenshot: 'スクリーンショットを開く',
       openWindowText: 'ウィンドウのテキストを開く',
       removeAppshot: app => `${app} のアプショットを削除`,

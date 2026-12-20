@@ -16,6 +16,8 @@
 import { unwrapReferenceValue } from '@/components/assistant-ui/reference-kinds'
 import type { ComposerAttachment } from '@/store/composer'
 
+import { countRedactionSentinels } from '../../electron/redact-secrets'
+
 import { type AppshotText, formatAppshotText } from './appshot-context'
 
 /** A part of the window read the person can remove; the app always stays. */
@@ -94,6 +96,22 @@ export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
 
 export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url)
 
+/**
+ * How many redacted values the parts a read still includes hold. Main counted them over the
+ * whole read; once a part is removed, its sentinels no longer count (never more than main's).
+ */
+export function appshotRedactions(read: AppshotText, removed: readonly AppshotTextPart[] = []): number {
+  const total = read.redactions ?? 0
+
+  if (!total || removed.length === 0) {
+    return total
+  }
+
+  const { text = '', title = '', url = '' } = appshotIncludedParts(read, removed)
+
+  return Math.min(total, countRedactionSentinels(`${title}\n${url}\n${text}`))
+}
+
 /** The file content for a read without the removed parts. */
 export function formatAppshotWithout(read: AppshotText, removed: readonly AppshotTextPart[]): string {
   const parts = appshotIncludedParts(read, removed)
@@ -103,7 +121,8 @@ export function formatAppshotWithout(read: AppshotText, removed: readonly Appsho
     {
       context: { ...context, title: parts.title ?? '', ...(parts.url ? { url: parts.url } : {}) },
       text: parts.text ?? '',
-      truncated: Boolean(parts.text) && read.truncated
+      truncated: Boolean(parts.text) && read.truncated,
+      redactions: appshotRedactions(read, removed)
     },
     { textRemoved: removed.includes('text') }
   )

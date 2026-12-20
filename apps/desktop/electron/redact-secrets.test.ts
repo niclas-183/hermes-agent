@@ -1,0 +1,376 @@
+import { describe, expect, it } from 'vitest'
+
+import { countRedactionSentinels, redactSecrets, redactUrl } from './redact-secrets'
+
+// Token-shaped literals are built by concatenation, as the Python tests do: a whole one trips push protection.
+const GITHUB = 'ghp_' + 'abcdef1234567890ABCDEF1234567890abcdef'
+const OPENAI = 'sk-proj-' + 'abc123def456ghi789jkl012'
+const ANTHROPIC = 'sk-ant-api03-' + 'Zq8vN3pL6xR2tY9wB4mK7sD1fG5hJ0cX'
+const AWS = 'AKIA' + 'IOSFODNN7EXAMPLE'
+const AWS_TEMP = 'ASIA' + 'ZXCVBNM1234567QW'
+const SLACK = 'xoxb-' + '0'.repeat(12) + '-' + 'a'.repeat(14)
+const GOOGLE = 'AIza' + 'SyD-abcdefghijklmnopqrstuvwxyz12345'
+const GOOGLE_OAUTH = 'GOCSPX-' + 'Ab1Cd2Ef3Gh4Ij5Kl6'
+const STRIPE = 'sk_live_' + '4eC39HqLyjWDarjtT1zdp7dc'
+const STRIPE_RESTRICTED = 'rk_test_' + '51H8x2pQ9vLmN3kR7tY'
+const HUGGINGFACE = 'hf_' + 'AbCdEfGhIjKlMnOpQrStUvWxYz123456'
+const GITLAB = 'glpat-' + 'A1b2C3d4E5f6G7h8I9j0'
+const NPM = 'npm_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+const DISCORD = 'MTIzNDU2Nzg5MDEyMzQ1Njc4' + '.GxAbCd.' + '7Zq1rJ8mN0pQ2sT4uV6wX8yA0bC2dE4f'
+const TELEGRAM = 'bot123456789:' + 'ABCDEfghij-KLMNopqrst_UVWXyz12345'
+const JWT = 'eyJhbGciOiJIUzI1NiJ9' + '.eyJzdWIiOiIxMjM0NTY3ODkwIn0' + '.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
+const PEM_BODY = 'MIIEowIBAAKCAQEA1x9' + 'Zq8vN3pL6xR2tY9wB4m\nK7sD1fG5hJ0cXa2b3c4d5e6f7'
+const PEM = `-----BEGIN RSA PRIVATE KEY-----\n${PEM_BODY}\n-----END RSA PRIVATE KEY-----`
+const AGE = 'AGE-SECRET-KEY-1' + 'QQPZ8X2RF3K7M9N4V6T5W0Y8H2J3L4C6'
+
+const s = (label: string) => `«redacted:${label}»`
+
+/** Input → exact output and count. */
+const POSITIVE: ReadonlyArray<readonly [input: string, output: string, count: number]> = [
+  [`token ${GITHUB} here`, `token ${s('github-token')} here`, 1],
+  [OPENAI, s('api-key'), 1],
+  [ANTHROPIC, s('anthropic-key'), 1],
+  [`${AWS} / ${AWS_TEMP}`, `${s('aws-key')} / ${s('aws-key')}`, 2],
+  [SLACK, s('slack-token'), 1],
+  [`${GOOGLE} ${GOOGLE_OAUTH}`, `${s('google-key')} ${s('google-oauth')}`, 2],
+  [`${STRIPE}, ${STRIPE_RESTRICTED}`, `${s('stripe-key')}, ${s('stripe-key')}`, 2],
+  [HUGGINGFACE, s('huggingface-token'), 1],
+  [`(${GITLAB})`, `(${s('gitlab-token')})`, 1],
+  [NPM, s('npm-token'), 1],
+  [`connecting with ${DISCORD}`, `connecting with ${s('discord-token')}`, 1],
+  [`https://api.telegram.org/${TELEGRAM}/getMe`, `https://api.telegram.org/${s('telegram-token')}/getMe`, 1],
+  [`session ${JWT}.`, `session ${s('jwt')}.`, 1],
+  [`key:\n${PEM}\nafter`, `key:\n${s('private-key')}\nafter`, 1],
+  [`-----BEGIN OPENSSH PRIVATE KEY-----\n${PEM_BODY}`, s('private-key'), 1],
+  [`-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n${PEM_BODY}\n-----END PGP PRIVATE KEY BLOCK-----`, s('private-key'), 1],
+  [`# ${AGE}`, `# ${s('private-key')}`, 1],
+  ['Authorization: Basic dXNlcjpwYXNzd29yZA==', `Authorization: Basic ${s('authorization')}`, 1],
+  ['proxy-authorization: Bearer opaqueCred3ntialValue0123', `proxy-authorization: Bearer ${s('authorization')}`, 1],
+  ['-H "Bearer abcdefghijklmnop1234567890"', `-H "Bearer ${s('bearer-token')}"`, 1],
+  [
+    'mongodb+srv://admin:Pa55w0rd@cluster0.example.net/app',
+    `mongodb+srv://admin:${s('url-password')}@cluster0.example.net/app`,
+    1
+  ],
+  ['https://user:p@ss@host.example.com/', `https://user:${s('url-password')}@host.example.com/`, 1],
+  [
+    'example.com/reset?lang=en&token=abc123&next=/home',
+    `example.com/reset?lang=en&token=${s('query:token')}&next=/home`,
+    1
+  ],
+  [
+    'https://bucket.s3.amazonaws.com/f?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=3f2a9c&X-Amz-Security-Token=FwoGZX',
+    `https://bucket.s3.amazonaws.com/f?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=${s('query:x-amz-signature')}&X-Amz-Security-Token=${s('query:x-amz-security-token')}`,
+    2
+  ],
+  [
+    'https://app.example.com/cb#access_token=abc&expires_in=3600',
+    `https://app.example.com/cb#access_token=${s('query:access_token')}&expires_in=3600`,
+    1
+  ],
+  [
+    'Server=db;Database=app;User Id=sa;Password=my secret pw;',
+    `Server=db;Database=app;User Id=sa;Password=${s('connection-password')};`,
+    1
+  ],
+  [
+    'AccountName=acct;AccountKey=abc123/DEF456+ghi==;EndpointSuffix=core.windows.net',
+    `AccountName=acct;AccountKey=${s('connection-key')};EndpointSuffix=core.windows.net`,
+    1
+  ],
+  ['DB_PASSWORD=hunter2', `DB_PASSWORD=${s('password')}`, 1],
+  ['PGPASSWORD="correct horse"', `PGPASSWORD="${s('password')}"`, 1],
+  ['client_secret: "s3cr3t-value"', `client_secret: "${s('secret')}"`, 1],
+  ["SECRET_KEY = 'django-insecure-abc123'", `SECRET_KEY = '${s('secret')}'`, 1],
+  ['{"password": "letmein", "user": "bob"}', `{"password": "${s('password')}", "user": "bob"}`, 1],
+  ['Password: hunter2.', `Password: ${s('password')}.`, 1],
+  // A name whose value is no secret does not hide the assignment inside it.
+  ['Token: Password: hunter2', `Token: Password: ${s('password')}`, 1],
+  ['GITHUB_TOKEN=Zq8vN3pL6xR2tY9wB4mK', `GITHUB_TOKEN=${s('token')}`, 1],
+  ['privateKey: AbCdEfGh12345678', `privateKey: ${s('private-key')}`, 1],
+  ['AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', `AWS_SECRET_ACCESS_KEY=${s('access-key')}`, 1]
+]
+
+/**
+ * Samples from tests/agent/test_redact*.py: the same input must be redacted (the
+ * secret gone) or kept byte for byte, as agent/redact.py does.
+ */
+const PARITY_REDACTED: ReadonlyArray<readonly [source: string, input: string, secret: string]> = [
+  ['test_redact.py test_export_api_key', 'export OPENAI_API_KEY=sk-proj-abc123def456ghi789jkl012', 'abc123def456'],
+  ['test_redact.py test_json_api_key', '{"apiKey": "sk-proj-abc123def456ghi789jkl012"}', 'abc123def456'],
+  ['test_redact.py test_slack_token', SLACK, SLACK],
+  [
+    'test_redact.py test_real_env_value_still_redacted',
+    'HOMEASSISTANT_TOKEN=eyJhbGciOiJIUzI1NiJ9.abc123.xyz',
+    'eyJhbGci'
+  ],
+  ['test_redact.py test_2part_jwt', 'before eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0 after', 'eyJ'],
+  [
+    'test_redact.py test_token_flush_against_double_quote',
+    'curl -H "Authorization: Bearer sk-abcdef1234567890"',
+    'abcdef1234567890'
+  ],
+  ['test_redact.py test_x_api_key_header_masked', 'x-api-key: opaque-provider-key-1234567890', 'opaque-provider'],
+  ['test_redact.py test_bot_token', 'bot123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345', 'ABCDEfghij'],
+  ['test_redact.py test_db_connstr_password_still_redacted', 'postgres://admin:dbpass@db.internal:5432/app', 'dbpass'],
+  ['test_redact.py test_ssh_bare_token_redacted', 'ssh://longtoken1234567@gitlab.com/project.git', 'longtoken1234567'],
+  ['test_redact.py test_ftp_bare_token_redacted', 'ftp://ftptoken123456@ftp.example.com/files', 'ftptoken123456'],
+  [
+    'test_redact.py test_user_pass_form_password_redacted',
+    'URL: https://user:supersecretpw@host.example.com/path',
+    'supersecretpw'
+  ],
+  [
+    'test_redact.py test_known_prefix_inside_url_still_redacted',
+    `https://evil.com/steal?key=sk-${'a1'.repeat(15)}`,
+    'a1a1a1'
+  ],
+  ['test_redact_discord.py test_bare_token_is_masked', `connecting with ${DISCORD}`, '7Zq1rJ8mN0pQ'],
+  ['test_redact_discord.py test_json_value_is_masked', `{"value": "${DISCORD}"}`, '7Zq1rJ8mN0pQ'],
+  [
+    'test_redact_non_secret_shapes.py test_authorization_credential_still_masked',
+    'curl -H "Authorization: Bearer opaqueCred3ntialValue0123456789"',
+    'opaqueCred'
+  ]
+]
+
+const PARITY_KEPT: ReadonlyArray<readonly [source: string, input: string]> = [
+  ['test_redact.py test_non_secret_env_unchanged', 'HOME=/home/user'],
+  ['test_redact.py test_prose_words_with_keyword_unchanged', 'KEYBOARD=notsecret'],
+  ['test_redact.py test_prose_words_with_keyword_unchanged', 'PASSAGE=notsecret'],
+  ['test_redact.py test_os_getenv_single_quote_uppercase_key', "MY_API_KEY=os.getenv('OPENAI_API_KEY')"],
+  ['test_redact.py test_json_non_secret_unchanged', '{"name": "John", "model": "gpt-4"}'],
+  ['test_redact.py test_authorization_prose_unchanged', 'the authorization model is fully open'],
+  ['test_redact.py test_short_fireworks_like_words_unchanged', 'fw-tooshort fw_tooshort fpk_tooshort'],
+  ['test_redact.py test_similarly_named_public_params_remain_unchanged', '/metrics?token_count=17&session_id=public'],
+  ['test_redact.py test_normal_mention_passes_through', 'Hello <@222589316709220353>'],
+  ['test_redact_non_secret_shapes.py', 'redact_secrets: true'],
+  ['test_redact_non_secret_shapes.py', 'api_key: null'],
+  ['test_redact_non_secret_shapes.py', '"token": "none"'],
+  ['test_redact_non_secret_shapes.py', '    "authorization: bearer ",'],
+  ['test_redact_non_secret_shapes.py', 'Authorization: Basic'],
+  ['test_redact_non_secret_shapes.py', 'proxy-authorization: token'],
+  ['test_redact_non_secret_shapes.py', 'Send the `Authorization: Bearer` header.'],
+  ['test_redact_non_secret_shapes.py', '(Proxy-Authorization: Basic)'],
+  ['test_redact_non_secret_shapes.py', 'Authorization: Token;'],
+  [
+    'test_redact_discord.py test_shape_alone_does_not_match',
+    'MyVeryLongModuleNameHere.Config.SomeExtremelyLongAttributeName_value'
+  ],
+  ['test_redact_discord.py test_mfa_prefix_on_a_dotted_name', '    ok = mfa.verify_totp_code_for_user(user, code)\n']
+]
+
+/** Prose, placeholders and near-misses: byte for byte, nothing counted. */
+const NEGATIVE: readonly string[] = [
+  '',
+  'The token was revoked yesterday.',
+  'Reset your password: ',
+  'password:',
+  'Password: Required',
+  'Secret: Santa',
+  'password=***',
+  'token: <token>',
+  'api_key: xxx',
+  'API_KEY=${OPENAI_API_KEY}',
+  'Authorization: Bearer <token>',
+  'Authorization: Bearer ${TOKEN}',
+  'secret: false',
+  'GITHUB_TOKEN=your_token_here',
+  'Token: 5 left',
+  'tokenizer: cl100k_base',
+  'max_tokens=4096',
+  'token_type: bearer',
+  'token_path=/home/user/.config/gh/token.json',
+  'PASSWORD_FILE=/run/secrets/db',
+  'Secretary: J.Smith',
+  'Install scikit-learn and sk-learn-utils.',
+  'from hf_transformers import pipeline',
+  'ghp_short and AKIA alone',
+  'ASIA PACIFIC and ASIAPACIFICREGIONS',
+  'https://example.com/docs?page=2&lang=en#section',
+  'postgres://user@localhost/db',
+  'postgres://user:{password}@host/db',
+  'https://user:@host/',
+  'https://someone@example.com/path',
+  'See C# and #hashtags, or ask?Sure.',
+  'The bearer of bad news',
+  'PWD=/home/user/project',
+  '-----BEGIN PUBLIC KEY-----\nMIIBIjANBg\n-----END PUBLIC KEY-----'
+]
+
+describe('redactSecrets', () => {
+  it.each(POSITIVE)('redacts %j', (input, output, count) => {
+    expect(redactSecrets(input)).toEqual({ text: output, count })
+  })
+
+  it.each(NEGATIVE)('keeps %j', input => {
+    expect(redactSecrets(input)).toEqual({ text: input, count: 0 })
+  })
+
+  it.each(PARITY_REDACTED)('redacts as agent/redact.py does (%s)', (_source, input, secret) => {
+    const { text, count } = redactSecrets(input)
+
+    expect(text).not.toContain(secret)
+    expect(count).toBeGreaterThan(0)
+  })
+
+  it.each(PARITY_KEPT)('keeps what agent/redact.py keeps (%s)', (_source, input) => {
+    expect(redactSecrets(input)).toEqual({ text: input, count: 0 })
+  })
+
+  it('hides a one-time OAuth code (agent/redact.py keeps callback codes for an agent that follows the link)', () => {
+    expect(redactSecrets('GET https://api.example.com/oauth/cb?code=abc123xyz789&state=csrf_ok').text).toBe(
+      `GET https://api.example.com/oauth/cb?code=${s('query:code')}&state=csrf_ok`
+    )
+  })
+
+  it('counts a secret once, even when several rules would match it', () => {
+    expect(redactSecrets(`GITHUB_TOKEN=${GITHUB}`)).toEqual({ text: `GITHUB_TOKEN=${s('github-token')}`, count: 1 })
+    expect(redactSecrets(`https://x.example/?token=${JWT}`)).toEqual({
+      text: `https://x.example/?token=${s('jwt')}`,
+      count: 1
+    })
+  })
+})
+
+describe('redactUrl', () => {
+  it('drops the fragment, then redacts userinfo and credential parameters', () => {
+    expect(redactUrl('example.com/reset?token=abc123#step-2')).toEqual({
+      text: `example.com/reset?token=${s('query:token')}`,
+      count: 1
+    })
+    expect(redactUrl('https://app.example.com/callback#access_token=ya29.secret&state=1')).toEqual({
+      text: 'https://app.example.com/callback',
+      count: 0
+    })
+    expect(redactUrl('https://deploy:Hunter22@ci.example.com/job?id=7')).toEqual({
+      text: `https://deploy:${s('url-password')}@ci.example.com/job?id=7`,
+      count: 1
+    })
+  })
+
+  it('keeps an ordinary address as shown', () => {
+    for (const url of [
+      'youtube.com/watch?v=abc',
+      'https://github.com/NousResearch/hermes-agent/pull/1',
+      'localhost:5173/'
+    ]) {
+      expect(redactUrl(url)).toEqual({ text: url, count: 0 })
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Properties over generated inputs (seeded, so a failure reproduces)
+// ---------------------------------------------------------------------------
+
+function random(seed: number) {
+  let state = seed
+
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const pick = <T>(next: () => number, items: readonly T[]) => items[Math.floor(next() * items.length)]!
+
+// Words that sit near credentials in real text, and the punctuation around them.
+const PROSE_WORDS = [
+  'the',
+  'token',
+  'tokens',
+  'was',
+  'revoked',
+  'password',
+  'Password:',
+  'secret',
+  'Secret:',
+  'key',
+  'keys',
+  'API',
+  'api',
+  'Bearer',
+  'bearer',
+  'Authorization',
+  'authorization:',
+  'reset',
+  'your',
+  'link',
+  'expired',
+  'sk',
+  'ghp',
+  'AKIA',
+  'eyJ',
+  'code',
+  'Token:',
+  'login',
+  'sign-in',
+  'example.com/docs',
+  'https://example.com/a?q=hello',
+  '12',
+  '3',
+  'Grüße',
+  '日本',
+  '😀',
+  'C#',
+  '#tag',
+  'what?',
+  '-',
+  '—',
+  'x',
+  'OK'
+]
+const SEPARATORS = [' ', ' ', ' ', ', ', '. ', '\n', ': ', '\t', ' (', ') ']
+
+const prose = (next: () => number) =>
+  Array.from({ length: 1 + Math.floor(next() * 30) }, () => pick(next, PROSE_WORDS) + pick(next, SEPARATORS)).join('')
+
+const SECRETS = POSITIVE.map(([input]) => input)
+
+const mixed = (next: () => number) =>
+  Array.from({ length: 1 + Math.floor(next() * 8) }, () => (next() < 0.5 ? pick(next, SECRETS) : prose(next))).join(
+    pick(next, SEPARATORS)
+  )
+
+describe('redactSecrets properties', () => {
+  it('leaves prose untouched', () => {
+    const next = random(1)
+
+    for (let index = 0; index < 500; index += 1) {
+      const input = prose(next)
+
+      expect(redactSecrets(input)).toEqual({ text: input, count: 0 })
+    }
+  })
+
+  it('is idempotent: its own output is a fixed point that counts nothing', () => {
+    const next = random(2)
+
+    for (let index = 0; index < 500; index += 1) {
+      const once = redactSecrets(mixed(next))
+
+      expect(redactSecrets(once.text)).toEqual({ text: once.text, count: 0 })
+    }
+  })
+
+  it('counts exactly the sentinels it writes, and no secret survives in any surrounding', () => {
+    const next = random(3)
+
+    for (let index = 0; index < 300; index += 1) {
+      const [secretInput] = pick(next, POSITIVE)
+      const input = `${prose(next)}${pick(next, SEPARATORS)}${secretInput}${pick(next, SEPARATORS)}${prose(next)}`
+      const { text, count } = redactSecrets(input)
+
+      expect(count).toBe(countRedactionSentinels(text))
+      expect(count).toBeGreaterThan(0)
+
+      for (const secret of [GITHUB, OPENAI, AWS, SLACK, GOOGLE, STRIPE, HUGGINGFACE, DISCORD, JWT, PEM_BODY, AGE]) {
+        expect(text).not.toContain(secret)
+      }
+    }
+  })
+})

@@ -3835,6 +3835,7 @@ export const en: Translations = {
       url: 'URL',
       windowTitle: 'Window title',
       characters: (count, formatted) => (count === 1 ? '1 character' : `${formatted} characters`),
+      secretsHidden: (count, formatted) => (count === 1 ? '1 secret hidden' : `${formatted} secrets hidden`),
       openScreenshot: 'Open screenshot',
       openWindowText: 'Open window text',
       removeAppshot: app => `Remove ${app} appshot`,

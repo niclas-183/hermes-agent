@@ -129,6 +129,7 @@ describe('composer appshot chip', () => {
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(within(dialog).getByRole('region', { name: 'Window text' }).textContent).toBe(read.text)
+    expect(within(dialog).queryByText(/hidden/)).toBeNull()
 
     fireEvent.keyDown(dialog, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -172,6 +173,29 @@ describe('composer appshot chip', () => {
     expect(swapped.appshot).toMatchObject({ removed: ['url'] })
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text and window title')
     expect(chip().textContent).toContain('Helium · YouTube - Helium')
+  })
+
+  it('says how many secrets main hid, counting only the parts still included', async () => {
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => NEW_PATH)
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText, savePastedText } })
+    const redacted: AppshotText = {
+      context: { ...read.context, url: 'example.com/r?token=«redacted:query:token»' },
+      text: 'key «redacted:api-key» and «redacted:jwt»',
+      truncated: false,
+      redactions: 3
+    }
+    await renderComposer([image, { ...text, appshot: { id: ID, part: 'text', read: redacted, removed: [], owned: true } }])
+    const dialog = await openDetail()
+
+    expect(within(dialog).getByText('3 secrets hidden')).toBeDefined()
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove URL' }))
+    })
+
+    await waitFor(() => expect(within(dialog).getByText('2 secrets hidden')).toBeDefined())
+    expect(parseAppshotText(savePastedText.mock.calls[0]![0])?.redactions).toBe(2)
   })
 
   it('drops the text attachment and its file once text, URL and title are all gone, keeping the app on the chip', async () => {
@@ -351,5 +375,19 @@ describe('sent appshot chip', () => {
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(4)
     expect(within(dialog).queryByRole('button', { name: /^Remove/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull()
+  })
+
+  it('reads the redaction count back from the sent file', async () => {
+    const { formatAppshotText } = await import('@/lib/appshot-context')
+    const readFileText = vi.fn(async () => ({ path: NEW_PATH, text: formatAppshotText({ ...read, redactions: 1 }) }))
+    const readFileDataUrl = vi.fn(async () => THUMB)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { readFileDataUrl, readFileText } })
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={{ ...group, textPath: NEW_PATH, textRef: `@file:${NEW_PATH}` }} />))
+    })
+
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
+    expect(within(await openDetail()).getByText('1 secret hidden')).toBeDefined()
   })
 })

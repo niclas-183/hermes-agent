@@ -3808,6 +3808,7 @@ export const zhOverrides = {
       url: 'URL',
       windowTitle: '窗口标题',
       characters: (_count, formatted) => `${formatted} 个字符`,
+      secretsHidden: (_count, formatted) => `已隐藏 ${formatted} 项敏感信息`,
       openScreenshot: '打开截图',
       openWindowText: '打开窗口文本',
       removeAppshot: app => `移除来自 ${app} 的应用快照`,

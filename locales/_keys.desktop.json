@@ -1051,6 +1051,7 @@
     "composer.appshot.removeWindowText",
     "composer.appshot.removeWindowTitle",
     "composer.appshot.screenshot",
+    "composer.appshot.secretsHidden",
     "composer.appshot.title",
     "composer.appshot.url",
     "composer.appshot.windowText",
