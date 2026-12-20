@@ -84,17 +84,10 @@ function installOnWindows(saved: object = { enabled: true, chord: 'alt' }, platf
   writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
   electron.userData = dir
   configDir = dir
-  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-  Object.defineProperty(process, 'platform', { ...platform, value: platformName })
-
-  try {
-    const dispose = installCommandScreenshot({ rendererUrl, log })
-    cleanup = () => {
-      dispose()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  } finally {
-    Object.defineProperty(process, 'platform', platform)
+  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName })
+  cleanup = () => {
+    dispose()
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 

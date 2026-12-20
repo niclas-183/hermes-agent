@@ -25,14 +25,17 @@ const TEXT_JOBS_MAX = 4
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({
   rendererUrl,
-  log
+  log,
+  platform = process.platform
 }: {
   rendererUrl: string
   /** desktop.log: window-text skips, never the text. */
   log: (line: string) => void
+  /** The OS whose gesture and capture path to install; tests pass one instead of faking `process.platform`. */
+  platform?: NodeJS.Platform
 }): () => void {
-  const mac = process.platform === 'darwin'
-  const windows = process.platform === 'win32'
+  const mac = platform === 'darwin'
+  const windows = platform === 'win32'
 
   if (!mac && !windows) {
     return () => undefined
