@@ -4,7 +4,11 @@ import { dirname, resolve, win32 } from 'node:path'
 import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
-import type { ScreenshotTextResult } from './command-screenshot-types'
+import {
+  SCREENSHOT_TEXT_MAX_CHARS,
+  type ScreenshotTextResult,
+  type ScreenshotWindowContext
+} from './command-screenshot-types'
 
 /**
  * Apps whose window text is never read: password managers and the Windows
@@ -18,6 +22,8 @@ export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
   'keepass.exe',
   'keepassxc.exe',
   'dashlane.exe',
+  'enpass.exe',
+  'keeperpasswordmanager.exe',
   'lastpass.exe',
   'credentialuibroker.exe',
   'logonui.exe',
@@ -28,37 +34,30 @@ export function isWindowTextDenied(process: string): boolean {
   return WINDOW_TEXT_DENIED_PROCESSES.includes(process.toLowerCase())
 }
 
-export type WindowTextUnavailableReason =
-  | 'no-window'
-  | 'elevated'
-  | 'frame-host'
-  | 'uia-error'
-  | 'timeout'
-  | 'helper-error'
+export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'timeout' | 'helper-error'
 
+/**
+ * `ok` once the helper identified the window, even with no text (a slow,
+ * hung or text-less app, `partial` at its deadline). `unavailable` with a
+ * context: the window is known but its text could not be read at all.
+ */
 export type WindowTextResult =
   | {
       status: 'ok'
-      process: string
-      app: string
+      context: ScreenshotWindowContext
       text: string
       truncated: boolean
       partial: boolean
-      source: 'text-pattern' | 'tree' | 'mixed'
+      source: 'text-pattern' | 'tree' | 'mixed' | 'none'
     }
   | { status: 'denied'; process: string; app: string }
-  | { status: 'empty'; process: string; app: string }
-  | { status: 'unavailable'; reason: WindowTextUnavailableReason; process?: string }
+  | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext }
 
-const HELPER_REASONS: readonly WindowTextUnavailableReason[] = [
-  'no-window',
-  'elevated',
-  'frame-host',
-  'uia-error',
-  'timeout'
-]
-const SOURCES = ['text-pattern', 'tree', 'mixed'] as const
+const HELPER_REASONS: readonly WindowTextUnavailableReason[] = ['no-window', 'elevated', 'frame-host']
+const SOURCES = ['text-pattern', 'tree', 'mixed', 'none'] as const
 const NAME_MAX = 260
+const TITLE_MAX = 512
+const URL_MAX = 2048
 
 export function resolveCommandScreenshotTextPath(
   appPath = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -76,16 +75,47 @@ const unavailable = (reason: WindowTextUnavailableReason): WindowTextResult => (
 const shortString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= NAME_MAX
 
+// One header line each in the attachment: control and line-break chars become spaces.
+const oneLine = (value: string) =>
+  value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+
+// At most `max` UTF-16 units, never ending on half a surrogate pair.
+const clamp = (value: string, max: number) =>
+  value.length <= max ? value : value.slice(0, /[\ud800-\udbff]/.test(value[max - 1]!) ? max - 1 : max)
+
 // The helper reports a lowercase file name; an app name falls back to its stem.
-const appFor = (process: string, app: unknown) => (shortString(app) ? app : process.replace(/\.exe$/i, ''))
+const appFor = (process: string, app: unknown) =>
+  (shortString(app) && oneLine(app)) || process.replace(/\.exe$/i, '')
+
+// A typed search (whitespace) or an over-long value is no URL.
+const urlFor = (url: unknown) =>
+  typeof url === 'string' && url.length <= URL_MAX && /^[^\s\u0000-\u001f\u007f-\u009f]+$/.test(url) ? url : undefined
+
+function contextFor(message: Record<string, unknown>, process: string): ScreenshotWindowContext {
+  const url = urlFor(message.url)
+
+  return {
+    app: appFor(process, message.app),
+    process,
+    title: typeof message.title === 'string' ? clamp(oneLine(message.title), TITLE_MAX).trim() : '',
+    ...(url ? { url } : {})
+  }
+}
 
 function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
   const { status, reason } = message
-  const process = shortString(message.process) ? message.process.toLowerCase() : null
+  const process = shortString(message.process) ? oneLine(message.process).toLowerCase() : null
 
   if (status === 'unavailable') {
     return HELPER_REASONS.includes(reason as WindowTextUnavailableReason)
-      ? { status, reason: reason as WindowTextUnavailableReason, ...(process ? { process } : {}) }
+      ? {
+          status,
+          reason: reason as WindowTextUnavailableReason,
+          ...(process ? { context: contextFor(message, process) } : {})
+        }
       : null
   }
 
@@ -93,7 +123,7 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
     return null
   }
 
-  if (status === 'denied' || status === 'empty') {
+  if (status === 'denied') {
     return { status, process, app: appFor(process, message.app) }
   }
 
@@ -109,20 +139,18 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
     return null
   }
 
-  return text.trim()
-    ? {
-        status,
-        process,
-        app: appFor(process, message.app),
-        text,
-        truncated,
-        partial,
-        source: source as (typeof SOURCES)[number]
-      }
-    : { status: 'empty', process, app: appFor(process, message.app) }
+  return {
+    status,
+    context: contextFor(message, process),
+    // Whitespace-only text is no text.
+    text: text.trim() ? text : '',
+    truncated,
+    partial,
+    source: source as (typeof SOURCES)[number]
+  }
 }
 
-/** One JSON line from the helper; anything else is unavailable. A denied process always wins. */
+/** One JSON line from the helper; anything else is unavailable. A denied process always wins, with no context. */
 export function parseWindowTextResult(stdout: string): WindowTextResult {
   let value: unknown
 
@@ -142,8 +170,8 @@ export function parseWindowTextResult(stdout: string): WindowTextResult {
     return unavailable('helper-error')
   }
 
-  if (result.status !== 'denied' && result.process && isWindowTextDenied(result.process)) {
-    return { status: 'denied', process: result.process, app: appFor(result.process, 'app' in result ? result.app : '') }
+  if (result.status !== 'denied' && result.context && isWindowTextDenied(result.context.process)) {
+    return { status: 'denied', process: result.context.process, app: result.context.app }
   }
 
   return result
@@ -168,14 +196,15 @@ const HELPER_MARGIN_MS = 500
 /**
  * Run the per-gesture helper once. Never rejects: a spawn failure, oversized
  * or malformed output, or a helper still running at `timeoutMs` (killed)
- * resolves unavailable. Truncated text ends with a visible marker line.
+ * resolves unavailable. The helper subtracts its own startup from its budget,
+ * so it reports (partial) before this kill.
  */
 export function extractWindowText({
   windowId,
   helperPath,
   spawn = nodeSpawn,
   timeoutMs = 2000,
-  maxChars = 200_000
+  maxChars = SCREENSHOT_TEXT_MAX_CHARS
 }: ExtractWindowTextOptions): Promise<WindowTextResult> {
   return new Promise(resolveResult => {
     // Every char may be a six-byte \uXXXX escape.
@@ -235,18 +264,7 @@ export function extractWindowText({
 
       chunks.push(buffer)
     })
-    child.once('close', () => {
-      const result = parseWindowTextResult(Buffer.concat(chunks).toString('utf8'))
-
-      finish(
-        result.status === 'ok' && result.truncated
-          ? {
-              ...result,
-              text: `${result.text}\n\n[Truncated by Hermes: the window had more than ${maxChars.toLocaleString('en-US')} characters of text.]`
-            }
-          : result
-      )
-    })
+    child.once('close', () => finish(parseWindowTextResult(Buffer.concat(chunks).toString('utf8'))))
 
     if (!child.stdout) {
       finish(unavailable('helper-error'), true)
@@ -254,30 +272,29 @@ export function extractWindowText({
   })
 }
 
-/** What the renderer may learn: the text, or why there is none. Never the process path. */
+/** What the renderer may learn: the window's context and text, or why there is none. Never the process path. */
 export function toScreenshotTextResult(result: WindowTextResult): ScreenshotTextResult {
   switch (result.status) {
     case 'ok':
-      return { ok: true, text: result.text, app: result.app, truncated: result.truncated }
+      return { ok: true, context: result.context, text: result.text, truncated: result.truncated }
     case 'denied':
       return { ok: false, reason: 'denied', app: result.app }
-    case 'empty':
-      return { ok: false, reason: 'empty' }
     case 'unavailable':
-      return { ok: false, reason: 'unavailable' }
+      // A known window still goes out with an empty body; only an unknown one is unavailable.
+      return result.context
+        ? { ok: true, context: result.context, text: '', truncated: false }
+        : { ok: false, reason: 'unavailable' }
   }
 }
 
-/** A desktop.log line for every skipped read; the text itself is never logged. */
+/** A desktop.log line for every read without text; the text, title and URL are never logged. */
 export function windowTextSkipLog(result: WindowTextResult): string | null {
   switch (result.status) {
     case 'ok':
-      return null
+      return result.text ? null : `[screenshot] window text empty for ${result.context.process}${result.partial ? ' (partial)' : ''}`
     case 'denied':
       return `[screenshot] window text skipped: ${result.process} is on the privacy list`
-    case 'empty':
-      return `[screenshot] window text empty for ${result.process}`
     case 'unavailable':
-      return `[screenshot] window text unavailable (${result.reason})${result.process ? ` for ${result.process}` : ''}`
+      return `[screenshot] window text unavailable (${result.reason})${result.context ? ` for ${result.context.process}` : ''}`
   }
 }

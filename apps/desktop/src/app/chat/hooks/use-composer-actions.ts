@@ -118,8 +118,13 @@ export interface PastedTextOptions {
   name?: string
   /** Chip label in place of "Pasted content"; the size suffix stays. */
   label?: string
-  /** Checked after the save, before the chip is added: false drops it. */
+  /** Checked after the save, before the chip is added: false drops it and deletes its file. */
   isCurrent?: () => boolean
+  /**
+   * A messaging chat can take no file and this text must not go inline: called instead of
+   * attaching anything, so the caller says why (never "Pasted text is too large").
+   */
+  onMessagingChat?: () => void
 }
 
 export interface DroppedFile {
@@ -828,10 +833,11 @@ export function useComposerActions({
    * error toast: inlining it would put that oversized text in the editor.
    * A messaging-platform chat also keeps the paste inline: the gateway
    * refuses `file.attach` for a session that is not local, so the chip
-   * could never be sent, while the same text sends as a message.
+   * could never be sent, while the same text sends as a message. Text that
+   * is not a paste (`onMessagingChat`) is not attached there at all.
    */
   const attachPastedText = useCallback(
-    async (text: string, { isCurrent, label, name }: PastedTextOptions = {}) => {
+    async (text: string, { isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
       const save = window.hermesDesktop?.savePastedText
 
       if (!text || !save) {
@@ -843,6 +849,12 @@ export function useComposerActions({
       const messagingRow = storedId && $messagingSessions.get().find(row => sessionMatchesStoredId(row, storedId))
 
       if (messagingRow && isMessagingSource(messagingRow.source)) {
+        if (onMessagingChat) {
+          onMessagingChat()
+
+          return true
+        }
+
         if (new TextEncoder().encode(text).length <= LARGE_PASTE_MAX_BYTES) {
           return false
         }
@@ -856,7 +868,14 @@ export function useComposerActions({
       try {
         const savedPath = await save(text, name)
 
-        if (!savedPath || (isCurrent && !isCurrent())) {
+        if (!savedPath) {
+          return false
+        }
+
+        if (isCurrent && !isCurrent()) {
+          // No chip will ever point at it: text read from another app must not linger on disk.
+          void window.hermesDesktop?.deletePastedText?.(savedPath).catch(() => undefined)
+
           return false
         }
 

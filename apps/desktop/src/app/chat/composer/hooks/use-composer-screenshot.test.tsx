@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 import { en } from '@/i18n/en'
+import { parseAppshotText } from '@/lib/appshot-context'
 import { createComposerAttachmentScope } from '@/store/composer'
 import { $notifications } from '@/store/notifications'
 
@@ -19,11 +20,14 @@ const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(async (_blob: Blob, isCurrent?: () => boolean) => isCurrent?.() ?? true)
 
 const onAttachText = vi.fn(
-  async (_text: string, options?: { name?: string; label?: string; isCurrent?: () => boolean }) =>
-    options?.isCurrent?.() ?? true
+  async (
+    _text: string,
+    options?: { name?: string; label?: string; isCurrent?: () => boolean; onMessagingChat?: () => void }
+  ) => options?.isCurrent?.() ?? true
 )
 
 const copy = en.settings.screenshot
+const notepad = { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' }
 
 function mount(target: string, surfaceId: string, key = 'draft-a') {
   const scope = { ...MAIN_COMPOSER_SCOPE, target, attachments: createComposerAttachmentScope() }
@@ -131,10 +135,10 @@ describe('screenshot composer routing', () => {
 })
 
 describe('screenshot window text', () => {
-  it('attaches the window text as a labelled file after the image', async () => {
+  it('attaches the window text, headed by its window context, as a labelled file after the image', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
-    captureText.mockResolvedValue({ ok: true, text: 'meeting notes', app: 'Notepad', truncated: false })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false })
     mount('main', 'primary')
     fire('gesture')
 
@@ -142,10 +146,58 @@ describe('screenshot window text', () => {
     expect(captureText).toHaveBeenCalledExactlyOnceWith('gesture')
     expect(onAttach.mock.invocationCallOrder[0]).toBeLessThan(onAttachText.mock.invocationCallOrder[0]!)
     const [text, options] = onAttachText.mock.calls[0]!
-    expect(text).toBe('meeting notes')
+    expect(parseAppshotText(text)).toEqual({ context: notepad, text: 'meeting notes', truncated: false })
     expect(options).toMatchObject({ name: 'Notepad', label: copy.textAttachmentLabel.replace('{app}', 'Notepad') })
     expect(options?.isCurrent?.()).toBe(true)
     expect($notifications.get()).toEqual([])
+  })
+
+  it('still attaches the window context when the app exposed no text', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    const helium = { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' }
+    captureText.mockResolvedValue({ ok: true, context: helium, text: '', truncated: false })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    const [text] = onAttachText.mock.calls[0]!
+    expect(parseAppshotText(text)).toEqual({ context: helium, text: '', truncated: false })
+    expect(text).toContain('URL: youtube.com/watch?v=abc')
+    expect($notifications.get()).toEqual([])
+  })
+
+  it('puts an app name into the label and notices literally, even one with $ patterns', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    const app = "Evil $' $& $` App"
+    captureText.mockResolvedValueOnce({ ok: true, context: { ...notepad, app }, text: 'x', truncated: false })
+    mount('main', 'primary')
+    fire('first')
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(onAttachText.mock.calls[0]![1]).toMatchObject({ name: app, label: `${app} window text` })
+
+    captureText.mockResolvedValueOnce({ ok: false, reason: 'denied', app })
+    fire('second')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]!.message).toBe(`${app} is on the privacy list, so no window text was attached.`)
+  })
+
+  it('tells a messaging chat that window text cannot be attached there, never that a paste is too large', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'x'.repeat(100), truncated: false })
+    // What attachPastedText does in a messaging chat when the caller passes onMessagingChat.
+    onAttachText.mockImplementationOnce(async (_text, options) => {
+      options?.onMessagingChat?.()
+
+      return true
+    })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]).toMatchObject({ kind: 'info', message: copy.textMessagingChat })
   })
 
   it('never holds the image or the next gesture for a slow text read', async () => {
@@ -189,11 +241,9 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(messages()).toHaveLength(2))
     expect(messages().map(({ message }) => message)).toContain(copy.textUnavailable)
 
-    for (const reason of ['empty', 'disabled'] as const) {
-      captureText.mockResolvedValueOnce({ ok: false, reason })
-      fire(reason)
-      await waitFor(() => expect(captureText).toHaveBeenLastCalledWith(reason))
-    }
+    captureText.mockResolvedValueOnce({ ok: false, reason: 'disabled' })
+    fire('disabled')
+    await waitFor(() => expect(captureText).toHaveBeenLastCalledWith('disabled'))
 
     await act(async () => undefined)
     expect(messages()).toHaveLength(2)
@@ -210,7 +260,7 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
 
     hook.rerender({ sessionKey: 'draft-b' })
-    await act(async () => answer({ ok: true, text: 'meeting notes', app: 'Notepad', truncated: false }))
+    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false }))
     expect(onAttachText).not.toHaveBeenCalled()
     expect($notifications.get()).toEqual([])
   })

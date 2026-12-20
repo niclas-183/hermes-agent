@@ -613,8 +613,9 @@ describe('useComposerActions window text attachment', () => {
     const savePastedText = vi.fn(
       async (_text: string, _name?: string) => '/tmp/composer-pastes/notepad_window_text_1.txt'
     )
+    const deletePastedText = vi.fn(async (_path: string) => true)
     const add = vi.fn<(attachment: ComposerAttachment) => void>()
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText } })
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText, deletePastedText } })
 
     const { result } = renderHook(() =>
       useComposerActions({
@@ -631,7 +632,7 @@ describe('useComposerActions window text attachment', () => {
       })
     )
 
-    return { add, result, savePastedText }
+    return { add, deletePastedText, result, savePastedText }
   }
 
   it('names the file after the app and labels the chip with the given label', async () => {
@@ -655,8 +656,8 @@ describe('useComposerActions window text attachment', () => {
     )
   })
 
-  it('adds no chip when the draft changed while the file was saved', async () => {
-    const { add, result, savePastedText } = render()
+  it('adds no chip when the draft changed while the file was saved, and deletes that file', async () => {
+    const { add, deletePastedText, result, savePastedText } = render()
     let current = true
     savePastedText.mockImplementationOnce(async () => {
       current = false
@@ -668,6 +669,14 @@ describe('useComposerActions window text attachment', () => {
       result.current.attachPastedText('meeting notes', { name: 'Notepad', isCurrent: () => current })
     ).resolves.toBe(false)
     expect(add).not.toHaveBeenCalled()
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith('/tmp/composer-pastes/notepad_window_text_1.txt')
+  })
+
+  it('keeps the file of an attached chip', async () => {
+    const { deletePastedText, result } = render()
+
+    await expect(result.current.attachPastedText('meeting notes', { isCurrent: () => true })).resolves.toBe(true)
+    expect(deletePastedText).not.toHaveBeenCalled()
   })
 })
 
@@ -724,6 +733,21 @@ describe('useComposerActions large paste in a messaging-platform chat', () => {
     expect(savePastedText).not.toHaveBeenCalled()
     expect(add).not.toHaveBeenCalled()
     expect($notifications.get().at(-1)).toMatchObject({ kind: 'error', message: expect.stringContaining('too large') })
+  })
+
+  it('attaches no window text in any size and lets the caller say why, with no paste error', async () => {
+    $notifications.set([])
+    const { add, result, savePastedText } = pasteInto('tg-1')
+    const onMessagingChat = vi.fn()
+
+    for (const text of ['short window text', 'é'.repeat(LARGE_PASTE_MAX_BYTES / 2 + 1)]) {
+      await expect(result.current.attachPastedText(text, { name: 'Notepad', onMessagingChat })).resolves.toBe(true)
+    }
+
+    expect(onMessagingChat).toHaveBeenCalledTimes(2)
+    expect(savePastedText).not.toHaveBeenCalled()
+    expect(add).not.toHaveBeenCalled()
+    expect($notifications.get()).toEqual([])
   })
 
   it('uses the selected chat when the main composer names none', async () => {

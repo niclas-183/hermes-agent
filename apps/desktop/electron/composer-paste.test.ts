@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { COMPOSER_PASTES_DIRNAME, writeComposerPaste } from './composer-paste'
+import { COMPOSER_PASTES_DIRNAME, deleteComposerPaste, writeComposerPaste } from './composer-paste'
 
 const scratch: string[] = []
 
@@ -44,5 +44,73 @@ describe('writeComposerPaste', () => {
     for (const name of names) {
       expect(fs.readFileSync(path.join(hermesHome, COMPOSER_PASTES_DIRNAME, name), 'utf8')).toBe('window body')
     }
+  })
+})
+
+describe('deleteComposerPaste', () => {
+  const home = () => {
+    const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    scratch.push(hermesHome)
+
+    return hermesHome
+  }
+
+  it('deletes a file writeComposerPaste wrote, and reports one already gone', async () => {
+    const hermesHome = home()
+    const windowText = await writeComposerPaste(hermesHome, 'window body', 'Notepad')
+    const paste = await writeComposerPaste(hermesHome, 'pasted body')
+
+    await expect(deleteComposerPaste(hermesHome, windowText)).resolves.toBe(true)
+    await expect(deleteComposerPaste(hermesHome, paste)).resolves.toBe(true)
+    expect(fs.existsSync(windowText) || fs.existsSync(paste)).toBe(false)
+    await expect(deleteComposerPaste(hermesHome, windowText)).resolves.toBe(false)
+  })
+
+  it('refuses any path but a generated file directly in composer-pastes, and leaves it on disk', async () => {
+    const hermesHome = home()
+    const dir = path.join(hermesHome, COMPOSER_PASTES_DIRNAME)
+    const kept = await writeComposerPaste(hermesHome, 'kept')
+    const outside = path.join(hermesHome, 'notes_window_text_2026_abcdef.txt')
+    fs.writeFileSync(outside, 'secret')
+    const config = path.join(hermesHome, 'config.yaml')
+    fs.writeFileSync(config, 'model: x')
+    fs.mkdirSync(path.join(dir, 'nested'))
+    const nested = path.join(dir, 'nested', 'pasted_content_2026_abcdef.txt')
+    fs.writeFileSync(nested, 'nested')
+
+    for (const filePath of [
+      outside,
+      config,
+      nested,
+      path.join(dir, '..', 'config.yaml'),
+      `${dir}/../${path.basename(hermesHome)}/config.yaml`,
+      path.join(dir, 'other.txt'),
+      path.join(dir, `${path.basename(kept, '.txt')}.yaml`),
+      path.relative(process.cwd(), kept),
+      dir
+    ]) {
+      await expect(deleteComposerPaste(hermesHome, filePath), filePath).rejects.toMatchObject({ code: 'invalid-path' })
+    }
+
+    expect([outside, config, nested, kept].map(file => fs.readFileSync(file, 'utf8'))).toEqual([
+      'secret',
+      'model: x',
+      'nested',
+      'kept'
+    ])
+  })
+
+  // A file symlink needs Developer Mode or admin rights on Windows.
+  it.skipIf(process.platform === 'win32')('refuses a generated-looking symlink and keeps both ends', async () => {
+    const hermesHome = home()
+    await writeComposerPaste(hermesHome, 'creates the directory')
+    const config = path.join(hermesHome, 'config.yaml')
+    fs.writeFileSync(config, 'model: x')
+    const link = path.join(hermesHome, COMPOSER_PASTES_DIRNAME, 'pasted_content_link_abcdef.txt')
+    fs.symlinkSync(config, link)
+
+    await expect(deleteComposerPaste(hermesHome, link)).rejects.toMatchObject({ code: 'invalid-path' })
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(fs.readFileSync(config, 'utf8')).toBe('model: x')
   })
 })

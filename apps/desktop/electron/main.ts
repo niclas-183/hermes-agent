@@ -145,7 +145,7 @@ import { shouldAttemptCloudBootCascade } from './cloud-boot-cascade'
 import { routeCloudSignInToMainWindow } from './cloud-signin-window'
 import { installCommandScreenshot } from './command-screenshot'
 import { composerImageTimestamp } from './composer-image-name'
-import { writeComposerPaste } from './composer-paste'
+import { deleteComposerPaste, writeComposerPaste } from './composer-paste'
 import { applyConnectionChange, cancelSshStateForward, teardownSshState } from './connection-apply'
 import {
   connectionInstallIds,
@@ -313,6 +313,7 @@ import {
   clampDataUrlReadMaxMb,
   composerImageBufferFromIpc,
   composerPasteNameFromIpc,
+  composerPastePathFromIpc,
   composerPasteTextFromIpc,
   DATA_URL_READ_DEFAULT_MAX_MB,
   dataUrlReadMaxBytesFromMb,
@@ -15527,6 +15528,15 @@ ipcMain.handle('hermes:savePastedText', async (_event, payload) => {
     composerPasteTextFromIpc(payload?.text),
     composerPasteNameFromIpc(payload?.name)
   )
+})
+
+// Only a file savePastedText wrote; composer-paste.ts refuses any other path.
+ipcMain.handle('hermes:deletePastedText', async (event, payload) => {
+  if (event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('deletePastedText: untrusted frame')
+  }
+
+  return deleteComposerPaste(HERMES_HOME, composerPastePathFromIpc(payload?.path))
 })
 
 ipcMain.handle('hermes:saveClipboardImage', async () => {

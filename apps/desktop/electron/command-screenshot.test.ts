@@ -144,8 +144,7 @@ const invoke = (name: string, event: unknown, value?: unknown) =>
 
 const notepad: WindowTextResult = {
   status: 'ok',
-  process: 'notepad.exe',
-  app: 'Notepad',
+  context: { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' },
   text: 'meeting notes',
   truncated: false,
   partial: false,
@@ -238,8 +237,8 @@ describe('Windows screenshot window text', () => {
     expect(await invoke('text', other.event, requestId)).toEqual({ ok: false, reason: 'disabled' })
     expect(await invoke('text', event, requestId)).toEqual({
       ok: true,
+      context: { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' },
       text: 'meeting notes',
-      app: 'Notepad',
       truncated: false
     })
     expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
@@ -251,6 +250,23 @@ describe('Windows screenshot window text', () => {
     expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('keepassxc.exe'))
     expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
+  })
+
+  it('drops text nobody fetched after its TTL, without waiting for another gesture', async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    const { event, sender } = subscribe()
+    // Only timers: the job must leave on its own timer, not on a clock check at the next read.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      const requestId = gesture(sender)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('drops pending text when window text or the shortcut is turned off', async () => {

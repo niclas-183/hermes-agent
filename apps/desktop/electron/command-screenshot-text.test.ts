@@ -29,15 +29,28 @@ function helper(child = new FakeChild()) {
 const line = (value: object) =>
   `${JSON.stringify(value).replace(/[^\x20-\x7e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\r\n`
 
+// The helper's flat line, and what main parses it into.
 const ok = {
   status: 'ok',
   process: 'notepad.exe',
   app: 'Notepad',
+  title: 'notes.txt - Notepad',
   text: 'Grüße\n\ud83d\ude00 done',
   truncated: false,
   partial: false,
   source: 'text-pattern'
 }
+
+const notepad = { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' }
+
+const parsedOk = {
+  status: 'ok',
+  context: notepad,
+  text: ok.text,
+  truncated: false,
+  partial: false,
+  source: 'text-pattern'
+} as const
 
 afterEach(() => {
   vi.useRealTimers()
@@ -45,17 +58,12 @@ afterEach(() => {
 
 describe('parseWindowTextResult', () => {
   it('reads every helper shape', () => {
-    expect(parseWindowTextResult(line(ok))).toEqual(ok)
+    expect(parseWindowTextResult(line(ok))).toEqual(parsedOk)
     expect(parseWindowTextResult(line({ ...ok, source: 'mixed', partial: true, truncated: true }))).toMatchObject({
       status: 'ok',
       partial: true,
       truncated: true,
       source: 'mixed'
-    })
-    expect(parseWindowTextResult(line({ status: 'empty', process: 'calc.exe', app: 'Calculator' }))).toEqual({
-      status: 'empty',
-      process: 'calc.exe',
-      app: 'Calculator'
     })
     expect(parseWindowTextResult(line({ status: 'denied', process: 'keepassxc.exe' }))).toEqual({
       status: 'denied',
@@ -63,17 +71,53 @@ describe('parseWindowTextResult', () => {
       app: 'keepassxc'
     })
 
-    for (const reason of ['no-window', 'elevated', 'frame-host', 'uia-error', 'timeout']) {
+    for (const reason of ['no-window', 'elevated', 'frame-host']) {
       expect(parseWindowTextResult(line({ status: 'unavailable', reason }))).toEqual({ status: 'unavailable', reason })
     }
 
     expect(
-      parseWindowTextResult(line({ status: 'unavailable', reason: 'frame-host', process: 'ApplicationFrameHost.exe' }))
+      parseWindowTextResult(
+        line({ status: 'unavailable', reason: 'frame-host', process: 'ApplicationFrameHost.exe', title: 'Calculator' })
+      )
     ).toEqual({
       status: 'unavailable',
       reason: 'frame-host',
-      process: 'applicationframehost.exe'
+      context: { app: 'applicationframehost', process: 'applicationframehost.exe', title: 'Calculator' }
     })
+  })
+
+  it('keeps a read with no text, even one cut off at the deadline, with its window context', () => {
+    const helium = { process: 'helium.exe', app: 'Helium', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' }
+
+    expect(parseWindowTextResult(line({ ...ok, ...helium, text: '', partial: true, source: 'none' }))).toEqual({
+      status: 'ok',
+      context: helium,
+      text: '',
+      truncated: false,
+      partial: true,
+      source: 'none'
+    })
+    // Whitespace-only text is no text.
+    expect(parseWindowTextResult(line({ ...ok, text: ' \n ' }))).toMatchObject({ status: 'ok', text: '' })
+  })
+
+  it('bounds the context: one-line title of at most 512 chars, a URL only when it is one', () => {
+    const context = (fields: object) => {
+      const result = parseWindowTextResult(line({ ...ok, ...fields }))
+
+      return result.status === 'ok' ? result.context : null
+    }
+
+    expect(context({ title: `${'t'.repeat(511)}\ud83d\ude00tail` })!.title).toBe('t'.repeat(511))
+    expect(context({ title: 'a\r\nURL: evil.example\tb' })!.title).toBe('a URL: evil.example b')
+    expect(context({ app: 'Evil\nApp' })!.app).toBe('Evil App')
+    expect(context({ title: 42 })!.title).toBe('')
+    expect(context({ url: 'example.com/a?b' })!.url).toBe('example.com/a?b')
+    expect(context({ url: `x${'y'.repeat(2047)}` })!.url).toHaveLength(2048)
+
+    for (const url of ['', 'weather in berlin', 'a\nb', `x${'y'.repeat(2048)}`, 7]) {
+      expect(context({ url })).not.toHaveProperty('url')
+    }
   })
 
   it('treats anything malformed as unavailable', () => {
@@ -88,29 +132,27 @@ describe('parseWindowTextResult', () => {
       line({ ...ok, text: 42 }),
       line({ ...ok, truncated: 'no' }),
       line({ ...ok, source: 'ocr' }),
+      line({ status: 'empty', process: 'calc.exe', app: 'Calculator' }),
       line({ status: 'unavailable', reason: 'because' }),
       line({ status: 'great', process: 'notepad.exe' })
     ]) {
       expect(parseWindowTextResult(stdout)).toEqual({ status: 'unavailable', reason: 'helper-error' })
     }
-
-    // Whitespace-only text is no text.
-    expect(parseWindowTextResult(line({ ...ok, text: ' \n ' }))).toEqual({
-      status: 'empty',
-      process: 'notepad.exe',
-      app: 'Notepad'
-    })
   })
 
-  it('denies a password manager even when a stale helper returned its text', () => {
-    expect(parseWindowTextResult(line({ ...ok, process: 'KeePassXC.exe', app: 'KeePassXC', text: 'hunter2' }))).toEqual(
-      {
-        status: 'denied',
-        process: 'keepassxc.exe',
-        app: 'KeePassXC'
-      }
-    )
-    expect(parseWindowTextResult(line({ status: 'empty', process: 'bitwarden.exe', app: 'Bitwarden' }))).toEqual({
+  it('denies a password manager with no context even when a stale helper returned its text or title', () => {
+    expect(
+      parseWindowTextResult(line({ ...ok, process: 'KeePassXC.exe', app: 'KeePassXC', title: 'Bank login', text: 'hunter2' }))
+    ).toEqual({
+      status: 'denied',
+      process: 'keepassxc.exe',
+      app: 'KeePassXC'
+    })
+    expect(
+      parseWindowTextResult(
+        line({ status: 'unavailable', reason: 'elevated', process: 'bitwarden.exe', app: 'Bitwarden', title: 'Vault' })
+      )
+    ).toEqual({
       status: 'denied',
       process: 'bitwarden.exe',
       app: 'Bitwarden'
@@ -145,7 +187,7 @@ describe('extractWindowText', () => {
     child.stdout.write(line(ok).slice(10))
     child.emit('close', 0)
 
-    await expect(pending).resolves.toEqual(ok)
+    await expect(pending).resolves.toEqual(parsedOk)
     expect(spawn).toHaveBeenCalledExactlyOnceWith(
       'C:\\Hermes\\text.exe',
       [
@@ -199,17 +241,13 @@ describe('extractWindowText', () => {
     expect(child.kill).toHaveBeenCalledOnce()
   })
 
-  it('marks truncated text visibly', async () => {
+  it('passes truncation on as a flag; the attachment formatter adds the visible marker', async () => {
     const { child, spawn } = helper()
     const pending = extractWindowText({ windowId: 1, helperPath: 'text.exe', spawn })
     child.stdout.write(line({ ...ok, text: 'first part', truncated: true }))
     child.emit('close', 0)
 
-    const result = await pending
-    expect(result).toMatchObject({ status: 'ok', truncated: true })
-    expect(result.status === 'ok' && result.text).toBe(
-      'first part\n\n[Truncated by Hermes: the window had more than 200,000 characters of text.]'
-    )
+    await expect(pending).resolves.toMatchObject({ status: 'ok', text: 'first part', truncated: true })
   })
 
   it('resolves unavailable when the helper cannot start, by throw or by error event', async () => {
@@ -237,11 +275,23 @@ describe('extractWindowText', () => {
 })
 
 describe('renderer result and log', () => {
-  it('collapses helper reasons, tells the app for a denial and never logs text', () => {
-    expect(toScreenshotTextResult({ ...ok, status: 'ok', source: 'tree' })).toEqual({
+  it('hands over a known window with its context, even with no text, and nothing for a denied app', () => {
+    expect(toScreenshotTextResult({ ...parsedOk, source: 'tree' })).toEqual({
       ok: true,
+      context: notepad,
       text: ok.text,
-      app: 'Notepad',
+      truncated: false
+    })
+    expect(toScreenshotTextResult({ ...parsedOk, text: '', partial: true, source: 'none' })).toEqual({
+      ok: true,
+      context: notepad,
+      text: '',
+      truncated: false
+    })
+    expect(toScreenshotTextResult({ status: 'unavailable', reason: 'elevated', context: notepad })).toEqual({
+      ok: true,
+      context: notepad,
+      text: '',
       truncated: false
     })
     expect(toScreenshotTextResult({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toEqual({
@@ -249,23 +299,28 @@ describe('renderer result and log', () => {
       reason: 'denied',
       app: 'KeePassXC'
     })
-    expect(toScreenshotTextResult({ status: 'empty', process: 'calc.exe', app: 'Calculator' })).toEqual({
-      ok: false,
-      reason: 'empty'
-    })
 
-    for (const reason of ['timeout', 'elevated', 'frame-host', 'uia-error', 'helper-error'] as const) {
+    for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'helper-error'] as const) {
       expect(toScreenshotTextResult({ status: 'unavailable', reason })).toEqual({ ok: false, reason: 'unavailable' })
     }
+  })
 
-    expect(windowTextSkipLog({ ...ok, status: 'ok', source: 'tree' })).toBeNull()
+  it('logs every read without text, never the text, title or URL', () => {
+    const browser = { ...notepad, url: 'example.com/secret' }
+
+    expect(windowTextSkipLog({ ...parsedOk, context: browser })).toBeNull()
     expect(windowTextSkipLog({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toContain(
       'keepassxc.exe'
     )
-    expect(windowTextSkipLog({ status: 'unavailable', reason: 'elevated', process: 'regedit.exe' })).toContain(
-      'elevated'
-    )
-    expect(windowTextSkipLog({ status: 'empty', process: 'calc.exe', app: 'Calculator' })).toContain('calc.exe')
+    expect(
+      windowTextSkipLog({ status: 'unavailable', reason: 'elevated', context: { ...notepad, process: 'regedit.exe' } })
+    ).toContain('elevated')
+
+    const empty = windowTextSkipLog({ ...parsedOk, context: browser, text: '', partial: true, source: 'none' })!
+    expect(empty).toContain('notepad.exe')
+    expect(empty).toContain('partial')
+    expect(empty).not.toContain(notepad.title)
+    expect(empty).not.toContain(browser.url)
   })
 
   it('runs the unpacked helper, never one inside the ASAR', () => {

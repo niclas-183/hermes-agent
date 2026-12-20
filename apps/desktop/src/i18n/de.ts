@@ -1787,7 +1787,8 @@ export const deOverrides = {
         'Liest zusätzlich den Text des aufgenommenen Fensters: den sichtbaren und den, den die App außerhalb des sichtbaren Bereichs bereitstellt, etwa den Rest eines langen Dokuments. Er wird als .txt-Datei angehängt, die Sie vor dem Senden entfernen können. Passwortfelder und Passwortmanager werden übersprungen. Es wird nie automatisch gesendet. Standardmäßig aus.',
       textAttachmentLabel: 'Fenstertext von {app}',
       textDenied: '{app} steht auf der Datenschutzliste, daher wurde kein Fenstertext angehängt.',
-      textUnavailable: 'Der Text dieses Fensters konnte nicht gelesen werden. Der Screenshot ist angehängt.'
+      textUnavailable: 'Der Text dieses Fensters konnte nicht gelesen werden. Der Screenshot ist angehängt.',
+      textMessagingChat: 'In einem Messaging-Chat kann kein Fenstertext angehängt werden. Der Screenshot ist angehängt.'
     },
     quickEntry: {
       enabledTitle: 'Schnelleingabe',

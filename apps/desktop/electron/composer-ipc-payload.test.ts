@@ -7,6 +7,7 @@ import {
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
   composerPasteNameFromIpc,
+  composerPastePathFromIpc,
   composerPasteTextFromIpc
 } from './hardening'
 
@@ -50,5 +51,13 @@ test('composerPasteNameFromIpc accepts an optional, bounded string name', () => 
 
   for (const name of ['', 42, {}, 'x'.repeat(257)]) {
     assert.throws(() => composerPasteNameFromIpc(name), codeOf('invalid-name'))
+  }
+})
+
+test('composerPastePathFromIpc accepts only a bounded, NUL-free path string', () => {
+  assert.equal(composerPastePathFromIpc('/home/me/.hermes/composer-pastes/a.txt'), '/home/me/.hermes/composer-pastes/a.txt')
+
+  for (const filePath of [undefined, null, '', 42, {}, 'a\0b', 'x'.repeat(4097)]) {
+    assert.throws(() => composerPastePathFromIpc(filePath), codeOf('invalid-path'))
   }
 })

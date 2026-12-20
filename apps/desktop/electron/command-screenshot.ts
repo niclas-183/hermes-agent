@@ -61,7 +61,7 @@ export function installCommandScreenshot({
   let disposed = false
   let generation = 0
   // Window text runs beside the image capture, keyed by its requestId; nothing on the image path awaits it.
-  const textJobs = new Map<string, { owner: number; promise: Promise<WindowTextResult>; expires: number }>()
+  const textJobs = new Map<string, { owner: number; promise: Promise<WindowTextResult> }>()
   let textGeneration = 0
 
   try {
@@ -84,16 +84,19 @@ export function installCommandScreenshot({
   }
 
   const startTextJob = (requestId: string, owner: number, windowId: number) => {
-    const now = Date.now()
-
-    for (const [id, job] of textJobs) {
-      if (job.expires <= now || textJobs.size >= TEXT_JOBS_MAX) {
-        textJobs.delete(id)
+    // Oldest first: Map keeps insertion order.
+    for (const id of textJobs.keys()) {
+      if (textJobs.size < TEXT_JOBS_MAX) {
+        break
       }
+
+      textJobs.delete(id)
     }
 
     const promise = extractWindowText({ windowId, helperPath: textHelperPath })
-    textJobs.set(requestId, { owner, promise, expires: now + TEXT_JOB_TTL_MS })
+    textJobs.set(requestId, { owner, promise })
+    // Text nobody fetches leaves main's memory on its own; requestIds are never reused.
+    setTimeout(() => textJobs.delete(requestId), TEXT_JOB_TTL_MS).unref?.()
     void promise.then(result => {
       const line = windowTextSkipLog(result)
 
@@ -335,11 +338,6 @@ export function installCommandScreenshot({
     }
 
     textJobs.delete(requestId as string)
-
-    if (job.expires <= Date.now()) {
-      return { ok: false, reason: 'disabled' }
-    }
-
     const current = textGeneration
     // Already bounded: extractWindowText kills the helper at its deadline and never rejects.
     const result = await job.promise

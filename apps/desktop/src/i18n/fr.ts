@@ -1792,7 +1792,8 @@ export const frOverrides = {
         "Lit aussi le texte de la fenêtre capturée : le texte visible et celui que l'application expose hors de la zone visible, comme la suite d'un long document. Il est joint sous forme de fichier .txt que vous pouvez retirer avant l'envoi. Les champs de mot de passe et les gestionnaires de mots de passe sont ignorés. Rien n'est envoyé automatiquement. Désactivé par défaut.",
       textAttachmentLabel: 'Texte de la fenêtre de {app}',
       textDenied: "{app} figure sur la liste de confidentialité : le texte de sa fenêtre n'a pas été joint.",
-      textUnavailable: 'Impossible de lire le texte de cette fenêtre. La capture est jointe.'
+      textUnavailable: 'Impossible de lire le texte de cette fenêtre. La capture est jointe.',
+      textMessagingChat: 'Le texte de la fenêtre ne peut pas être joint dans une discussion de messagerie. La capture est jointe.'
     },
     quickEntry: {
       enabledTitle: 'Saisie rapide',

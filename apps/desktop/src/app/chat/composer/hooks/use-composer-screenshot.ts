@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { type Translations, useI18n } from '@/i18n'
+import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
@@ -19,11 +20,14 @@ interface ScreenshotComposerOptions {
 
 type ScreenshotCopy = Translations['settings']['screenshot']
 
-// Why no window text was attached; `disabled` and `empty` stay silent.
+// A function replacement: `$` in an app name (any exe author picks it) is not a pattern.
+const withApp = (template: string, app: string) => template.replace('{app}', () => app)
+
+// Why no window text was attached; `disabled` stays silent.
 const TEXT_NOTICES: Partial<
   Record<Exclude<ScreenshotTextResult, { ok: true }>['reason'], (copy: ScreenshotCopy, app: string) => string>
 > = {
-  denied: (copy, app) => copy.textDenied.replace('{app}', app),
+  denied: (copy, app) => withApp(copy.textDenied, app),
   unavailable: copy => copy.textUnavailable
 }
 
@@ -96,10 +100,12 @@ export function useComposerScreenshot({
         const { copy, onAttachPastedText: attachPastedText } = latest.current
 
         if (result.ok) {
-          await attachPastedText?.(result.text, {
-            name: result.app,
-            label: copy.textAttachmentLabel.replace('{app}', result.app),
-            isCurrent
+          // Attached even with an empty body: the header still names the window (and its URL).
+          await attachPastedText?.(formatAppshotText(result), {
+            name: result.context.app,
+            label: withApp(copy.textAttachmentLabel, result.context.app),
+            isCurrent,
+            onMessagingChat: () => notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
           })
 
           return

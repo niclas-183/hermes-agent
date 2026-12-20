@@ -22,11 +22,30 @@ export interface ScreenshotWindow {
 export type ScreenshotResult =
   { ok: true; png: Uint8Array } | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' }
 
-/** `disabled` also covers an unknown, expired or already-read request. */
+/** The most window text one read returns; beyond it the read is `truncated`. */
+export const SCREENSHOT_TEXT_MAX_CHARS = 200_000
+
+/** The captured window, as far as the read could tell. Never sent for a denied app. */
+export interface ScreenshotWindowContext {
+  /** Display name (the exe's FileDescription, else its stem). */
+  app: string
+  /** Lower-case exe name, e.g. 'helium.exe'. */
+  process: string
+  /** Window title, single-line, at most 512 chars; may be ''. */
+  title: string
+  /** Browsers only: the address bar's value as shown (it may lack a scheme). */
+  url?: string
+}
+
+/**
+ * `ok` whenever the window was identified and is not denied, even with no
+ * readable text (`text: ''`): an elevated, UWP, text-less or slow app.
+ * `disabled` also covers an unknown, expired or already-read request.
+ */
 export type ScreenshotTextResult =
-  | { ok: true; text: string; app: string; truncated: boolean }
+  | { ok: true; context: ScreenshotWindowContext; text: string; truncated: boolean }
   | { ok: false; reason: 'denied'; app: string }
-  | { ok: false; reason: 'disabled' | 'empty' | 'unavailable' }
+  | { ok: false; reason: 'disabled' | 'unavailable' }
 
 export interface ScreenshotApi {
   getSettings(): Promise<ScreenshotStatus>

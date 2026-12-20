@@ -666,6 +666,15 @@ function composerPasteNameFromIpc(name: unknown): string | undefined {
   return name
 }
 
+/** Validate deletePastedText's payload: a plain path string; composer-paste.ts decides whether it may go. */
+function composerPastePathFromIpc(filePath: unknown): string {
+  if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 || filePath.includes('\0')) {
+    throw ipcPathError('invalid-path', 'deletePastedText: invalid path')
+  }
+
+  return filePath
+}
+
 function rejectUnsafePathSyntax(filePath, purpose = 'File read') {
   if (typeof filePath !== 'string') {
     throw ipcPathError('invalid-path', `${purpose} failed: file path is required.`)
@@ -999,6 +1008,7 @@ export {
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
   composerPasteNameFromIpc,
+  composerPastePathFromIpc,
   composerPasteTextFromIpc,
   DATA_URL_READ_DEFAULT_MAX_MB,
   DATA_URL_READ_MAX_MAX_MB,

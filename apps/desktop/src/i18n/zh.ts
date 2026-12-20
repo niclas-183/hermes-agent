@@ -1490,7 +1490,8 @@ export const zhOverrides = {
         '同时读取所截取窗口的文本：包括可见部分，以及应用在可见区域之外提供的内容，例如长文档的其余部分。文本会作为 .txt 文件附加，发送前可以移除。会跳过密码字段和密码管理器。绝不会自动发送。默认关闭。',
       textAttachmentLabel: '{app} 窗口文本',
       textDenied: '{app} 在隐私列表中，因此未附加其窗口文本。',
-      textUnavailable: '无法读取此窗口的文本。截图已附加。'
+      textUnavailable: '无法读取此窗口的文本。截图已附加。',
+      textMessagingChat: '消息平台聊天中无法附加窗口文本。截图已附加。'
     },
     quickEntry: {
       enabledTitle: '快速输入',

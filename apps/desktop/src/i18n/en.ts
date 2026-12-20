@@ -1361,7 +1361,8 @@ export const en: Translations = {
         "Also reads the captured window's text: what is visible and what the app exposes beyond the visible area, such as the rest of a long document. It is attached as a .txt file you can remove before sending. Password fields and password managers are skipped. Never sends automatically. Off by default.",
       textAttachmentLabel: '{app} window text',
       textDenied: '{app} is on the privacy list, so no window text was attached.',
-      textUnavailable: "Could not read this window's text. The screenshot is attached."
+      textUnavailable: "Could not read this window's text. The screenshot is attached.",
+      textMessagingChat: "Window text can't be attached in a messaging chat. The screenshot is attached."
     },
     quickEntry: {
       enabledTitle: 'Quick Entry',

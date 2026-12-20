@@ -1154,6 +1154,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       textAttachmentLabel: string
       textDenied: string
       textUnavailable: string
+      textMessagingChat: string
     }
     quickEntry: {
       enabledTitle: string
