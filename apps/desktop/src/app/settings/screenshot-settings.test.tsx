@@ -408,6 +408,41 @@ describe('Appshots page', () => {
     )
   })
 
+  it('lists a sensitive site by the site with its product, and adds one typed as the address bar shows it', async () => {
+    const appshots = { ...APPSHOTS, sensitive: ['web.whatsapp.com', 'chat.example.org'], allowed: ['chat.example.org'] }
+    const { api } = await renderWindows({ ...WINDOWS, appshots })
+    api.changeOptions.mockResolvedValue({ ...WINDOWS, appshots })
+
+    expect(screen.getByText('web.whatsapp.com')).toBeTruthy()
+    expect(screen.getByText('WhatsApp Web')).toBeTruthy()
+    // A site without a known product says what it is.
+    expect(screen.getByText('chat.example.org')).toBeTruthy()
+    expect(screen.getByText(c.website)).toBeTruthy()
+    const whatsapp = screen.getByRole('switch', { name: c.alwaysFor('web.whatsapp.com') })
+    expect(whatsapp.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: c.alwaysFor('chat.example.org') }).getAttribute('aria-checked')).toBe('true')
+
+    await click(whatsapp)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ allow: 'web.whatsapp.com' })
+    await click(screen.getByRole('button', { name: c.removeFor('chat.example.org') }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ remove: 'chat.example.org' })
+    api.changeOptions.mockClear()
+
+    await click(screen.getByRole('button', { name: c.addApp }))
+    const field = screen.getByRole('textbox', { name: c.addLabel })
+    fireEvent.change(field, { target: { value: 'example.com/a/b' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(screen.getByRole('alert').textContent).toBe(c.invalid)
+    fireEvent.change(field, { target: { value: 'https://Web.WhatsApp.com/' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(screen.getByRole('alert').textContent).toBe(c.duplicate('web.whatsapp.com'))
+    expect(api.changeOptions).not.toHaveBeenCalled()
+
+    fireEvent.change(field, { target: { value: 'https://Mail.Example.com/' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ add: 'mail.example.com' })
+  })
+
   it('offers only the shortcut rows and a way to the page when embedded in another card', async () => {
     const { api } = installBridge()
     api.getSettings.mockResolvedValueOnce(WINDOWS)

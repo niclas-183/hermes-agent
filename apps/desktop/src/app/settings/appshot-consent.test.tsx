@@ -62,4 +62,11 @@ describe('AppshotConsent', () => {
     expect(screen.getByRole('alertdialog', { name: c.consentTitle('mytool') })).toBeTruthy()
     expect(screen.getByRole('button', { name: c.alwaysFor('mytool') })).toBeTruthy()
   })
+
+  it('names a sensitive site by the site, the entry Always allow stores', () => {
+    renderPrompt('image', 'web.whatsapp.com')
+
+    expect(screen.getByRole('alertdialog', { name: c.consentTitle('web.whatsapp.com') })).toBeTruthy()
+    expect(screen.getByRole('button', { name: c.alwaysFor('web.whatsapp.com') })).toBeTruthy()
+  })
 })

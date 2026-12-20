@@ -1,5 +1,6 @@
-// Main keys the sensitive-app list by lower-case process name (electron/appshot-policy.ts); people
-// know the product. Only the shipped defaults have a name here; anything else shows its file name.
+// Main keys the sensitive list by lower-case process name or site entry (electron/appshot-policy.ts);
+// people know the product. Only the shipped defaults have a name here; any other app shows its file
+// name, and a site shows itself.
 const APP_NAMES: Readonly<Record<string, string>> = {
   'signal.exe': 'Signal',
   'whatsapp.exe': 'WhatsApp',
@@ -20,19 +21,63 @@ const APP_NAMES: Readonly<Record<string, string>> = {
   'windowscommunicationsapps.exe': 'Windows Mail'
 }
 
-// The same rule main enforces on `{ add }` (appshot-policy.ts `executable`), checked here so a typo
-// is explained inline instead of failing as an unconfirmed write.
-const EXE_NAME = /^[\w.-][\w .-]{0,255}\.exe$/i
-
-export function appshotAppName(exe: string): string {
-  const name = exe.toLowerCase()
-
-  return APP_NAMES[name] ?? exe.replace(/\.exe$/i, '')
+// The product behind each default site, shown beside the site. Brand names, not translated.
+const SITE_PRODUCTS: Readonly<Record<string, string>> = {
+  'web.whatsapp.com': 'WhatsApp Web',
+  'web.telegram.org': 'Telegram Web',
+  'app.slack.com': 'Slack',
+  'discord.com/app': 'Discord',
+  'discord.com/channels': 'Discord',
+  'teams.microsoft.com': 'Microsoft Teams',
+  'teams.live.com': 'Microsoft Teams (free)',
+  'outlook.live.com': 'Outlook.com',
+  'outlook.office.com': 'Outlook on the web',
+  'outlook.office365.com': 'Outlook on the web',
+  'mail.google.com': 'Gmail',
+  'messages.google.com': 'Google Messages',
+  'app.element.io': 'Element',
+  'www.messenger.com': 'Messenger',
+  'mail.proton.me': 'Proton Mail',
+  'proton.me/mail': 'Proton Mail'
 }
 
-/** The lower-case process name main stores, or null when main would reject the input. */
-export function parseAppshotExe(input: string): string | null {
+// The same rules main enforces on `{ add }` (appshot-policy.ts `entry`), checked here so a typo is
+// explained inline instead of failing as an unconfirmed write.
+const EXE_NAME = /^[\w.-][\w .-]{0,255}\.exe$/i
+const SITE = /^(?=[^/]{1,253}(?:\/|$))(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z](?:[a-z\d-]{0,61}[a-z\d])?(?:\/[a-z\d._~-]{1,64})?$/
+
+/** A site entry (a host, maybe with one path segment) rather than a program file name. */
+export function isAppshotSite(entry: string): boolean {
+  return !EXE_NAME.test(entry)
+}
+
+/** What people call the entry: an app's product name or file stem, or the site itself. */
+export function appshotAppName(entry: string): string {
+  const name = entry.toLowerCase()
+
+  return isAppshotSite(name) ? name : (APP_NAMES[name] ?? entry.replace(/\.exe$/i, ''))
+}
+
+/** The product a default site belongs to ("WhatsApp Web"), or undefined. */
+export function appshotSiteProduct(entry: string): string | undefined {
+  return SITE_PRODUCTS[entry.toLowerCase()]
+}
+
+/**
+ * The lower-case entry main stores, or null when main would reject the input. A site may be typed
+ * as copied from the address bar: its scheme and a trailing slash are dropped here, nothing else.
+ */
+export function parseAppshotEntry(input: string): string | null {
   const name = input.trim()
 
-  return EXE_NAME.test(name) ? name.toLowerCase() : null
+  if (EXE_NAME.test(name)) {
+    return name.toLowerCase()
+  }
+
+  const site = name
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/$/, '')
+
+  return SITE.test(site) ? site : null
 }

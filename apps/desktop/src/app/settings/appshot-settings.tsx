@@ -8,7 +8,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/i18n'
-import { appshotAppName, parseAppshotExe } from '@/lib/appshot-apps'
+import { appshotAppName, appshotSiteProduct, isAppshotSite, parseAppshotEntry } from '@/lib/appshot-apps'
 import {
   AppWindow,
   EyeOff,
@@ -320,10 +320,12 @@ function ChoiceRow({
   )
 }
 
+/** One sensitive entry: an app by name over its file name, or a site over its product. */
 function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { exe: string }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const name = appshotAppName(exe)
+  const detail = isAppshotSite(exe) ? (appshotSiteProduct(exe) ?? c.website) : exe
 
   return (
     <ListRow
@@ -350,13 +352,13 @@ function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { ex
           </Button>
         </>
       }
-      description={<bdi className="wrap-anywhere">{exe}</bdi>}
+      description={<bdi className="wrap-anywhere">{detail}</bdi>}
       title={<bdi className="wrap-anywhere">{name}</bdi>}
     />
   )
 }
 
-/** "+ Add an app" opens an inline field; main's own name rule is checked here so a typo is explained. */
+/** "+ Add an app or website" opens an inline field; main's own entry rule is checked here so a typo is explained. */
 function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
@@ -383,13 +385,13 @@ function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
   }
 
   const submit = async () => {
-    const exe = parseAppshotExe(name)
+    const entry = parseAppshotEntry(name)
 
-    if (!exe) {
+    if (!entry) {
       setError(c.invalid)
-    } else if (options.sensitive.includes(exe)) {
-      setError(c.duplicate(appshotAppName(exe)))
-    } else if (await change({ add: exe })) {
+    } else if (options.sensitive.includes(entry)) {
+      setError(c.duplicate(appshotAppName(entry)))
+    } else if (await change({ add: entry })) {
       setName('')
     }
   }
@@ -421,7 +423,7 @@ function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
                 close()
               }
             }}
-            placeholder="example.exe"
+            placeholder="example.exe · mail.example.com"
             spellCheck={false}
             value={name}
           />
@@ -494,7 +496,7 @@ export function AppshotSettings(props: OptionsProps) {
       >
         <SettingsCard>
           <div className={`grid gap-2 py-3 ${CAPTION}`}>
-            {[c.learnRead, c.learnSecrets, c.learnPicture, c.learnAdmin].map(text => (
+            {[c.learnRead, c.learnSecrets, c.learnPicture, c.learnAdmin, c.learnSites].map(text => (
               <p key={text}>{text}</p>
             ))}
           </div>
