@@ -76,4 +76,38 @@ describe('Command screenshot capture', () => {
     finish([{ id: 'window:42:0', thumbnail: { isEmpty: () => false, toPNG: () => png } }])
     expect(await pending).toEqual({ ok: false, reason: 'expired' })
   })
+
+  it('captures only the gesture window through a single-window capture, never a late or empty frame', async () => {
+    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | null>>(async () => png)
+    const capture = createScreenshotCapture({ captureWindow, hasScreenPermission: () => true })
+    const { signal } = new AbortController()
+
+    const request = capture.request(7, window)!
+
+    expect(await capture.take(8, request)).toEqual({ ok: false, reason: 'expired' })
+    expect(captureWindow).not.toHaveBeenCalled()
+    expect(await capture.take(7, request, signal)).toEqual({ ok: true, png })
+    expect(captureWindow).toHaveBeenCalledExactlyOnceWith(42, signal)
+
+    captureWindow.mockResolvedValueOnce(null)
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    captureWindow.mockResolvedValueOnce(new Uint8Array())
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    // A denied display-media grant rejects the frame read.
+    captureWindow.mockRejectedValueOnce(new Error('Permission denied'))
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+
+    let finish!: (value: Uint8Array | null) => void
+    captureWindow.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    const pending = capture.take(7, capture.request(7, window)!)
+    expect(capture.request(7, window)).toBeNull()
+    capture.clear()
+    finish(png)
+    expect(await pending).toEqual({ ok: false, reason: 'expired' })
+  })
 })

@@ -8,6 +8,8 @@ import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor } from './command-screenshot-monitor'
 import type { ScreenshotChord, ScreenshotStatus } from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
+// Shared with the Quick Entry window picker.
+import { captureSelectedWindow } from './quick-entry-capture-win32'
 
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string }): () => void {
@@ -24,10 +26,12 @@ export function installCommandScreenshot({ rendererUrl }: { rendererUrl: string 
   // Windows has no screen-capture consent gate for desktopCapturer.
   const hasScreenPermission = () => !mac || systemPreferences.getMediaAccessStatus('screen') === 'granted'
 
-  const capture = createScreenshotCapture({
-    hasScreenPermission,
-    getSources: options => desktopCapturer.getSources(options)
-  })
+  // Windows: one window, not a full-size thumbnail of every window (a multi-second main-process stall).
+  const capture = createScreenshotCapture(
+    windows
+      ? { captureWindow: captureSelectedWindow, hasScreenPermission }
+      : { getSources: options => desktopCapturer.getSources(options), hasScreenPermission }
+  )
 
   const recipients = new Map<number, () => void>()
   let lastRecipient: BrowserWindow | null = null
