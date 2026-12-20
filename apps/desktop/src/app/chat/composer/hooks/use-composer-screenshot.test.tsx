@@ -9,6 +9,7 @@ import { createComposerAttachmentScope } from '@/store/composer'
 import { $notifications } from '@/store/notifications'
 
 import type { ScreenshotApi } from '../../../../../electron/command-screenshot-types'
+import { appshotCopy } from '../../../settings/appshot-copy'
 import type { PastedTextOptions } from '../../hooks/use-composer-actions'
 import { markActiveComposer } from '../focus'
 import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } from '../scope'
@@ -124,6 +125,23 @@ describe('screenshot composer routing', () => {
     expect(onAttach).not.toHaveBeenCalled()
     expect(present).not.toHaveBeenCalled()
     expect($notifications.get()).toEqual([])
+  })
+
+  it('says nothing was attached when main could not identify the window, and nothing at all for a Cancel', async () => {
+    bridge()
+    mount('main', 'primary')
+
+    capture.mockResolvedValueOnce({ ok: false, reason: 'cancelled' })
+    fire('cancelled')
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+    expect($notifications.get()).toEqual([])
+
+    capture.mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    fire('lost')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]!.message).toBe(appshotCopy('en').lost)
+    expect(onAttach).not.toHaveBeenCalled()
   })
 
   it('attaches the image before a slow read; waits to present and keeps links with the draft', async () => {
@@ -245,7 +263,7 @@ describe('screenshot window text', () => {
     captureText.mockResolvedValueOnce({ ok: false, reason: 'denied', app })
     fire('second')
     await waitFor(() => expect($notifications.get()).toHaveLength(1))
-    expect($notifications.get()[0]!.message).toBe(`${app} is on the privacy list, so no window text was attached.`)
+    expect($notifications.get()[0]!.message).toBe(`${app} is protected, so only the picture was attached.`)
   })
 
   it('tells a messaging chat that window text cannot be attached there, never that a paste is too large', async () => {
@@ -263,6 +281,20 @@ describe('screenshot window text', () => {
 
     await waitFor(() => expect($notifications.get()).toHaveLength(1))
     expect($notifications.get()[0]).toMatchObject({ kind: 'info', message: copy.textMessagingChat })
+  })
+
+  it('names an administrator window when only its picture and app info could be attached', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: '', truncated: false, redactions: 0, notice: 'elevated' })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]).toMatchObject({
+      kind: 'info',
+      message: 'Notepad runs as administrator, so only the picture and app info were attached.'
+    })
   })
 
   it('never holds the image or the next gesture for a slow text read', async () => {

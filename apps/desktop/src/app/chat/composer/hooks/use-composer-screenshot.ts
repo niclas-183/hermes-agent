@@ -7,7 +7,7 @@ import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
-import type { ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
+import type { ScreenshotResult, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
 import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
 import { animateAppshot } from '../appshot-motion'
@@ -33,6 +33,18 @@ const TEXT_NOTICES: Partial<
 > = {
   denied: (copy, app) => withApp(copy.textDenied, app),
   unavailable: copy => copy.textUnavailable
+}
+
+// Why nothing was attached. A Cancel in the sensitive-app prompt is the person's own answer: silent.
+const CAPTURE_NOTICES: Record<
+  Exclude<ScreenshotResult, { ok: true }>['reason'],
+  ((copy: ScreenshotCopy, locale: string) => string) | null
+> = {
+  cancelled: null,
+  // Main could not identify the window, or it was no longer the one the gesture named.
+  unavailable: (_copy, locale) => appshotCopy(locale).lost,
+  expired: copy => copy.captureFailed,
+  'screen-permission': copy => copy.captureFailed
 }
 
 /** Capture into the exact draft that owned the gesture, even when the OS focus is elsewhere. */
@@ -131,6 +143,8 @@ export function useComposerScreenshot({
             redactions: result.redactions
           }
 
+          let told = false
+
           const saved = await attachPastedText?.(formatAppshotText(read), {
             destination,
             silent: Boolean(route),
@@ -138,11 +152,16 @@ export function useComposerScreenshot({
             name: result.context.app,
             label: withApp(copy.textAttachmentLabel, result.context.app),
             isCurrent: () => isCurrent() && imageInDraft(),
-            onMessagingChat: () => notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
+            onMessagingChat: () => {
+              told = true
+              notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
+            }
           })
 
-          if (isCurrent() && imageInDraft() && (!saved || result.notice)) {
-            notify({ kind: 'info', title: copy.enabledTitle, message: result.notice === 'elevated' ? appshotCopy(locale).elevated : copy.textUnavailable })
+          // One notice per appshot: a messaging chat already said why no text came along.
+          if (!told && isCurrent() && imageInDraft() && (!saved || result.notice)) {
+            const message = result.notice === 'elevated' ? appshotCopy(locale).elevated(result.context.app) : copy.textUnavailable
+            notify({ kind: 'info', title: copy.enabledTitle, message })
           }
 
           return
@@ -199,7 +218,11 @@ export function useComposerScreenshot({
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
           } else if (!result.ok) {
-            if (result.reason !== 'cancelled') {report(latest.current.copy.captureFailed)}
+            const notice = CAPTURE_NOTICES[result.reason]?.(latest.current.copy, locale)
+
+            if (notice) {
+              report(notice)
+            }
           } else {
             png = result.png
           }

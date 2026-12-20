@@ -1785,7 +1785,7 @@ export const esOverrides = {
       includeTextDesc:
         'Lee también el texto de la ventana capturada: el visible y el que la app expone fuera del área visible, como el resto de un documento largo. Se adjunta como un archivo .txt que puedes quitar antes de enviar. Se omiten los campos de contraseña y los gestores de contraseñas. Nunca se envía automáticamente. Desactivado por defecto.',
       textAttachmentLabel: 'Texto de la ventana de {app}',
-      textDenied: '{app} está en la lista de privacidad, así que no se adjuntó el texto de su ventana.',
+      textDenied: '{app} está protegida, así que solo se adjuntó la imagen.',
       textUnavailable: 'No se pudo leer el texto de esta ventana. La captura está adjunta.',
       textMessagingChat: 'El texto de la ventana no se puede adjuntar en un chat de mensajería. La captura está adjunta.'
     },
