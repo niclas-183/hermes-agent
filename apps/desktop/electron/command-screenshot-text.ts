@@ -60,14 +60,14 @@ export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
   'Zoho Vault',
   'Credential Manager',
   'Anmeldeinformationsverwaltung',
-  'Anmeldeinformationen',
   'Windows Security',
   'Windows-Sicherheit'
 ]
 
 /**
- * "Keeper" and "Credential" alone are ordinary words ("Managing credentials – GitHub", "The Keeper"):
- * they deny only in context, as a phrase, or, marked "=", as the whole value ("Credentials", "Keeper").
+ * "Keeper", "Credential" and German "Anmeldeinformationen" alone are ordinary words ("Managing
+ * credentials – GitHub", "The Keeper"): they deny only in context, as a phrase, or, marked "=",
+ * as the whole value ("Credentials", "Keeper").
  * Matched like the names, but not shown in Settings.
  */
 export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
@@ -77,7 +77,9 @@ export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
   'Keeper Web Vault',
   '=Credential',
   'Enter credential',
-  'Enter your credential'
+  'Enter your credential',
+  '=Anmeldeinformationen',
+  'Anmeldeinformationen eingeben'
 ]
 
 /** Every name rule, passed to the helper as `--deny-names`: the single authority for both checks. */

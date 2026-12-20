@@ -44,6 +44,7 @@ deny	Windows-Sicherheit
 deny	Windows Sicherheit
 deny	Anmeldeinformationsverwaltung
 deny	Anmeldeinformationen eingeben
+deny	Anmeldeinformationen
 deny	Grüße «Bitwarden»
 allow	notes.txt - Notepad
 allow	Zookeeper
@@ -59,6 +60,7 @@ allow	Managing credentials – GitHub - Google Chrome
 allow	docs.github.com
 allow	Credentials management
 allow	Rotate your credentials
+allow	Anmeldeinformationen verwalten – GitHub
 allow	KeePassword
 allow	Credentialing process.pdf
 allow	Password reset instructions - Word
