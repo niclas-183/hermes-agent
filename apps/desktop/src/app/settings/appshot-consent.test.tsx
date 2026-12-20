@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buttonVariants } from '@/components/ui/button'
 import { I18nProvider } from '@/i18n'
 
 import type { AppshotDecision, AppshotPromptSize } from '../../../electron/command-screenshot-types'
@@ -87,6 +88,33 @@ describe('AppshotConsent', () => {
     const early = renderPrompt('full')
     fireEvent.click(screen.getByRole('button', { name: c.cancel }))
     expect(early).toHaveBeenCalledExactlyOnceWith('cancel')
+  })
+
+  it('makes both Allow buttons look disabled until they arm, and never Cancel', () => {
+    // Button's own disabled look, as the aria-disabled state wears it.
+    const disabledLook = buttonVariants()
+      .split(/\s+/)
+      .filter(name => name.startsWith('disabled:'))
+      .map(name => name.replace('disabled:', 'aria-disabled:'))
+
+    const looksDisabled = (button: HTMLElement) =>
+      button.getAttribute('aria-disabled') === 'true' && disabledLook.every(name => button.classList.contains(name))
+
+    renderPrompt('full')
+    const allows = [c.alwaysFor('Signal'), c.once].map(name => screen.getByRole('button', { name }))
+    const cancel = screen.getByRole('button', { name: c.cancel })
+
+    expect(disabledLook).toContain('aria-disabled:opacity-50')
+    expect(allows.map(looksDisabled)).toEqual([true, true])
+    // Still focusable: only the look and the click are held back, not the tab order.
+    expect(allows.map(button => (button as HTMLButtonElement).disabled)).toEqual([false, false])
+    // The arming fade stays still under reduced motion.
+    expect(allows.every(button => button.classList.contains('motion-reduce:transition-none'))).toBe(true)
+    expect(looksDisabled(cancel) || (cancel as HTMLButtonElement).disabled).toBe(false)
+
+    act(() => void vi.advanceTimersByTime(500))
+    expect(allows.map(looksDisabled)).toEqual([false, false])
+    expect(looksDisabled(cancel) || (cancel as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('reports its whole card once, even while the window still clips it, plus the shadow room', () => {

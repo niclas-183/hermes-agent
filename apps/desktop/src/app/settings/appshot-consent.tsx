@@ -14,6 +14,11 @@ import { appshotCopy } from './appshot-copy'
 /** Mirrors main's APPSHOT_ARM_MS (electron/appshot-consent.ts), which enforces it. */
 const ARM_MS = 500
 
+// Button's own disabled look, keyed on aria-disabled: a real `disabled` would drop Allow out of the
+// tab order while the prompt arms. The opacity change on arming stays still under reduced motion.
+const ARMING =
+  'aria-disabled:pointer-events-none aria-disabled:cursor-default aria-disabled:opacity-50 motion-reduce:transition-none'
+
 interface ConsentProps {
   prompt: AppshotPrompt
   decide: (choice: AppshotDecision) => void
@@ -92,13 +97,14 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           <Button
             aria-disabled={!armed || undefined}
             aria-label={c.alwaysFor(app)}
+            className={ARMING}
             onClick={allow('always')}
             size="sm"
             variant="secondary"
           >
             {c.allow}
           </Button>
-          <Button aria-disabled={!armed || undefined} onClick={allow('once')} size="sm">
+          <Button aria-disabled={!armed || undefined} className={ARMING} onClick={allow('once')} size="sm">
             {c.once}
           </Button>
         </div>
