@@ -219,7 +219,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           getSettings: () => ipcRenderer.invoke('hermes:screenshot:settings:get'),
           setEnabled: enabled => ipcRenderer.invoke('hermes:screenshot:settings:set', enabled),
           setChord: chord => ipcRenderer.invoke('hermes:screenshot:settings:chord', chord),
-          setIncludeText: includeText => ipcRenderer.invoke('hermes:screenshot:settings:text', includeText),
+          changeOptions: change => ipcRenderer.invoke('hermes:screenshot:settings:options', change),
+          prompt: () => ipcRenderer.invoke('hermes:screenshot:prompt'),
+          decide: choice => ipcRenderer.send('hermes:screenshot:decide', choice),
+          present: requestId => ipcRenderer.invoke('hermes:screenshot:present', requestId),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
           capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),
           captureText: requestId => ipcRenderer.invoke('hermes:screenshot:text', requestId),
@@ -231,7 +234,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           },
           onRequest: callback => {
             const channel = 'hermes:screenshot:request'
-            const listener = (_event, requestId) => callback(requestId)
+            const listener = (_event, requestId, route) => callback(requestId, route)
 
             if (ipcRenderer.listenerCount(channel) === 0) {
               ipcRenderer.send('hermes:screenshot:subscribe', true)

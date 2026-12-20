@@ -6,9 +6,10 @@ import { en } from '@/i18n/en'
 
 import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
+import { appshotCopy } from './appshot-copy'
 import { ScreenshotSettings } from './screenshot-settings'
 
-vi.mock('@/i18n', () => ({ useI18n: () => ({ t: en }) }))
+vi.mock('@/i18n', () => ({ useI18n: () => ({ t: en, locale: 'en' }) }))
 
 const copy = en.settings.screenshot
 
@@ -30,7 +31,7 @@ function installBridge() {
     getSettings: vi.fn<() => Promise<ScreenshotStatus>>(),
     setEnabled: vi.fn<(enabled: boolean) => Promise<ScreenshotStatus>>(),
     setChord: vi.fn<(chord: 'alt' | 'ctrl') => Promise<ScreenshotStatus>>(),
-    setIncludeText: vi.fn<(includeText: boolean) => Promise<ScreenshotStatus>>(),
+    changeOptions: vi.fn<() => Promise<ScreenshotStatus>>(),
     openPermissionSettings: vi.fn<(kind: 'input' | 'screen') => Promise<void>>().mockResolvedValue(undefined),
     onStatus: vi.fn((callback: (status: ScreenshotStatus) => void) => {
       onStatus = callback
@@ -202,35 +203,38 @@ describe('ScreenshotSettings', () => {
       expect(await screen.findByText(copy.enabledDesc)).toBeTruthy()
       expect(screen.queryByText(copy.enabledDescWindows)).toBeNull()
       expect(screen.queryByText(copy.chordTitle)).toBeNull()
-      expect(screen.queryByRole('switch', { name: copy.includeTextTitle })).toBeNull()
+      expect(await screen.findByText(appshotCopy('en').mac)).toBeTruthy()
+      expect(screen.queryByText(appshotCopy('en').full)).toBeNull()
     } finally {
       platform.mockRestore()
     }
   })
 
-  it('offers window text only where main reports it, off until switched on', async () => {
+  it('offers three levels only with the capability and keeps the last confirmed choice after failure', async () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
 
     try {
       const { api } = installBridge()
-      api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'alt', includeText: false })
+      const appshots = { level: 'image', destination: 'auto', after: 'forward', sensitive: ['sample.exe'], allowed: [] } as const
+      const settings: ScreenshotStatus = { enabled: true, state: 'ready', chord: 'alt', appshots: { ...appshots, sensitive: ['sample.exe'], allowed: [] } }
+      api.getSettings.mockResolvedValueOnce(settings)
       render(<ScreenshotSettings />)
-      const toggle = await screen.findByRole('switch', { name: copy.includeTextTitle })
-      expect(screen.getByText(copy.includeTextDesc)).toBeTruthy()
-      expect(toggle).toHaveProperty('ariaChecked', 'false')
-
-      api.setIncludeText.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'alt', includeText: true })
-      await click(toggle)
-      expect(api.setIncludeText).toHaveBeenCalledExactlyOnceWith(true)
-      expect(toggle).toHaveProperty('ariaChecked', 'true')
+      const c = appshotCopy('en')
+      const full = await screen.findByRole('button', { name: c.full })
+      expect(full.getAttribute('aria-pressed')).toBe('false')
+      api.changeOptions.mockResolvedValueOnce({ ...settings, appshots: { ...settings.appshots!, level: 'full' } })
+      await click(full)
+      expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ level: 'full' })
+      expect(full.getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByText(c.content)).toBeTruthy()
       expect(api.setEnabled).not.toHaveBeenCalled()
       expect(api.setChord).not.toHaveBeenCalled()
 
-      api.setIncludeText.mockRejectedValueOnce(new Error('Unconfirmed write'))
-      await click(toggle)
-      expect(api.setIncludeText).toHaveBeenLastCalledWith(false)
+      api.changeOptions.mockRejectedValueOnce(new Error('Unconfirmed write'))
+      await click(screen.getByRole('button', { name: c.info }))
+      expect(api.changeOptions).toHaveBeenLastCalledWith({ level: 'info' })
       expect(screen.getByText(copy.saveFailed)).toBeTruthy()
-      expect(toggle).toHaveProperty('ariaChecked', 'true')
+      expect(full.getAttribute('aria-pressed')).toBe('true')
     } finally {
       platform.mockRestore()
     }

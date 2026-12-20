@@ -80,7 +80,8 @@ installShellAttribute()
 // while the first session list RPC is still in flight. Auxiliary renderers
 // (session pop-outs, HUD, Browser) have no sidebar and their own boot flow;
 // hydrating a shared cache there would paint another window's rows.
-if (!isAuxiliaryWindow()) {
+const winParam = new URLSearchParams(window.location.search).get('win')
+if (!isAuxiliaryWindow() && winParam !== 'appshot') {
   installSidebarSnapshotBoot()
 }
 // The redesign's boot installers (accent, density, artwork, scale, sheets, browser chrome) follow
@@ -101,8 +102,6 @@ if (import.meta.env.MODE !== 'production' || import.meta.env.VITE_PERF_PROBE ===
   import('./app/chat/perf-probe')
 }
 
-const winParam = new URLSearchParams(window.location.search).get('win')
-
 if (winParam === 'hud') {
   document.title = 'Hermes HUD'
 }
@@ -121,7 +120,9 @@ if (isTransparentWindow()) {
   document.head.appendChild(transparent)
 }
 
-if (winParam === 'overlay') {
+if (winParam === 'appshot') {
+  void import('./app/settings/appshot-consent').then(({ mountAppshotConsent }) => mountAppshotConsent())
+} else if (winParam === 'overlay') {
   void import('./app/pet-overlay/overlay-root').then(({ mountPetOverlay }) => mountPetOverlay())
 } else if (winParam === 'quick') {
   void import('./app/quick-entry/quick-entry-root').then(({ mountQuickEntry }) => mountQuickEntry())

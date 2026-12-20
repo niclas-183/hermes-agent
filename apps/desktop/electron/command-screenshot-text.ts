@@ -5,8 +5,11 @@ import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 import {
+  type AppshotLink,
+  type AppshotOptions,
   SCREENSHOT_TEXT_MAX_CHARS,
   type ScreenshotTextResult,
+  type ScreenshotWindow,
   type ScreenshotWindowContext
 } from './command-screenshot-types'
 import { redactSecrets, redactUrl } from './redact-secrets'
@@ -145,6 +148,7 @@ export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host
 export type WindowTextResult =
   | {
       status: 'ok'
+      links?: AppshotLink[]
       context: ScreenshotWindowContext
       text: string
       truncated: boolean
@@ -216,6 +220,18 @@ function contextFor(message: Record<string, unknown>, process: string): Screensh
   }
 }
 
+function parseLinks(input: unknown): AppshotLink[] {
+  const links: AppshotLink[] = []
+  if (!Array.isArray(input)) {return links}
+  for (const item of input) {
+    const url = urlFor(item?.url)
+    if (!url || !/^https?:\/\//i.test(url) || !URL.canParse(url)) {continue}
+    links.push({ name: shortString(item.name) ? oneLine(item.name) : '', url })
+    if (links.length === 64) {break}
+  }
+  return links
+}
+
 function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
   const { status, reason } = message
   const process = shortString(message.process) ? oneLine(message.process).toLowerCase() : null
@@ -253,6 +269,7 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
   return {
     status,
     context: contextFor(message, process),
+    ...(message.links ? { links: parseLinks(message.links) } : {}),
     // Whitespace-only text is no text.
     text: text.trim() ? text : '',
     truncated,
@@ -297,6 +314,8 @@ interface TextHelperChild extends EventEmitter {
 }
 
 export interface ExtractWindowTextOptions {
+  target?: ScreenshotWindow
+  level?: 'info' | 'full'
   windowId: number
   helperPath: string
   spawn?: (command: string, args: string[], options: SpawnOptions) => TextHelperChild
@@ -314,6 +333,8 @@ const HELPER_MARGIN_MS = 500
  * so it reports (partial) before this kill.
  */
 export function extractWindowText({
+  target,
+  level,
   windowId,
   helperPath,
   spawn = nodeSpawn,
@@ -322,7 +343,7 @@ export function extractWindowText({
 }: ExtractWindowTextOptions): Promise<WindowTextResult> {
   return new Promise(resolveResult => {
     // Every char may be a six-byte \uXXXX escape.
-    const limit = maxChars * 6 + 64 * 1024
+    const limit = maxChars * 6 + (level === 'full' ? 512 : 64) * 1024
     const chunks: Buffer[] = []
     let size = 0
     let settled = false
@@ -347,6 +368,8 @@ export function extractWindowText({
     const args = [
       '--dump-text',
       String(windowId),
+      ...(level ? ['--level', level] : []),
+      ...(target ? ['--identity', `${target.pid},${target.ownerPid},${target.process}`] : []),
       '--max-chars',
       String(maxChars),
       '--timeout-ms',
@@ -392,28 +415,49 @@ export function extractWindowText({
  * A known window's read as the renderer gets it: title, URL and text redacted here, the one
  * choke point, so no credential the window showed crosses IPC. The URL also loses its fragment.
  */
-function redactedRead(context: ScreenshotWindowContext, text: string, truncated: boolean): ScreenshotTextResult {
+function redactedRead(context: ScreenshotWindowContext, text: string, truncated: boolean, targets: AppshotLink[] = []) {
+  const app = redactSecrets(context.app)
+  const process = redactSecrets(context.process)
   const title = redactSecrets(context.title)
   const url = context.url === undefined ? undefined : redactUrl(context.url)
   const body = redactSecrets(text)
+  const links: AppshotLink[] = []
+  const seen = new Set<string>()
+  let count = 0
+  for (const target of targets) {
+    const link = redactUrl(target.url)
+    if (!link.text || seen.has(link.text)) {continue}
+    seen.add(link.text)
+    const name = redactSecrets(target.name)
+    links.push({ name: name.text, url: link.text })
+    count += name.count + link.count
+    if (links.length === 32) {break}
+  }
 
   return {
-    ok: true,
-    context: { app: context.app, process: context.process, title: title.text, ...(url?.text ? { url: url.text } : {}) },
+    ok: true as const,
+    context: { app: app.text, process: process.text, title: title.text, ...(url?.text ? { url: url.text } : {}) },
+    ...(links.length ? { links } : {}),
     text: body.text,
     truncated,
-    redactions: title.count + (url?.count ?? 0) + body.count
+    redactions: app.count + process.count + title.count + (url?.count ?? 0) + body.count + count
   }
 }
 
 /** What the renderer may learn: the window's context and text, or why there is none. Never the process path. */
-export function toScreenshotTextResult(result: WindowTextResult): ScreenshotTextResult {
+export function toScreenshotTextResult(result: WindowTextResult, level?: AppshotOptions['level']): ScreenshotTextResult {
+  if (level === 'image') {return { ok: false, reason: 'disabled' }}
+  if (result.status !== 'denied' && result.context && level === 'info') {
+    return { ...redactedRead(result.context, '', false), infoOnly: true }
+  }
   switch (result.status) {
     case 'ok':
-      return redactedRead(result.context, result.text, result.truncated)
+      return { ...redactedRead(result.context, result.text, result.truncated, result.links),
+        ...(level && !result.text ? { notice: 'unavailable' as const } : {}) }
     case 'denied':
-      return { ok: false, reason: 'denied', app: result.app }
+      return { ok: false, reason: 'denied', app: redactSecrets(result.app).text }
     case 'unavailable':
+      if (level && result.context) {return { ...redactedRead(result.context, '', false), notice: result.reason === 'elevated' ? 'elevated' : 'unavailable' }}
       // A known window still goes out with an empty body; only an unknown one is unavailable.
       return result.context ? redactedRead(result.context, '', false) : { ok: false, reason: 'unavailable' }
   }
@@ -423,10 +467,10 @@ export function toScreenshotTextResult(result: WindowTextResult): ScreenshotText
 export function windowTextSkipLog(result: WindowTextResult): string | null {
   switch (result.status) {
     case 'ok':
-      return result.text ? null : `[screenshot] window text empty for ${result.context.process}${result.partial ? ' (partial)' : ''}`
+      return result.text ? null : `[screenshot] window text empty${result.partial ? ' (partial)' : ''}`
     case 'denied':
-      return `[screenshot] window text skipped: ${result.process} is on the privacy list`
+      return '[screenshot] window text skipped: privacy list'
     case 'unavailable':
-      return `[screenshot] window text unavailable (${result.reason})${result.context ? ` for ${result.context.process}` : ''}`
+      return `[screenshot] window text unavailable (${result.reason})`
   }
 }

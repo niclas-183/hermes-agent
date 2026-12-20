@@ -443,7 +443,7 @@ export const SETTINGS_MANIFEST = {
     },
     screenshot: {
       subpage: 'screen-capture',
-      keywords: ['screenshot', 'screen capture', 'window', 'attach', 'command keys', 'alt keys', 'ctrl keys'],
+      keywords: ['appshots', 'screenshot', 'screen capture', 'window', 'attach', 'command keys', 'alt keys', 'ctrl keys'],
       available: () => Boolean(window.hermesDesktop?.screenshot),
       copy: t => ({
         label: t.settings.screenshot.enabledTitle,

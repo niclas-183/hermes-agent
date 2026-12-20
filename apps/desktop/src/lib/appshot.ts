@@ -21,7 +21,7 @@ import { countRedactionSentinels } from '../../electron/redact-secrets'
 import { type AppshotText, formatAppshotText } from './appshot-context'
 
 /** A part of the window read the person can remove; the app always stays. */
-export type AppshotTextPart = 'text' | 'title' | 'url'
+export type AppshotTextPart = 'text' | 'title' | 'url' | 'links'
 
 /** The in-memory tag on an appshot's composer attachments. */
 export type ComposerAppshot =
@@ -87,6 +87,7 @@ export function appshotIncludedParts(read: AppshotText, removed: readonly Appsho
 
   return {
     text: keep('text', read.text),
+    ...(!removed.includes('links') && read.links?.length ? { links: read.links } : {}),
     title: keep('title', read.context.title),
     url: keep('url', read.context.url)
   }
@@ -94,7 +95,7 @@ export function appshotIncludedParts(read: AppshotText, removed: readonly Appsho
 
 export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
 
-export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url)
+export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url || parts.links)
 
 /**
  * How many redacted values the parts a read still includes hold. Main counted them over the
@@ -107,9 +108,10 @@ export function appshotRedactions(read: AppshotText, removed: readonly AppshotTe
     return total
   }
 
-  const { text = '', title = '', url = '' } = appshotIncludedParts(read, removed)
+  const { text = '', title = '', url = '', links = [] } = appshotIncludedParts(read, removed)
 
-  return Math.min(total, countRedactionSentinels(`${title}\n${url}\n${text}`))
+  return Math.min(total, countRedactionSentinels([read.context.app, read.context.process, title, url, text,
+    ...links.flatMap(link => [link.name, link.url])].join('\n')))
 }
 
 /** The file content for a read without the removed parts. */
@@ -121,6 +123,8 @@ export function formatAppshotWithout(read: AppshotText, removed: readonly Appsho
     {
       context: { ...context, title: parts.title ?? '', ...(parts.url ? { url: parts.url } : {}) },
       text: parts.text ?? '',
+      infoOnly: read.infoOnly,
+      links: parts.links,
       truncated: Boolean(parts.text) && read.truncated,
       redactions: appshotRedactions(read, removed)
     },

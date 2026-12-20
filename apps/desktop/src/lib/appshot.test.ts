@@ -41,6 +41,14 @@ const text = (id: string): ComposerAttachment => ({
 
 const file: ComposerAttachment = { id: 'file:notes.md', kind: 'file', label: 'notes.md', path: 'notes.md' }
 
+it('keeps link targets independent from text and page URL, recounts after removal and never adds fetch advice to info', () => {
+  const links = [{ name: 'Docs', url: 'https://example.test/?key=«redacted:query:key»' }]
+  const read = { ...helium, links, redactions: 1 }
+  expect(parseAppshotText(formatAppshotWithout(read, ['text', 'url']))).toMatchObject({ links, redactions: 1, text: '' })
+  expect(formatAppshotWithout(read, ['links'])).not.toMatch(/Docs|redacted/)
+  expect(formatAppshotWithout({ ...helium, infoOnly: true, text: '' }, [])).not.toContain('fetched')
+})
+
 describe('appshot ids and names', () => {
   it('makes fresh 8-hex ids', () => {
     const ids = new Set(Array.from({ length: 50 }, newAppshotId))

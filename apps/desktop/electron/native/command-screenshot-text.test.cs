@@ -117,6 +117,11 @@ internal static class CommandScreenshotTextTest
             "{\"status\":\"ok\",\"process\":\"helium.exe\",\"app\":\"Helium\",\"title\":\"YouTube \\u2013 Helium\"," +
             "\"url\":\"youtube.com/watch?v=abc\",\"text\":\"page\",\"truncated\":false,\"partial\":true,\"source\":\"tree\"}");
 
+        read.AddLink("Doc", "https://example.test/a#one");
+        read.AddLink("duplicate", "https://example.test/a#two");
+        read.AddLink("local", "file:///example");
+        Expect("one web target", read.Result(context, false).Contains(
+            "\"links\":[{\"name\":\"Doc\",\"url\":\"https://example.test/a\"}]").ToString(), "True");
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);
         if (Failures.Count > 0) return 1;
         Console.WriteLine("all assertions passed");

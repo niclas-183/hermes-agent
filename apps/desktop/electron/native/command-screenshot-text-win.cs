@@ -54,6 +54,22 @@ internal sealed class WindowTextCollector
     private readonly object gate = new object();
     private readonly StringBuilder text = new StringBuilder();
     private readonly HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+    private readonly HashSet<string> targets = new HashSet<string>(StringComparer.Ordinal);
+    private readonly List<string> links = new List<string>();
+
+    internal void AddLink(string name, string url)
+    {
+        url = CommandScreenshotText.AddressUrl(url);
+        if (url == null || !(url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))) return;
+        url = url.Split('#')[0];
+        lock (gate)
+        {
+            if (links.Count >= 32 || !targets.Add(url)) return;
+            if (name == null || name.Length > 260) name = "";
+            links.Add("{\"name\":" + CommandScreenshotText.Quote(name) + ",\"url\":" + CommandScreenshotText.Quote(url) + "}");
+        }
+    }
     private readonly int maxChars;
     private bool truncated, fromPattern, fromTree, failed;
 
@@ -115,6 +131,7 @@ internal sealed class WindowTextCollector
         {
             string source = fromPattern && fromTree ? "mixed" : fromPattern ? "text-pattern" : fromTree ? "tree" : "none";
             return "{\"status\":\"ok\"," + context.Json() +
+                (links.Count > 0 ? ",\"links\":[" + string.Join(",", links) + "]" : "") +
                 ",\"text\":" + CommandScreenshotText.Quote(text.ToString()) +
                 ",\"truncated\":" + (truncated ? "true" : "false") +
                 ",\"partial\":" + (expired || failed ? "true" : "false") +
@@ -153,7 +170,7 @@ internal sealed class WindowTextWalker
     internal void Walk(AutomationElement root, bool documentsOnly)
     {
         nodes = 0;
-        Visit(root, 0, !documentsOnly);
+        Visit(root, 0, !documentsOnly, false);
     }
 
     private static bool Collects(ControlType type)
@@ -169,7 +186,7 @@ internal sealed class WindowTextWalker
     }
 
     // False stops the whole walk: node cap, deadline or max-chars.
-    private bool Visit(AutomationElement element, int depth, bool collect)
+    private bool Visit(AutomationElement element, int depth, bool collect, bool linksOnly)
     {
         if (nodes++ >= MaxNodes || Expired || collector.Full) return false;
         try
@@ -178,15 +195,20 @@ internal sealed class WindowTextWalker
             // A password field and everything under it is never read.
             if (current.IsPassword) return true;
             ControlType type = current.ControlType;
+            if (type == ControlType.TabItem || (depth > 0 && type == ControlType.Window)) return true;
+            if (!collect && type == ControlType.Document && current.IsOffscreen) return true;
             if (type == ControlType.Document) collect = true;
             object pattern;
-            if (collect && (type == ControlType.Document || type == ControlType.Edit) &&
+            if (collect && type == ControlType.Hyperlink && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
+                collector.AddLink(current.Name, ((ValuePattern)pattern).Current.Value);
+            if (!linksOnly && collect && (type == ControlType.Document || type == ControlType.Edit) &&
                 element.TryGetCurrentPattern(TextPattern.Pattern, out pattern) && !HidesPassword(element))
             {
                 collector.Add(((TextPattern)pattern).DocumentRange.GetText(collector.Request), true);
-                return !collector.Full;
+                // The range covers descendant text, but not hyperlink destinations.
+                linksOnly = true;
             }
-            if (collect && Collects(type))
+            if (!linksOnly && collect && Collects(type))
             {
                 collector.Add(current.Name, false);
                 if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
@@ -210,7 +232,7 @@ internal sealed class WindowTextWalker
             AutomationElement child = walker.GetFirstChild(element);
             while (child != null)
             {
-                if (!Visit(child, depth + 1, collect)) return false;
+                if (!Visit(child, depth + 1, collect, linksOnly)) return false;
                 child = walker.GetNextSibling(child);
             }
         }
@@ -397,7 +419,7 @@ internal static class CommandScreenshotText
     }
 
     private static void Extract(IntPtr window, string windowClass, WindowContext context,
-        WindowTextCollector collector, WindowTextWalker walker)
+        WindowTextCollector collector, WindowTextWalker walker, bool infoOnly)
     {
         try
         {
@@ -406,7 +428,7 @@ internal static class CommandScreenshotText
             try
             {
                 AutomationElement bar = AddressBar(root, windowClass);
-                if (bar != null)
+                if (bar != null && !bar.Current.IsPassword)
                 {
                     browser = true;
                     context.Url = AddressValue(bar);
@@ -416,6 +438,7 @@ internal static class CommandScreenshotText
             {
                 // Only the URL is lost; the window is still read as a whole.
             }
+            if (infoOnly) return;
             walker.Walk(root, browser);
             if (collector.Length < ChromiumNearlyEmpty && !walker.Expired &&
                 windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal))
@@ -446,7 +469,8 @@ internal static class CommandScreenshotText
         }
     }
 
-    private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny, HashSet<string> denyNames)
+    private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny, HashSet<string> denyNames,
+        bool infoOnly, string[] identity)
     {
         Stopwatch clock = Stopwatch.StartNew();
         long budget = timeoutMs - SinceStart();
@@ -455,9 +479,13 @@ internal static class CommandScreenshotText
         if (lookup == WindowLookup.NoWindow) return Unavailable("no-window", null);
         // An unidentifiable process cannot be checked against the deny list.
         if (lookup == WindowLookup.Unidentified) return Unavailable("elevated", null);
+        // The exact window the gesture approved, never a later one of the same app.
+        if (identity != null && !WindowIdentity.Matches(window, identity[0], identity[1], identity[2]))
+            return Unavailable("no-window", null);
 
         // Before any UIA call and before the title leaves: a denied app's tree
         // is never touched, and its title (an entry name) never leaves this process.
+        if (IsDenied(owner, "", deny, denyNames)) return Denied(owner);
         string title = Title(window);
         if (IsDenied(owner, title, deny, denyNames)) return Denied(owner);
         WindowContext context = new WindowContext(owner.Process, owner.App, title);
@@ -468,7 +496,7 @@ internal static class CommandScreenshotText
         string windowClass = WindowIdentity.ClassName(window);
         WindowTextCollector collector = new WindowTextCollector(maxChars);
         WindowTextWalker walker = new WindowTextWalker(collector, clock, budget);
-        Thread worker = new Thread(delegate() { Extract(window, windowClass, context, collector, walker); });
+        Thread worker = new Thread(delegate() { Extract(window, windowClass, context, collector, walker, infoOnly); });
         worker.SetApartmentState(ApartmentState.MTA);
         worker.IsBackground = true;
         worker.Start();
@@ -492,6 +520,8 @@ internal static class CommandScreenshotText
     {
         long window = 0;
         bool hasWindow = false;
+        bool infoOnly = false;
+        string[] identity = null;
         int maxChars = 200000;
         int timeoutMs = 1500;
         HashSet<string> deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -502,6 +532,14 @@ internal static class CommandScreenshotText
             if (value == null) return Usage("Missing value for " + args[i]);
             switch (args[i])
             {
+                case "--level":
+                    if (value != "info" && value != "full") return Usage("Bad context level");
+                    infoOnly = value == "info";
+                    break;
+                case "--identity":
+                    identity = value.Split(',');
+                    if (identity.Length != 3) return Usage("Bad identity");
+                    break;
                 case "--dump-text":
                     if (!TryParseWindow(value, out window)) return Usage("Bad window handle: " + value);
                     hasWindow = true;
@@ -526,7 +564,7 @@ internal static class CommandScreenshotText
         }
         if (!hasWindow) return Usage("--dump-text <hwnd> is required");
 
-        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames);
+        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames, infoOnly, identity);
         Console.Out.Write(line + "\n");
         Console.Out.Flush();
         // A worker stuck in a UIA call into a hung app must not hold the exit.

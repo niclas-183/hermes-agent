@@ -201,7 +201,7 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const shot = await deps.capture.take(owner, request, generation?.signal)
 
       if (!shot.ok) {
-        return shot
+        return { ok: false, reason: shot.reason === 'cancelled' ? 'expired' : shot.reason }
       }
 
       const after = await validate(choice.window)

@@ -61,6 +61,22 @@ afterEach(() => {
 })
 
 describe('parseWindowTextResult', () => {
+  it('caps unique HTTP targets, removes fragments and masks names and URLs before IPC; info strips all body content', () => {
+    const links = [
+      { name: 'TOKEN=supersecret123456789', url: 'https://example.test/a?token=opaque123#foo' },
+      { name: 'again', url: 'https://example.test/a?token=opaque123#bar' },
+      { name: 'no', url: 'file:///private' },
+      ...Array.from({ length: 60 }, (_, i) => ({ name: 'Doc', url: `https://example.test/${i}` }))
+    ]
+    const read = parseWindowTextResult(line({ ...ok, links }))
+    const result = toScreenshotTextResult(read, 'full')
+    expect(result.ok && result.links).toHaveLength(32)
+    expect(result).toMatchObject({ redactions: 2 })
+    expect(JSON.stringify(result)).not.toMatch(/opaque123|supersecret|private|again|#foo/)
+    const info = toScreenshotTextResult(read, 'info')
+    expect(info).toMatchObject({ text: '', redactions: 0 })
+    expect(info).not.toHaveProperty('links')
+  })
   it('reads every helper shape', () => {
     expect(parseWindowTextResult(line(ok))).toEqual(parsedOk)
     expect(parseWindowTextResult(line({ ...ok, source: 'mixed', partial: true, truncated: true }))).toMatchObject({
@@ -453,14 +469,14 @@ describe('renderer result and log', () => {
 
     expect(windowTextSkipLog({ ...parsedOk, context: browser })).toBeNull()
     expect(windowTextSkipLog({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toContain(
-      'keepassxc.exe'
+      'privacy list'
     )
     expect(
       windowTextSkipLog({ status: 'unavailable', reason: 'elevated', context: { ...notepad, process: 'regedit.exe' } })
     ).toContain('elevated')
 
     const empty = windowTextSkipLog({ ...parsedOk, context: browser, text: '', partial: true, source: 'none' })!
-    expect(empty).toContain('notepad.exe')
+    expect(empty).not.toContain('notepad.exe')
     expect(empty).toContain('partial')
     expect(empty).not.toContain(notepad.title)
     expect(empty).not.toContain(browser.url)

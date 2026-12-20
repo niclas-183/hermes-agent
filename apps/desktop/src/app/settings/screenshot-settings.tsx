@@ -9,6 +9,7 @@ import { isWindowsPlatform } from '@/lib/platform'
 
 import type { ScreenshotChord, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
+import { AppshotExplainer, AppshotSettings } from './appshot-settings'
 import { ListRow, ToggleRow } from './primitives'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
 
@@ -144,16 +145,16 @@ export function ScreenshotSettings() {
   }
 
   const description = busy ? s.checking : error ? s[error] : descriptions[status?.state ?? 'disabled']
-  const showStatus = busy || error || status?.enabled || status?.state !== 'disabled'
   const canRetry = error || (status?.state !== 'ready' && status?.state !== 'disabled')
   // Failed reads/writes need reconciliation; permission recovery needs a restart.
   const retryEnabled = status?.enabled && error !== 'loadFailed' && error !== 'saveFailed' ? true : undefined
 
   return (
     <>
+      {status && (status.appshots || !isWindowsPlatform()) && <AppshotExplainer status={status} />}
       <ToggleRow
         checked={status?.enabled ?? false}
-        description={isWindowsPlatform() ? s.enabledDescWindows : s.enabledDesc}
+        description={status?.appshots || isWindowsPlatform() ? s.enabledDescWindows : s.enabledDesc}
         disabled={!status || busy}
         id={settingElementId(SETTING_IDS.keybinds.screenshot)}
         label={s.enabledTitle}
@@ -177,16 +178,6 @@ export function ScreenshotSettings() {
           title={s.chordTitle}
         />
       )}
-      {status?.includeText !== undefined && (
-        <ToggleRow
-          checked={status.includeText}
-          description={s.includeTextDesc}
-          disabled={busy}
-          label={s.includeTextTitle}
-          onChange={includeText => void write(() => api.setIncludeText(includeText))}
-        />
-      )}
-      {showStatus && (
         <ListRow
           action={
             busy ? (
@@ -218,6 +209,8 @@ export function ScreenshotSettings() {
             )
           }
         />
+      {status?.appshots && (
+        <AppshotSettings blocked={status.blocked} change={change => void write(() => api.changeOptions(change))} disabled={busy} options={status.appshots} />
       )}
     </>
   )

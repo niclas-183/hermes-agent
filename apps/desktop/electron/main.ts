@@ -16977,7 +16977,7 @@ app.whenReady().then(async () => {
   applyQuickEntrySettings(readQuickEntrySettings())
   const bootRenderer = DEV_SERVER ? null : resolveRendererIndexWithMissing()
   const bootRendererUrl = DEV_SERVER || pathToFileURL(bootRenderer!.index).toString()
-  installCommandScreenshot({ rendererUrl: bootRendererUrl, log: rememberLog })
+  installCommandScreenshot({ rendererUrl: bootRendererUrl, preload: PRELOAD_PATH, log: rememberLog })
   installHudModifierTap({
     rendererUrl: bootRendererUrl,
     summon: () => {

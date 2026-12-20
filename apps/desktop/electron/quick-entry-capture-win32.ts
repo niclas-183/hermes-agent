@@ -33,7 +33,7 @@ async function readFrame() {
 
 // The picker serializes captures. Only this disposable view uses this
 // in-memory partition, so the app's renderers never gain display access.
-export async function captureSelectedWindow(id: number, owner?: AbortSignal): Promise<Uint8Array | null> {
+export async function captureSelectedWindow(id: number, owner?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null> {
   const timeout = AbortSignal.timeout(5000)
   const signal = owner ? AbortSignal.any([owner, timeout]) : timeout
   const cancelled = Promise.withResolvers<null>()
@@ -77,6 +77,7 @@ export async function captureSelectedWindow(id: number, owner?: AbortSignal): Pr
         return null
       }
 
+      if (verify && (!(await verify()) || signal.aborted)) {return null}
       session.setDisplayMediaRequestHandler((request, respond) => {
         const videoOnly = request.videoRequested && !request.audioRequested
         if (granted || signal.aborted || request.frame !== contents.mainFrame || !request.userGesture || !videoOnly) {

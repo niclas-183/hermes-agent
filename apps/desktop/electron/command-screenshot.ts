@@ -4,16 +4,19 @@ import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
+import { confirmAppshot } from './appshot-consent'
+import { approveAppshot, changeOptions, readOptions, verifyForeground } from './appshot-policy'
 import { createScreenshotCapture } from './command-screenshot-capture'
-import { CommandScreenshotMonitor } from './command-screenshot-monitor'
+import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
 import {
   extractWindowText,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
+  WINDOW_TEXT_DENIED_NAMES,
   type WindowTextResult,
   windowTextSkipLog
 } from './command-screenshot-text'
-import type { ScreenshotChord, ScreenshotStatus, ScreenshotTextResult } from './command-screenshot-types'
+import type { AppshotOptions, ScreenshotChord, ScreenshotStatus, ScreenshotTextResult, ScreenshotWindow } from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
 // Shared with the Quick Entry window picker.
 import { captureSelectedWindow } from './quick-entry-capture-win32'
@@ -25,10 +28,16 @@ const TEXT_JOBS_MAX = 4
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({
   rendererUrl,
+  preload = '',
+  confirm = confirmAppshot,
+  verify = verifyForeground,
   log,
   platform = process.platform
 }: {
   rendererUrl: string
+  preload?: string
+  confirm?: typeof confirmAppshot
+  verify?: typeof verifyForeground
   /** desktop.log: window-text skips, never the text. */
   log: (line: string) => void
   /** The OS whose gesture and capture path to install; tests pass one instead of faking `process.platform`. */
@@ -51,7 +60,7 @@ export function installCommandScreenshot({
   // Windows: one window, not a full-size thumbnail of every window (a multi-second main-process stall).
   const capture = createScreenshotCapture(
     windows
-      ? { captureWindow: captureSelectedWindow, hasScreenPermission }
+      ? { captureWindow: captureSelectedWindow, hasScreenPermission, prepare, verify: checkTarget }
       : { getSources: options => desktopCapturer.getSources(options), hasScreenPermission }
   )
 
@@ -59,7 +68,9 @@ export function installCommandScreenshot({
   let lastRecipient: BrowserWindow | null = null
   let enabled = false
   let chord: ScreenshotChord = 'alt'
-  let includeText = false
+  let options = readOptions()
+  let lifetime = new AbortController()
+  let presentation: { id: string; owner: number; ready: Promise<void> } | undefined
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
   let generation = 0
@@ -71,7 +82,7 @@ export function installCommandScreenshot({
     const saved = JSON.parse(readFileSync(configPath, 'utf8'))
     enabled = saved.enabled === true
     chord = saved.chord === 'ctrl' ? 'ctrl' : 'alt'
-    includeText = saved.includeText === true
+    options = readOptions(saved)
   } catch {
     // Missing or malformed device preference must never opt the user in.
   }
@@ -82,11 +93,34 @@ export function installCommandScreenshot({
   }
 
   const clearCaptures = () => {
+    lifetime.abort()
+    lifetime = new AbortController()
+    presentation = undefined
     capture.clear()
     clearTextJobs()
   }
 
-  const startTextJob = (requestId: string, owner: number, windowId: number) => {
+  function checkTarget(target: ScreenshotWindow) {
+    return verify(resolveCommandScreenshotMonitorPath(app.getAppPath(), 'win32'), target)
+  }
+
+  async function prepare(target: ScreenshotWindow, owner: number, request: string) {
+    const { signal } = lifetime
+    const decision = await approveAppshot(target, options, () => confirm(rendererUrl, preload, target.bounds!,
+      { app: target.process!, level: options.level }, signal), checkTarget)
+    if (signal.aborted || !recipients.has(owner)) {return 'cancelled' as const}
+    if (decision === 'cancelled' || decision === 'unavailable') {return decision}
+    if (decision === 'always') {
+      const next = changeOptions(options, { allow: target.process })
+      save({ enabled, chord, ...next })
+      options = next
+      publish()
+    }
+    if (options.level !== 'image') {startTextJob(request, owner, target, options.level)}
+    return 'ready' as const
+  }
+
+  const startTextJob = (requestId: string, owner: number, target: ScreenshotWindow, level: 'info' | 'full') => {
     // Oldest first: Map keeps insertion order.
     for (const id of textJobs.keys()) {
       if (textJobs.size < TEXT_JOBS_MAX) {
@@ -96,20 +130,20 @@ export function installCommandScreenshot({
       textJobs.delete(id)
     }
 
-    const promise = extractWindowText({ windowId, helperPath: textHelperPath })
+    const promise = extractWindowText({ windowId: target.windowId, helperPath: textHelperPath, target, level })
     textJobs.set(requestId, { owner, promise })
     // Text nobody fetches leaves main's memory on its own; requestIds are never reused.
     setTimeout(() => textJobs.delete(requestId), TEXT_JOB_TTL_MS).unref?.()
     void promise.then(result => {
       const line = windowTextSkipLog(result)
 
-      if (line) {
+      if (line && level === 'full') {
         log(line)
       }
     })
   }
 
-  const save = (next: { enabled: boolean; chord: ScreenshotChord; includeText: boolean }) => {
+  const save = (next: { enabled: boolean; chord: ScreenshotChord } & AppshotOptions) => {
     mkdirSync(path.dirname(configPath), { recursive: true })
     writeFileSync(`${configPath}.tmp`, JSON.stringify(next), { mode: 0o600 })
     renameSync(`${configPath}.tmp`, configPath)
@@ -122,7 +156,7 @@ export function installCommandScreenshot({
       : monitorState === 'ready' && !hasScreenPermission()
         ? 'screen-permission'
         : monitorState,
-    ...(windows ? { chord, includeText } : {})
+    ...(windows ? { chord, appshots: options, blocked: WINDOW_TEXT_DENIED_NAMES } : {})
   })
 
   const trustedWindow = (event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null => {
@@ -160,7 +194,7 @@ export function installCommandScreenshot({
         // Hermes's own window is never a capture target; on Windows the helper
         // reports both chords and the setting picks one without a restart. A
         // Windows capture without a pid cannot prove it is not Hermes's own.
-        if (window.pid === process.pid || (windows && (window.pid === undefined || window.chord !== chord))) {
+        if (window.pid === process.pid || window.ownerPid === process.pid || (windows && (window.pid === undefined || window.chord !== chord))) {
           return
         }
 
@@ -176,12 +210,9 @@ export function installCommandScreenshot({
         const requestId = capture.request(recipient.webContents.id, window)
 
         if (requestId) {
-          recipient.webContents.send('hermes:screenshot:request', requestId)
-
-          // Opt-in only: with window text off, no helper is spawned at all.
-          if (windows && includeText) {
-            startTextJob(requestId, recipient.webContents.id, window.windowId)
-          }
+          presentation = undefined
+          const { destination, after } = options
+          recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
         }
       },
       result => {
@@ -266,7 +297,7 @@ export function installCommandScreenshot({
     }
 
     // Persist first: a failed authoritative write must not leave a live monitor.
-    save({ enabled: value, chord, includeText })
+    save({ enabled: value, chord, ...options })
     enabled = value
     generation += 1
     clearCaptures()
@@ -297,40 +328,61 @@ export function installCommandScreenshot({
     }
 
     // The helper reports both chords; main filters, so no restart is needed.
-    save({ enabled, chord: value, includeText })
+    save({ enabled, chord: value, ...options })
+    clearCaptures()
     chord = value
     publish()
 
     return status()
   })
-  handle('settings:text', (_event, value) => {
+  handle('settings:options', (_event, value) => {
     if (!windows) {
       throw new Error('Screenshot window text is Windows-only')
     }
 
-    if (typeof value !== 'boolean') {
-      throw new Error('Screenshot window text setting must be a boolean')
-    }
-
-    save({ enabled, chord, includeText: value })
-    includeText = value
-
-    if (!value) {
-      clearTextJobs()
-    }
+    const next = changeOptions(options, value)
+    save({ enabled, chord, ...next })
+    clearCaptures()
+    options = next
 
     publish()
 
     return status()
   })
   handle('capture', async (event, requestId) => {
-    const result = await capture.take(event.sender.id, requestId)
+    const owner = event.sender.id
+    const result = await capture.take(owner, requestId, lifetime.signal)
+    if (windows && typeof requestId === 'string') {
+      const job = textJobs.get(requestId)
+      if (result.ok) {
+        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve() }
+        setTimeout(() => { if (presentation?.id === requestId) {presentation = undefined} }, TEXT_JOB_TTL_MS).unref?.()
+      }
+      else if (job?.owner === owner && result.reason !== 'expired') {textJobs.delete(requestId)}
+    }
 
     if (result.ok === false && result.reason === 'screen-permission') {
       publish()
     }
 
     return result
+  })
+  handle('present', async (event, id) => {
+    const pending = presentation
+    if (!pending || pending.id !== id || pending.owner !== event.sender.id) {return false}
+    await pending.ready
+    const win = trustedWindow(event)
+    if (!win || pending !== presentation || !recipients.has(pending.owner)) {return false}
+    presentation = undefined
+    if (options.after === 'background') {
+      win.flashFrame(true)
+      setTimeout(() => { if (!win.isDestroyed()) {win.flashFrame(false)} }, 2000).unref?.()
+      return true
+    }
+    if (win.isMinimized()) {win.restore()}
+    win.show()
+    win.focus()
+    return true
   })
   handle('text', async (event, requestId): Promise<ScreenshotTextResult> => {
     const job = typeof requestId === 'string' ? textJobs.get(requestId) : undefined
@@ -345,7 +397,7 @@ export function installCommandScreenshot({
     // Already bounded: extractWindowText kills the helper at its deadline and never rejects.
     const result = await job.promise
 
-    return current === textGeneration ? toScreenshotTextResult(result) : { ok: false, reason: 'disabled' }
+    return current === textGeneration ? toScreenshotTextResult(result, options.level) : { ok: false, reason: 'disabled' }
   })
   handle('permission', async (_event, kind) => {
     if (!mac) {

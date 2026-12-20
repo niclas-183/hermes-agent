@@ -1,0 +1,31 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-appshot-demo] kbd { animation: appshot-key 4.2s infinite; }
+  [data-appshot-demo] kbd + kbd { animation-delay: 60ms; }
+  [data-demo-window] { animation: appshot-window 4.2s infinite; }
+  [data-demo-window] > :last-child { animation: appshot-flash 4.2s infinite; }
+  [data-demo-chip], [data-demo-chip] span { animation: appshot-layer 4.2s infinite; }
+  [data-demo-chip] span:nth-child(2) { animation-delay: 120ms; }
+  [data-demo-chip] span:nth-child(3) { animation-delay: 240ms; }
+  [data-demo-chip] span:nth-child(4) { animation-delay: 360ms; }
+  [data-appshot-demo='paused'] [aria-hidden] * { animation-play-state: paused; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-demo-window] { display: none; }
+}
+@keyframes appshot-key {
+  14%, 30% { transform: none; }
+  18%, 26% { transform: translateY(0.25rem); border-color: var(--primary); }
+}
+@keyframes appshot-flash {
+  26%, 34% { opacity: 0; }
+  29% { opacity: 0.9; }
+}
+@keyframes appshot-window {
+  0%, 36%, 100% { transform: none; opacity: 1; }
+  46% { transform: translate(-25%, 25%) scale(0.32); opacity: 1; }
+  50%, 92% { transform: translate(-25%, 25%) scale(0.32); opacity: 0; }
+}
+@keyframes appshot-layer {
+  0%, 46%, 96%, 100% { opacity: 0; transform: translateY(0.375rem); }
+  54%, 88% { opacity: 1; transform: none; }
+}

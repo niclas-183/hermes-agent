@@ -16,11 +16,14 @@
  * Title, URL and text arrive already redacted by main (`electron/redact-secrets.ts`).
  */
 import {
+  type AppshotLink,
   SCREENSHOT_TEXT_MAX_CHARS,
   type ScreenshotWindowContext
 } from '../../electron/command-screenshot-types'
 
 export interface AppshotText {
+  links?: AppshotLink[]
+  infoOnly?: true
   context: ScreenshotWindowContext
   text: string
   truncated: boolean
@@ -67,7 +70,7 @@ export interface FormatAppshotOptions {
 }
 
 export function formatAppshotText(
-  { context, text, truncated, redactions = 0 }: AppshotText,
+  { context, text, truncated, redactions = 0, links, infoOnly }: AppshotText,
   { textRemoved = false }: FormatAppshotOptions = {}
 ): string {
   const title = oneLine(context.title)
@@ -82,11 +85,15 @@ export function formatAppshotText(
     lines.push(`URL: ${url}`)
   }
 
+  for (const link of links ?? []) {
+    lines.push(`Link: ${oneLine(link.url)} ${oneLine(link.name)}`)
+  }
+
   if (redactions > 0) {
     lines.push(`Note: ${redactionNote(redactions)}`)
   }
 
-  if (!textRemoved && text.trim().length < NOTE_BELOW_CHARS) {
+  if (!infoOnly && !textRemoved && text.trim().length < NOTE_BELOW_CHARS) {
     lines.push(`Note: ${missingTextNote(url)}`)
   }
 
@@ -95,11 +102,18 @@ export function formatAppshotText(
   return lines.join('\n')
 }
 
-type AppshotHeader = Partial<ScreenshotWindowContext> & { redactions?: number }
+type AppshotHeader = Partial<ScreenshotWindowContext> & { redactions?: number; links?: AppshotLink[] }
 
 type HeaderField = (value: string, context: AppshotHeader) => boolean
 
 const HEADER_FIELDS: Record<string, HeaderField> = {
+  'Link: ': (value, context) => {
+    const split = value.indexOf(' ')
+    if (split < 0 || !/^https?:\/\//i.test(value) || (context.links?.length ?? 0) >= 32) {return false}
+    context.links ??= []
+    context.links.push({ name: value.slice(split + 1), url: value.slice(0, split) })
+    return true
+  },
   'App: ': (value, context) => {
     const match = APP_LINE.exec(value)
 
@@ -172,6 +186,7 @@ export function parseAppshotText(content: string): AppshotText | null {
     },
     text: truncated ? body.slice(0, -TRUNCATED_SUFFIX.length) : body,
     truncated,
+    ...(context.links ? { links: context.links } : {}),
     ...(context.redactions ? { redactions: context.redactions } : {})
   }
 }

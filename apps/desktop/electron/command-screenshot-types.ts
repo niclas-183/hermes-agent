@@ -1,12 +1,29 @@
 export type ScreenshotChord = 'alt' | 'ctrl'
 
+export type AppshotDecision = 'once' | 'always' | 'cancel'
+export interface AppshotOptions {
+  level: 'image' | 'info' | 'full'
+  destination: 'auto' | 'current' | 'new'
+  after: 'forward' | 'background'
+  sensitive: string[]
+  allowed: string[]
+}
+export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
+  { add: string } | { remove: string } | { allow: string } | { ask: string }
+export interface AppshotPrompt {
+  app: string
+  level: AppshotOptions['level']
+}
+export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
+
 export interface ScreenshotStatus {
   enabled: boolean
   state: 'disabled' | 'starting' | 'ready' | 'input-permission' | 'screen-permission' | 'unavailable'
   /** Windows only: which pair of modifier keys forms the gesture. */
   chord?: ScreenshotChord
-  /** Windows only: also read the window's text (UI Automation) and attach it as a removable file. */
-  includeText?: boolean
+  /** Presence is the Windows helper capability. */
+  appshots?: AppshotOptions
+  blocked?: readonly string[]
 }
 
 export interface ScreenshotWindow {
@@ -17,10 +34,23 @@ export interface ScreenshotWindow {
   chord?: ScreenshotChord
   /** The window owner's process id, so main can skip Hermes's own windows. */
   pid?: number
+  /** Resolved app PID (different from the top-level PID for UWP). */
+  ownerPid?: number
+  /** Windows helper only: lower-case exe of the resolved owner (a UWP frame's hosted app); absent when unidentified. */
+  process?: string
+  /** Windows helper only: the window rect in physical screen pixels. */
+  bounds?: ScreenshotBounds
+}
+
+export interface ScreenshotBounds {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 export type ScreenshotResult =
-  { ok: true; png: Uint8Array } | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' }
+  { ok: true; png: Uint8Array } | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
 
 /** The most window text one read returns; beyond it the read is `truncated`. */
 export const SCREENSHOT_TEXT_MAX_CHARS = 200_000
@@ -37,6 +67,8 @@ export interface ScreenshotWindowContext {
   url?: string
 }
 
+export interface AppshotLink { name: string; url: string }
+
 /**
  * `ok` whenever the window was identified and is not denied, even with no
  * readable text (`text: ''`): an elevated, UWP, text-less or slow app.
@@ -47,6 +79,9 @@ export type ScreenshotTextResult =
       ok: true
       /** Title, URL and text with every credential-like value replaced by `«redacted:<label>»`; the URL has no fragment. */
       context: ScreenshotWindowContext
+      links?: AppshotLink[]
+      infoOnly?: true
+      notice?: 'elevated' | 'unavailable'
       text: string
       truncated: boolean
       /** How many values main redacted in the title, URL and text together. */
@@ -59,10 +94,13 @@ export interface ScreenshotApi {
   getSettings(): Promise<ScreenshotStatus>
   setEnabled(enabled: boolean): Promise<ScreenshotStatus>
   setChord(chord: ScreenshotChord): Promise<ScreenshotStatus>
-  setIncludeText(includeText: boolean): Promise<ScreenshotStatus>
+  changeOptions(change: AppshotChange): Promise<ScreenshotStatus>
+  prompt(): Promise<AppshotPrompt | null>
+  decide(choice: AppshotDecision): void
+  present(requestId: string): Promise<boolean>
   openPermissionSettings(kind: 'input' | 'screen'): Promise<void>
   onStatus(callback: (status: ScreenshotStatus) => void): () => void
-  onRequest(callback: (requestId: string) => void): () => void
+  onRequest(callback: (requestId: string, route?: AppshotRoute) => void): () => void
   capture(requestId: string): Promise<ScreenshotResult>
   /** The gesture window's text, read in parallel with the image; single use. */
   captureText(requestId: string): Promise<ScreenshotTextResult>

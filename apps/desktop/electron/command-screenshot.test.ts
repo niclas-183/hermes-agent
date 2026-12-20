@@ -57,6 +57,7 @@ vi.mock('electron', () => ({
 
 // The native helper process is the boundary; the test plays its output lines.
 vi.mock('./command-screenshot-monitor', () => ({
+  resolveCommandScreenshotMonitorPath: () => 'monitor.exe',
   CommandScreenshotMonitor: class {
     start(onCapture: (capture: CommandScreenshotCapture) => void) {
       electron.onCapture = onCapture
@@ -78,13 +79,16 @@ const png = new Uint8Array([137, 80, 78, 71])
 const log = vi.fn<(line: string) => void>()
 let cleanup: (() => void) | undefined
 let configDir = ''
+const verify = vi.fn().mockResolvedValue(true)
+const confirm = vi.fn().mockResolvedValue('cancel')
+const identity = { process: 'notepad.exe', ownerPid: 8, bounds: { x: 0, y: 0, width: 800, height: 600 } }
 
 function installOnWindows(saved: object = { enabled: true, chord: 'alt' }, platformName: NodeJS.Platform = 'win32') {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-screenshot-'))
   writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
   electron.userData = dir
   configDir = dir
-  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName })
+  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName, verify, confirm })
   cleanup = () => {
     dispose()
     rmSync(dir, { recursive: true, force: true })
@@ -124,8 +128,8 @@ function primeImageCapture() {
   })
 }
 
-function gesture(sender: { send: ReturnType<typeof vi.fn> }): string {
-  electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1 })
+function gesture(sender: { send: ReturnType<typeof vi.fn> }, name = identity.process): string {
+  electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1, ...identity, process: name })
   const requestId = sender.send.mock.calls.at(-1)?.[1]
   expect(typeof requestId).toBe('string')
 
@@ -145,6 +149,36 @@ const notepad: WindowTextResult = {
 }
 
 describe('Windows screenshot gesture', () => {
+  it.each(['image', 'info', 'full'])('reads nothing before consent, on cancellation or after a target change (%s)', async level => {
+    installOnWindows({ enabled: true, level })
+    const { event, sender } = subscribe()
+    const choice = Promise.withResolvers<string>()
+    confirm.mockReturnValueOnce(choice.promise).mockResolvedValueOnce('always')
+    const request = invoke('capture', event, gesture(sender, 'signal.exe'))
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+    choice.resolve('cancel')
+    expect(await request).toEqual({ ok: false, reason: 'cancelled' })
+    verify.mockResolvedValueOnce(false)
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+    expect(await invoke('settings:get', event)).toMatchObject({ appshots: { allowed: [] } })
+  })
+
+  it('only persists a verified always decision and never grants another app', async () => {
+    installOnWindows()
+    primeImageCapture()
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce('always')
+    for (const name of ['signal.exe', 'signal.exe']) {
+      expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: true, png })
+    }
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(await invoke('capture', event, gesture(sender, 'teams.exe'))).toMatchObject({ reason: 'cancelled' })
+    expect(electron.getSources).toHaveBeenCalledTimes(2)
+  })
   it('captures only the gesture window, without rendering a thumbnail of any window', async () => {
     const selected = { id: 'window:42:0' }
     const replies: (Streams | null)[] = []
@@ -168,14 +202,14 @@ describe('Windows screenshot gesture', () => {
     electron.window = { webContents: sender, isDestroyed: () => false }
     electron.listeners.get('hermes:screenshot:subscribe')!(event, true)
 
-    const gesture = { type: 'capture', windowId: 42, width: 3440, height: 1440, chord: 'alt' } as const
+    const gesture = { type: 'capture', windowId: 42, width: 3440, height: 1440, chord: 'alt', ...identity } as const
     electron.onCapture!({ ...gesture, pid: process.pid })
     electron.onCapture!(gesture)
     electron.onCapture!({ ...gesture, pid: process.pid + 1, chord: 'ctrl' })
     expect(sender.send).not.toHaveBeenCalled()
 
     electron.onCapture!({ ...gesture, pid: process.pid + 1 })
-    expect(sender.send).toHaveBeenCalledExactlyOnceWith('hermes:screenshot:request', expect.any(String))
+    expect(sender.send).toHaveBeenCalledExactlyOnceWith('hermes:screenshot:request', expect.any(String), { destination: 'auto', after: 'forward' })
     const requestId = sender.send.mock.calls[0][1]
 
     expect(await electron.handlers.get('hermes:screenshot:capture')!(event, requestId)).toEqual({ ok: true, png })
@@ -195,7 +229,7 @@ describe('Windows screenshot window text', () => {
     installOnWindows()
     const { event, sender } = subscribe()
 
-    expect(await invoke('settings:get', event)).toMatchObject({ includeText: false })
+    expect(await invoke('settings:get', event)).toMatchObject({ appshots: { level: 'image' } })
     const requestId = gesture(sender)
 
     expect(electron.extractWindowText).not.toHaveBeenCalled()
@@ -210,17 +244,17 @@ describe('Windows screenshot window text', () => {
     const { event, sender } = subscribe()
     const requestId = gesture(sender)
 
-    expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42 }))
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+    expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level: 'info' }))
     expect(electron.extractWindowText.mock.calls[0]![0]).toMatchObject({
       helperPath: expect.stringMatching(/command-screenshot-text\.exe$/)
     })
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
   })
 
   it("hands the text once, to the gesture's own window only, and logs a skip without the text", async () => {
     primeImageCapture()
     electron.extractWindowText.mockResolvedValueOnce(notepad)
-    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
     const { event, sender } = subscribe(7)
     const requestId = gesture(sender)
     await invoke('capture', event, requestId)
@@ -242,7 +276,7 @@ describe('Windows screenshot window text', () => {
     await invoke('capture', other.event, gesture(other.sender))
     const denied = other.sender.send.mock.calls.at(-1)![1]
     expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('keepassxc.exe'))
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('privacy list'))
     expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
   })
 
@@ -254,7 +288,7 @@ describe('Windows screenshot window text', () => {
       context: { app: 'Helium', process: 'helium.exe', title: `${secret} - Helium`, url: 'example.com/r?token=abc123#t' },
       text: `export GITHUB_TOKEN=${secret}`
     })
-    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
     const { event, sender } = subscribe()
     const requestId = gesture(sender)
     await invoke('capture', event, requestId)
@@ -287,6 +321,7 @@ describe('Windows screenshot window text', () => {
 
     try {
       const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
       await vi.advanceTimersByTimeAsync(10_000)
       expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
     } finally {
@@ -304,12 +339,12 @@ describe('Windows screenshot window text', () => {
     let requestId = gesture(sender)
     await invoke('capture', event, requestId)
     const reading = invoke('text', event, requestId)
-    expect(await invoke('settings:text', event, false)).toMatchObject({ includeText: false })
+    expect(await invoke('settings:options', event, { level: 'image' })).toMatchObject({ appshots: { level: 'image' } })
     answer(notepad)
     // Read already in flight when the setting went off: nothing is handed over.
     expect(await reading).toEqual({ ok: false, reason: 'disabled' })
 
-    await invoke('settings:text', event, true)
+    await invoke('settings:options', event, { level: 'full' })
     requestId = gesture(sender)
     await invoke('capture', event, requestId)
     await invoke('settings:set', event, false)
@@ -321,22 +356,22 @@ describe('Windows screenshot window text', () => {
     installOnWindows()
     const { event } = subscribe()
 
-    expect(await invoke('settings:text', event, true)).toEqual({
+    expect(await invoke('settings:options', event, { level: 'full' })).toMatchObject({
       enabled: true,
       state: 'disabled',
       chord: 'alt',
-      includeText: true
+      appshots: { level: 'full' }
     })
-    expect(JSON.parse(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8'))).toEqual({
+    expect(JSON.parse(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8'))).toMatchObject({
       enabled: true,
       chord: 'alt',
-      includeText: true
+      level: 'full'
     })
-    await expect(invoke('settings:text', event, 'yes')).rejects.toThrow()
+    await expect(invoke('settings:options', event, 'yes')).rejects.toThrow()
     cleanup?.()
 
     installOnWindows({ enabled: true, chord: 'ctrl', includeText: 'yes' })
-    expect(await invoke('settings:get', subscribe().event)).toMatchObject({ chord: 'ctrl', includeText: false })
+    expect(await invoke('settings:get', subscribe().event)).toMatchObject({ chord: 'ctrl', appshots: { level: 'image' } })
   })
 
   it('stays out of the macOS status and settings', async () => {
@@ -344,6 +379,6 @@ describe('Windows screenshot window text', () => {
     const { event } = subscribe()
 
     expect(await invoke('settings:get', event)).toEqual({ enabled: false, state: 'disabled' })
-    await expect(invoke('settings:text', event, true)).rejects.toThrow()
+    await expect(invoke('settings:options', event, { level: 'full' })).rejects.toThrow()
   })
 })

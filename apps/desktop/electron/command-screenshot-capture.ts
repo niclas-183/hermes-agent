@@ -17,7 +17,11 @@ interface ThumbnailCapture {
 
 type CaptureDependencies = { hasScreenPermission(): boolean } & (
   | ThumbnailCapture
-  | { captureWindow(id: number, signal?: AbortSignal): Promise<Uint8Array | null> }
+  | {
+      captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null>
+      prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<'cancelled' | 'unavailable' | 'ready'>
+      verify?(target: ScreenshotWindow): Promise<boolean>
+    }
 )
 
 /** A physical gesture grants one renderer one capture, not an arbitrary capture IPC. */
@@ -53,7 +57,7 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
         return { ok: false, reason: 'expired' }
       }
 
-      const { window } = pending
+      const { window, id: requestId } = pending
       pending = null
 
       if (!hasScreenPermission()) {
@@ -65,7 +69,15 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
 
       try {
         if ('captureWindow' in deps) {
-          const png = await deps.captureWindow(window.windowId, signal)
+          if (deps.prepare) {
+            const result = await deps.prepare(window, owner, requestId)
+            if (result !== 'ready') {return { ok: false, reason: result }}
+            if (capturedGeneration !== generation || signal?.aborted) {return { ok: false, reason: 'expired' }}
+          }
+          const verify = deps.verify
+          const png = verify
+            ? await deps.captureWindow(window.windowId, signal, () => verify(window))
+            : await deps.captureWindow(window.windowId, signal)
           if (capturedGeneration !== generation || signal?.aborted) {
             return { ok: false, reason: 'expired' }
           }
