@@ -39,10 +39,27 @@ const deleteFile = (path: string | undefined) => {
 const rewrites = new Map<string, Promise<void>>()
 
 /**
- * Remove one part of an appshot's window read. The chip shows the removal at once;
- * the text file is rewritten without it under the same appshot id, the chip pointed at
- * the new file and the old one deleted. Removing the last of text, URL and title removes
- * the text attachment (and its file); the screenshot stays, still named after its app.
+ * Whether a removal is still rewriting one of these appshots' text files. Until it settles the
+ * attachment still points at the old file, which has the removed part, so nothing may send it.
+ */
+export const appshotRewritePending = (attachments: readonly ComposerAttachment[]) =>
+  attachments.some(attachment => attachment?.appshot?.part === 'text' && rewrites.has(attachment.appshot.id))
+
+// The last rewrite settled: the text attachment is sendable again, pointing at whichever file it ended on.
+function settleRewrite(scope: AppshotPartRemoval['scope'], appshotId: string) {
+  const latest = findPart(scope.$attachments.get(), appshotId, 'text')
+
+  if (latest?.uploadState === 'uploading') {
+    scope.update({ ...latest, uploadState: undefined })
+  }
+}
+
+/**
+ * Remove one part of an appshot's window read. The chip shows the removal at once and the
+ * text attachment waits as uploading (see `appshotRewritePending`); the text file is rewritten
+ * without it under the same appshot id, the chip pointed at the new file and the old one
+ * deleted when this composer owns it. Removing the last of text, URL and title removes the
+ * text attachment (and its file); the screenshot stays, still named after its app.
  */
 export function removeAppshotTextPart(appshotId: string, part: AppshotTextPart, options: AppshotPartRemoval) {
   const { scope, onRemove } = options
@@ -68,13 +85,14 @@ export function removeAppshotTextPart(appshotId: string, part: AppshotTextPart, 
     return Promise.resolve()
   }
 
-  scope.update({ ...text, appshot: { ...tag, removed } })
+  scope.update({ ...text, appshot: { ...tag, removed }, uploadState: 'uploading' })
 
   const next = (rewrites.get(appshotId) ?? Promise.resolve())
     .then(() => rewriteAppshotText(appshotId, part, options))
     .finally(() => {
       if (rewrites.get(appshotId) === next) {
         rewrites.delete(appshotId)
+        settleRewrite(scope, appshotId)
       }
     })
 
@@ -111,21 +129,30 @@ async function rewriteAppshotText(appshotId: string, part: AppshotTextPart, { sc
   }
 
   const latest = findPart(scope.$attachments.get(), appshotId, 'text')
+  const latestTag = textTag(latest)
 
   // Removed (or rewritten elsewhere) while saving: nothing points at the new file.
-  if (!latest || latest.path !== current.path) {
+  if (!latest || !latestTag || latest.path !== current.path) {
     deleteFile(savedPath)
 
     return
   }
 
+  // The new file is this composer's own, whoever held the old one. A staged copy of the old
+  // file (`attachedSessionId`) is not the new file: submit stages the new one.
   scope.update({
     ...latest,
+    appshot: { ...latestTag, owned: true },
+    attachedSessionId: undefined,
     detail: contextPath(savedPath, cwd),
     label: `${latest.label.replace(/ \([^()]*\)$/, '')} (${pasteSizeLabel(content)})`,
     path: savedPath,
     refText: `@file:${formatRefValue(savedPath, 'file')}`,
     titlePreview: content.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS)
   })
-  deleteFile(current.path)
+
+  // A queued or sent message may still send or show the old file.
+  if (latestTag.owned) {
+    deleteFile(current.path)
+  }
 }

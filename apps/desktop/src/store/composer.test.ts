@@ -16,6 +16,7 @@ import {
   freezeComposerTransportPayload,
   mainComposerScope,
   migrateSessionDraft,
+  releaseAttachment,
   removeComposerAttachment,
   requestVoiceConversationStart,
   revokeAttachmentPreviewUrls,
@@ -87,6 +88,26 @@ describe('blob preview URL ownership handoff', () => {
 
     expect(scope.$attachments.get()).toEqual([])
     expect(revokeObjectURL).toHaveBeenCalledWith(blobUrl)
+  })
+})
+
+describe('releaseAttachment', () => {
+  const read = { context: { app: 'Notepad', process: 'notepad.exe', title: '' }, text: 'notes', truncated: false }
+
+  const owned: ComposerAttachment = {
+    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
+    id: 'file:/tmp/notepad_appshot_0a1b2c3d_1.txt',
+    kind: 'file',
+    label: 'Notepad window text (5 B)',
+    path: '/tmp/notepad_appshot_0a1b2c3d_1.txt'
+  }
+
+  it('hands another holder a copy that never owns the appshot file, and leaves the original owning it', () => {
+    const copy = releaseAttachment(owned)
+
+    expect(copy).toEqual({ ...owned, appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] } })
+    expect(owned.appshot).toMatchObject({ owned: true })
+    expect(releaseAttachment(copy)).toEqual(copy)
   })
 })
 

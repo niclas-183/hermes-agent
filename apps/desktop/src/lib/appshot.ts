@@ -35,6 +35,12 @@ export type ComposerAppshot =
       /** The read as captured; `removed` says what the saved file leaves out. */
       read: AppshotText
       removed: readonly AppshotTextPart[]
+      /**
+       * This composer wrote the file and nothing else holds it, so removing the chip deletes it.
+       * Never set on a copy that was queued, sent or loaded back into a composer: that file may
+       * still be a queued message's or a sent message's.
+       */
+      owned?: true
     }
 
 const APPSHOT_ID_RE = /^[0-9a-f]{8}$/

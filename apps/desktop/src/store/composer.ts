@@ -106,6 +106,20 @@ export interface ComposerAttachment {
 
 export type ComposerAttachmentPatch = Partial<Omit<ComposerAttachment, 'id' | 'occurrenceId'>>
 
+/**
+ * A copy of an attachment for another holder (a queued entry, a send, a composer it is loaded
+ * back into). The copy never owns an appshot's text file: the original may still need it.
+ */
+export function releaseAttachment(attachment: ComposerAttachment): ComposerAttachment {
+  if (attachment.appshot?.part !== 'text' || !attachment.appshot.owned) {
+    return { ...attachment }
+  }
+
+  const { owned: _owned, ...appshot } = attachment.appshot
+
+  return { ...attachment, appshot }
+}
+
 export const $composerDraft = atom('')
 export const $composerAttachments = atom<ComposerAttachment[]>([])
 export const $composerTerminalSelections = atom<Record<string, string>>({})

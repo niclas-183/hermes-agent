@@ -85,7 +85,6 @@ export function useAttachmentImageLightbox(
   attachment: ComposerAttachment | undefined,
   returnFocus?: () => HTMLElement | null
 ): {
-  canOpen: boolean
   lightbox: ReactNode
   open: () => Promise<boolean>
 } {
@@ -166,5 +165,5 @@ export function useAttachmentImageLightbox(
     />
   ) : null
 
-  return { canOpen: isImage, lightbox, open }
+  return { lightbox, open }
 }

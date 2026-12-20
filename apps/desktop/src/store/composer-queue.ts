@@ -5,6 +5,7 @@ import {
   type ComposerAttachment,
   draftHasTerminalChips,
   isFreshDraftScope,
+  releaseAttachment,
   revokeAttachmentPreviewUrls,
   revokeDiscardedAttachmentPreviews
 } from './composer'
@@ -467,7 +468,7 @@ const queueFor = (sid: string) => $queuedPromptsBySession.get()[sid] ?? []
 
 const nextId = () => `queued-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
-const cloneAttachments = (attachments: ComposerAttachment[]) => attachments.map(a => ({ ...a }))
+const cloneAttachments = (attachments: ComposerAttachment[]) => attachments.map(releaseAttachment)
 
 const attachmentKeys = (attachments: ComposerAttachment[]) => JSON.stringify(attachments.map(a => a.id))
 

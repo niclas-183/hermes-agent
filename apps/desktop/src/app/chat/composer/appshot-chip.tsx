@@ -29,6 +29,7 @@ import { notifyError } from '@/store/notifications'
 
 import { removeAppshotTextPart } from './appshot-actions'
 import { PILL_LABEL_CLASS, pillButtonClass, PillRemoveButton, PillThumb, useAttachmentImageLightbox } from './attachment-pill'
+import { requestComposerFocus } from './focus'
 import { useComposerScope } from './scope'
 
 /*
@@ -51,9 +52,17 @@ interface AppshotModel {
   image?: string
   /** `image` is the screenshot at full size, so its pixel size is the screenshot's. */
   imageIsFull: boolean
+  /** The worst of its attachments' upload states, shown as an image chip shows its own. */
+  uploadState?: ComposerAttachment['uploadState']
 }
 
 const NO_PARTS: AppshotIncludedParts = { text: undefined, title: undefined, url: undefined }
+
+// Worst first: an error on either half outranks an upload still running on either.
+const UPLOAD_STATES_WORST_FIRST = ['error', 'uploading'] as const
+
+const worstUploadState = (...attachments: Array<ComposerAttachment | undefined>): ComposerAttachment['uploadState'] =>
+  UPLOAD_STATES_WORST_FIRST.find(state => attachments.some(attachment => attachment?.uploadState === state))
 
 interface AppshotChipProps {
   model: AppshotModel
@@ -102,6 +111,7 @@ function AppshotChip({
   const [open, setOpen] = useState(false)
   const { app, detail } = appshotLabel(model.app, model.parts)
   const markers = [model.parts.text && copy.markerText, model.parts.url && copy.markerUrl].filter(Boolean) as string[]
+  const hasUploadError = model.uploadState === 'error'
 
   return (
     <>
@@ -109,19 +119,21 @@ function AppshotChip({
         <Popover onOpenChange={setOpen} open={open}>
           <PopoverTrigger asChild>
             <button
+              aria-busy={model.uploadState === 'uploading' || undefined}
               aria-label={appshotChipLabel(copy, model, locale)}
               className={cn(
-                pillButtonClass(),
+                pillButtonClass(hasUploadError),
                 // One line, so it stands as tall as an image chip; the markers need the extra width.
                 'max-w-72',
                 surface === 'transcript' && 'rounded-lg border-(--ui-stroke-tertiary) bg-transparent shadow-none'
               )}
               data-kind="image"
               data-slot="composer-attachment"
+              data-upload-error={hasUploadError ? '' : undefined}
               ref={triggerRef}
               type="button"
             >
-              <PillThumb alt="" icon={ImageIcon} image={model.thumbnail} />
+              <PillThumb alt="" icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className={cn(PILL_LABEL_CLASS, 'flex min-w-0 items-center gap-1')}>
                   <AppWindow aria-hidden className="size-3 shrink-0 text-muted-foreground" />
@@ -210,8 +222,18 @@ function AppshotDetail({
   const [textOpen, setTextOpen] = useState(false)
   const [size, setSize] = useState<string>()
   const textId = useId()
+  const contentRef = useRef<HTMLDivElement>(null)
   const { parts } = model
-  const removePart = (part: AppshotTextPart) => (onRemovePart ? () => onRemovePart(part) : undefined)
+
+  // The row's X goes with its row: focus stays in the detail rather than dropping to the page.
+  const removePart = (part: AppshotTextPart) =>
+    onRemovePart
+      ? () => {
+          contentRef.current?.focus()
+          onRemovePart(part)
+        }
+      : undefined
+
   const characters = parts.text ? copy.characters(parts.text.length, new Intl.NumberFormat(locale).format(parts.text.length)) : ''
 
   return (
@@ -220,6 +242,8 @@ function AppshotDetail({
       aria-label={copy.title(model.app)}
       className="flex max-h-(--radix-popover-content-available-height) flex-col gap-2 overflow-y-auto"
       data-appshot-id={model.id}
+      // Radix's focus scope makes the content itself focusable (tabIndex -1).
+      ref={contentRef}
       side={side}
     >
       {model.image && (
@@ -327,9 +351,11 @@ export function ComposerAppshotChip({
     parts: textTag ? appshotIncludedParts(textTag.read, textTag.removed) : NO_PARTS,
     thumbnail: image.thumbnailUrl || image.previewUrl,
     image: image.previewUrl || image.thumbnailUrl,
-    imageIsFull: Boolean(image.previewUrl)
+    imageIsFull: Boolean(image.previewUrl),
+    uploadState: worstUploadState(image, text)
   }
 
+  // The chip and its detail go with it: focus goes back to where the person writes.
   const removeAll = onRemove
     ? () => {
         onRemove(image.id)
@@ -337,6 +363,8 @@ export function ComposerAppshotChip({
         if (text) {
           onRemove(text.id)
         }
+
+        requestComposerFocus(scope.target)
       }
     : undefined
 

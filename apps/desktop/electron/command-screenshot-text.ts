@@ -75,9 +75,13 @@ const unavailable = (reason: WindowTextUnavailableReason): WindowTextResult => (
 const shortString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= NAME_MAX
 
+// Bidi marks, embeddings, overrides and isolates: a title or app name could reorder how a label reads.
+const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
 // One header line each in the attachment: control and line-break chars become spaces.
 const oneLine = (value: string) =>
   value
+    .replace(BIDI_CONTROLS, '')
     // eslint-disable-next-line no-control-regex -- stripping control characters is the point
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/ {2,}/g, ' ')
@@ -91,10 +95,14 @@ const clamp = (value: string, max: number) =>
 const appFor = (process: string, app: unknown) =>
   (shortString(app) && oneLine(app)) || process.replace(/\.exe$/i, '')
 
-// A typed search (whitespace) or an over-long value is no URL.
+// A typed search (whitespace) or an over-long value is no URL, nor is one with a control or bidi character.
 const urlFor = (url: unknown) =>
+  typeof url === 'string' &&
+  url.length <= URL_MAX &&
   // eslint-disable-next-line no-control-regex -- a control character means no URL
-  typeof url === 'string' && url.length <= URL_MAX && /^[^\s\u0000-\u001f\u007f-\u009f]+$/.test(url) ? url : undefined
+  /^[^\s\u0000-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]+$/.test(url)
+    ? url
+    : undefined
 
 function contextFor(message: Record<string, unknown>, process: string): ScreenshotWindowContext {
   const url = urlFor(message.url)

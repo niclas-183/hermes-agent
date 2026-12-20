@@ -120,6 +120,23 @@ describe('parseWindowTextResult', () => {
     }
   })
 
+  it('drops bidi controls from the app name and title, and takes no URL that carries one', () => {
+    const bidi = ['؜', '‎', '‏', '‪', '‫', '‬', '‭', '‮', '⁦', '⁧', '⁨', '⁩']
+    const result = parseWindowTextResult(
+      line({ ...ok, app: `Note‮pad`, process: 'notepad⁦.exe', title: `${bidi.join('')}invoice‮txt.exe` })
+    )
+
+    expect(result).toMatchObject({
+      status: 'ok',
+      context: { app: 'Notepad', process: 'notepad.exe', title: 'invoicetxt.exe' }
+    })
+
+    for (const mark of bidi) {
+      const withMark = parseWindowTextResult(line({ ...ok, url: `example.com/${mark}moc.live` }))
+      expect(withMark.status === 'ok' && withMark.context).not.toHaveProperty('url')
+    }
+  })
+
   it('treats anything malformed as unavailable', () => {
     for (const stdout of [
       '',

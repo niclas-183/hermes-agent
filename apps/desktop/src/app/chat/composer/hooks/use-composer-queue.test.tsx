@@ -1,8 +1,15 @@
+import { useStore } from '@nanostores/react'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HermesConnection } from '@/global'
-import { clearComposerTerminalSelections, setComposerTerminalSelection } from '@/store/composer'
+import type { AppshotText } from '@/lib/appshot-context'
+import {
+  clearComposerTerminalSelections,
+  type ComposerAttachment,
+  mainComposerScope,
+  setComposerTerminalSelection
+} from '@/store/composer'
 import {
   $parkedQueueSessions,
   $queuedPromptsBySession,
@@ -21,7 +28,9 @@ import { reconcilePendingSubmissions } from '@/store/pending-submissions'
 import { $connection, $sessions, setSessionsLoading } from '@/store/session'
 import type { SessionInfo } from '@/types/hermes'
 
-import type { QueueEditState } from '../composer-utils'
+import { useComposerActions } from '../../hooks/use-composer-actions'
+import { removeAppshotTextPart } from '../appshot-actions'
+import { cloneAttachments, type QueueEditState } from '../composer-utils'
 import type { ChatBarProps } from '../types'
 
 import { useComposerQueue } from './use-composer-queue'
@@ -1018,5 +1027,103 @@ describe('useComposerQueue scope', () => {
     hook.rerender({ sessionLoading: false })
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit).toHaveBeenCalledWith('after the switch', expect.objectContaining({ storedSessionId: SESSION_KEY }))
+  })
+})
+
+describe('editing a queued appshot', () => {
+  const ID = '0a1b2c3d'
+  const DIR = '/home/me/.hermes/composer-pastes'
+  const QUEUED = `${DIR}/helium_appshot_${ID}_0.txt`
+  const REWRITTEN = `${DIR}/helium_appshot_${ID}_1.txt`
+
+  const read: AppshotText = {
+    context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' },
+    text: 'page text',
+    truncated: false
+  }
+
+  // A fresh capture: this composer wrote the file.
+  const text: ComposerAttachment = {
+    appshot: { id: ID, part: 'text', read, removed: [], owned: true },
+    id: `file:${QUEUED}`,
+    kind: 'file',
+    label: 'Helium window text (1 KB)',
+    path: QUEUED,
+    refText: `@file:${QUEUED}`
+  }
+
+  afterEach(() => {
+    cleanup()
+    mainComposerScope.clear()
+    Reflect.deleteProperty(window, 'hermesDesktop')
+    window.localStorage.clear()
+    $queuedPromptsBySession.set({})
+  })
+
+  it('keeps the queued file when the edit removes a part, then the appshot, and is cancelled', async () => {
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => REWRITTEN)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText, savePastedText } })
+
+    // Captured, then queued with the composer's attachments, as the queue action does.
+    mainComposerScope.add(text)
+    const entry = enqueueQueuedPrompt(SESSION_KEY, { attachments: mainComposerScope.$attachments.get(), text: 'look' })!
+    mainComposerScope.clear()
+    const draftRef = { current: '' }
+
+    const { result } = renderHook(() => {
+      const attachments = useStore(mainComposerScope.$attachments)
+      const actions = useComposerActions({ activeSessionId: null, currentCwd: '', requestGateway: vi.fn() })
+
+      const queue = useComposerQueue({
+        activeQueueSessionKey: SESSION_KEY,
+        attachments,
+        busy: true,
+        clearDraft: () => {
+          draftRef.current = ''
+        },
+        draftRef,
+        focusInput: () => undefined,
+        // What the composer's load does with attachments (use-composer-draft).
+        loadIntoComposer: (next, loaded) => {
+          draftRef.current = next
+          mainComposerScope.$attachments.set(cloneAttachments(loaded))
+        },
+        onCancel: vi.fn(),
+        onSteer: undefined,
+        onSubmit: vi.fn(async () => true),
+        queueEditRef: { current: null },
+        queueSessionKey: SESSION_KEY,
+        sessionId: 'rt-session-queue-hook'
+      })
+
+      return { actions, queue }
+    })
+
+    act(() => result.current.queue.beginQueuedEdit(entry))
+    expect(mainComposerScope.$attachments.get().map(item => item.path)).toEqual([QUEUED])
+
+    await act(async () => {
+      await removeAppshotTextPart(ID, 'url', {
+        cwd: '',
+        onError: vi.fn(),
+        onRemove: id => void result.current.actions.removeAttachment(id),
+        scope: mainComposerScope
+      })
+    })
+    expect(mainComposerScope.$attachments.get().map(item => item.path)).toEqual([REWRITTEN])
+
+    await act(async () => {
+      await result.current.actions.removeAttachment(text.id)
+    })
+    act(() => {
+      result.current.queue.exitQueuedEdit('cancel')
+    })
+
+    // Only the edit's own rewrite went with its chip; the queued message still sends its file.
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(REWRITTEN)
+    expect(getQueuedPrompts(SESSION_KEY).map(queued => queued.attachments.map(item => item.refText))).toEqual([
+      [`@file:${QUEUED}`]
+    ])
   })
 })

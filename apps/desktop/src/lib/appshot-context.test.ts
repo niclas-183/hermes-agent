@@ -73,6 +73,27 @@ describe('formatAppshotText', () => {
       title: 'a URL: phish.example'
     })
   })
+
+  it('writes no bidi control into a header field', () => {
+    const content = formatAppshotText({
+      context: {
+        app: 'Note‮pad',
+        process: 'notepad⁦.exe',
+        title: '؜‎‏invoice‪‫‬‭‮txt.exe⁧⁨⁩',
+        url: 'example.com/‮moc'
+      },
+      text: 'body ‮ stays as read',
+      truncated: false
+    })
+
+    expect(content.split('\n').slice(0, 4)).toEqual([
+      '[Appshot]',
+      'App: Notepad (notepad.exe)',
+      'Window: invoicetxt.exe',
+      'URL: example.com/moc'
+    ])
+    expect(content).toContain('body ‮ stays as read')
+  })
 })
 
 describe('parseAppshotText', () => {

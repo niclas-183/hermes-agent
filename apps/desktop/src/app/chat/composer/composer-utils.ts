@@ -2,7 +2,7 @@ import type { Unstable_TriggerItem } from '@assistant-ui/core'
 import type { ConnectionState } from '@hermes/shared'
 
 import type { SlashChipKind } from '@/components/assistant-ui/directive-text'
-import type { ComposerAttachment } from '@/store/composer'
+import { type ComposerAttachment, releaseAttachment } from '@/store/composer'
 import { setSessionPickerOpen } from '@/store/session'
 
 import { composerPlainText } from './rich-editor'
@@ -213,7 +213,9 @@ export interface QueueEditState {
   sessionKey: string
 }
 
-export const cloneAttachments = (attachments: ComposerAttachment[]) => attachments.map(a => ({ ...a }))
+// Every copy in or out of a composer (queue entries, sends, loads, the pre-edit draft) gives up
+// ownership of an appshot's text file: only the capture's own chip may delete it.
+export const cloneAttachments = (attachments: ComposerAttachment[]) => attachments.map(releaseAttachment)
 
 export interface PendingDraftPersist {
   scope: string | null

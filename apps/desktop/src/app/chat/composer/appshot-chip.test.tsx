@@ -11,6 +11,7 @@ import { type ComposerAttachment, createComposerAttachmentScope } from '@/store/
 
 import { AppshotRefChip } from './appshot-chip'
 import { AttachmentList } from './attachments'
+import { type FocusDetail, onComposerFocusRequest } from './focus'
 import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './scope'
 
 const ID = '0a1b2c3d'
@@ -34,7 +35,8 @@ const image: ComposerAttachment = {
 }
 
 const text: ComposerAttachment = {
-  appshot: { id: ID, part: 'text', read, removed: [] },
+  // A fresh capture: this composer wrote the file.
+  appshot: { id: ID, part: 'text', read, removed: [], owned: true },
   id: `file:${OLD_PATH}`,
   kind: 'file',
   label: 'Helium window text (12.1 KB)',
@@ -212,6 +214,107 @@ describe('composer appshot chip', () => {
     )
     expect(scope.$attachments.get().find(attachment => attachment.appshot?.part === 'text')?.path).toBe(OLD_PATH)
     expect(deletePastedText).not.toHaveBeenCalled()
+  })
+})
+
+describe('composer appshot chip upload state', () => {
+  type UploadState = ComposerAttachment['uploadState']
+
+  // The pill's busy flag, error flag and the spinner or alert over its thumbnail.
+  const uploadStateShown = (pill: HTMLElement) => ({
+    busy: pill.getAttribute('aria-busy'),
+    error: pill.hasAttribute('data-upload-error'),
+    overlay: pill.querySelector('span')!.querySelector(':scope > span')?.outerHTML ?? null
+  })
+
+  // What an ordinary image chip shows for a state: the contract the appshot chip follows.
+  async function imageChipShows(uploadState: UploadState) {
+    const { view } = await renderComposer([{ ...image, appshot: undefined, uploadState }])
+    const shown = uploadStateShown(view.container.querySelector<HTMLElement>('[data-slot="composer-attachment"]')!)
+    cleanup()
+
+    return shown
+  }
+
+  async function appshotChipShows(imageState: UploadState, textState: UploadState) {
+    await renderComposer([{ ...image, uploadState: imageState }, { ...text, uploadState: textState }])
+    const shown = uploadStateShown(chip())
+    cleanup()
+
+    return shown
+  }
+
+  it.each<[UploadState, UploadState, UploadState]>([
+    [undefined, undefined, undefined],
+    ['uploading', undefined, 'uploading'],
+    [undefined, 'uploading', 'uploading'],
+    [undefined, 'error', 'error'],
+    ['error', 'uploading', 'error'],
+    ['uploading', 'error', 'error']
+  ])('image %s and text %s show as an image chip shows %s', async (imageState, textState, worst) => {
+    const expected = await imageChipShows(worst)
+    expect(expected.overlay === null).toBe(worst === undefined)
+
+    expect(await appshotChipShows(imageState, textState)).toEqual(expected)
+  })
+
+  it('shows its text as uploading while a removal rewrites the file', async () => {
+    let finish!: (path: string) => void
+    const savePastedText = vi.fn(() => new Promise<string>(resolve => (finish = resolve)))
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText: vi.fn(async () => true), savePastedText } })
+    await renderComposer([image, text])
+    const dialog = await openDetail()
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove URL' }))
+    })
+    expect(chip().getAttribute('aria-busy')).toBe('true')
+
+    await act(async () => finish(NEW_PATH))
+    await waitFor(() => expect(chip().hasAttribute('aria-busy')).toBe(false))
+  })
+})
+
+describe('composer appshot chip focus after a removal', () => {
+  it('keeps focus in the detail when a part row goes', async () => {
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { deletePastedText: vi.fn(async () => true), savePastedText: vi.fn(async () => NEW_PATH) }
+    })
+    await renderComposer([image, text])
+    const dialog = await openDetail()
+    const remove = within(dialog).getByRole('button', { name: 'Remove URL' })
+    remove.focus()
+
+    await act(async () => {
+      fireEvent.click(remove)
+    })
+
+    expect(within(dialog).queryByRole('button', { name: 'Remove URL' })).toBeNull()
+    expect(dialog.ownerDocument.activeElement).toBe(dialog)
+  })
+
+  it('sends focus to the composer input when the whole appshot goes, from its detail or its X', async () => {
+    const requests: FocusDetail[] = []
+    const off = onComposerFocusRequest(detail => requests.push(detail))
+
+    try {
+      await renderComposer([image, text])
+      const dialog = await openDetail()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Helium appshot' }))
+
+      await waitFor(() => expect(requests.map(request => request.target)).toEqual([MAIN_COMPOSER_SCOPE.target]))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      cleanup()
+
+      await renderComposer([image, text])
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Helium appshot' }))
+
+      await waitFor(() => expect(requests).toHaveLength(2))
+      expect(requests[1]!.target).toBe(MAIN_COMPOSER_SCOPE.target)
+    } finally {
+      off()
+    }
   })
 })
 

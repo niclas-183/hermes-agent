@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   $composerAttachments,
   type ComposerAttachment,
+  releaseAttachment,
   stashSessionDraft,
   takeSessionDraft,
   updateComposerAttachment
@@ -651,7 +652,7 @@ describe('useComposerActions appshot window text attachment', () => {
     expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad', '0a1b2c3d')
     expect(add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] },
+        appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
         kind: 'file',
         label: 'Notepad window text (13 B)',
         path: TEXT_PATH
@@ -704,8 +705,9 @@ describe('useComposerActions appshot removal', () => {
 
   const read = { context: { app: 'Notepad', process: 'notepad.exe', title: '' }, text: 'notes', truncated: false }
 
+  // A fresh capture: this composer wrote the file.
   const text: ComposerAttachment = {
-    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] },
+    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
     id: 'file:/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt',
     kind: 'file',
     label: 'Notepad window text (1 KB)',
@@ -735,6 +737,23 @@ describe('useComposerActions appshot removal', () => {
 
     expect($composerAttachments.get()).toEqual([])
     expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(text.path)
+  })
+
+  it('keeps the window text file of an appshot loaded back from a queued or sent message', async () => {
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText } })
+    $composerAttachments.set([releaseAttachment(text)])
+
+    const { result } = renderHook(() =>
+      useComposerActions({ activeSessionId: null, currentCwd: '', requestGateway: vi.fn() })
+    )
+
+    await act(async () => {
+      await result.current.removeAttachment(text.id)
+    })
+
+    expect($composerAttachments.get()).toEqual([])
+    expect(deletePastedText).not.toHaveBeenCalled()
   })
 
   it('tags an appshot screenshot with its id and passes the name that carries it to main', async () => {

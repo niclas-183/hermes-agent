@@ -37,8 +37,12 @@ const TRUNCATED_SUFFIX = `\n\n[Truncated by Hermes: the window had more than ${S
 
 const APP_LINE = /^(.*) \((.*)\)$/
 
-// Each header field is one line.
-const oneLine = (value: string) => value.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ').trim()
+// Each header field is one line, with no bidi control that could reorder how it reads.
+const oneLine = (value: string) =>
+  value
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ')
+    .trim()
 
 export interface FormatAppshotOptions {
   /** The person removed the window text themselves: the empty body is their choice, so no note explains it. */

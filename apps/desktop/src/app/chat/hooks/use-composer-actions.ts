@@ -896,7 +896,9 @@ export function useComposerActions({
           refText: `@file:${formatRefValue(savedPath, 'file')}`,
           path: savedPath,
           titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS),
-          ...(appshot ? { appshot: { id: appshot.id, part: 'text' as const, read: appshot.read, removed: [] } } : {})
+          ...(appshot
+            ? { appshot: { id: appshot.id, part: 'text' as const, read: appshot.read, removed: [], owned: true as const } }
+            : {})
         })
 
         return true
@@ -1088,8 +1090,9 @@ export function useComposerActions({
     async (id: string) => {
       const removed = scope.remove(id)
 
-      // An appshot's window text was read from another app, not picked by the person: it goes with its chip.
-      if (removed?.appshot?.part === 'text' && removed.path) {
+      // An appshot's window text was read from another app, not picked by the person: it goes with its
+      // chip, unless a queued or sent message may still hold the file (see `releaseAttachment`).
+      if (removed?.appshot?.part === 'text' && removed.appshot.owned && removed.path) {
         void window.hermesDesktop?.deletePastedText?.(removed.path).catch(() => undefined)
       }
 

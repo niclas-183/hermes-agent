@@ -19,6 +19,7 @@ import {
   type OsDropStagingContext,
   partitionDroppedFiles
 } from '../../hooks/use-composer-actions'
+import { appshotRewritePending } from '../appshot-actions'
 import { onComposerFilePaste } from '../focus'
 import { dragHasAttachments, droppedFileInlineRefs, type InlineRefInput } from '../inline-refs'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
@@ -57,7 +58,7 @@ export function useComposerDrop({
   const [dragActive, setDragActive] = useState(false)
   const dragDepthRef = useRef(0)
   const surfaceId = useComposerSurfaceId()
-  const { connectionId, profile } = useComposerScope()
+  const { attachments, connectionId, profile } = useComposerScope()
   const { t } = useI18n()
   const portal = usePortalShell()
   const generation = useRef({ pendingPastes: 0 })
@@ -212,8 +213,10 @@ export function useComposerDrop({
     return true
   }
 
+  // Also holds a send while an appshot part removal rewrites its text file: until then the
+  // attachment points at the old file, which still has the removed part.
   const blockPendingPaste = () => {
-    if (!generation.current.pendingPastes) {
+    if (!generation.current.pendingPastes && !appshotRewritePending(attachments.$attachments.get())) {
       return false
     }
 
