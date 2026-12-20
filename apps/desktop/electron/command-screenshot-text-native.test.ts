@@ -6,15 +6,16 @@ import { resolve } from 'node:path'
 
 import { test } from 'vitest'
 
-import { uiAutomationReferences } from '../scripts/build-command-screenshot-monitor.mjs'
+import { uiAutomationReferences, WINDOWS_HELPER_SOURCES } from '../scripts/build-command-screenshot-monitor.mjs'
 import { resolveWindowsFrameworkCompiler } from '../scripts/build-hud-modifier-monitor.mjs'
 
-import { parseWindowTextResult } from './command-screenshot-text'
+import { parseWindowTextResult, WINDOW_TEXT_DENIED_NAMES } from './command-screenshot-text'
 
 // command-screenshot-text-win.cs is the per-gesture UI Automation reader. Build
-// it with the helper's own flags and references, plus a driver for its JSON
-// escaper, and run both where the in-box csc ships: Windows. No GUI target is
-// needed: a handle that is no window must still yield one parseable line.
+// it from the build's own sources, flags and references, plus a driver for its
+// pure parts (fed the name samples command-screenshot-text.test.ts also checks),
+// and run both where the in-box csc ships: Windows. No GUI target is needed: a
+// handle that is no window must still yield one parseable line.
 test.skipIf(process.platform !== 'win32')(
   'Windows window-text helper compiles, rejects bad arguments and prints one ASCII JSON line',
   () => {
@@ -37,15 +38,19 @@ test.skipIf(process.platform !== 'win32')(
         assert.equal(build.status, 0, `${build.stdout}${build.stderr}`)
       }
 
-      compile([`/out:${helper}`, source('command-screenshot-text-win.cs')])
+      const sources = WINDOWS_HELPER_SOURCES['command-screenshot-text'].map(source)
+      compile([`/out:${helper}`, ...sources])
       compile([
         `/out:${driver}`,
         '/main:CommandScreenshotTextTest',
-        source('command-screenshot-text-win.cs'),
+        ...sources,
         source('command-screenshot-text.test.cs')
       ])
 
-      const checks = spawnSync(driver, [], { encoding: 'utf8', timeout: 5_000 })
+      const checks = spawnSync(driver, [source('denied-names.samples.tsv'), WINDOW_TEXT_DENIED_NAMES.join(',')], {
+        encoding: 'utf8',
+        timeout: 5_000
+      })
       assert.equal(checks.status, 0, `${checks.stdout}${checks.stderr}`)
       assert.match(checks.stdout, /all assertions passed/)
 
@@ -63,10 +68,11 @@ test.skipIf(process.platform !== 'win32')(
       }
 
       // Handle 1 is never a window.
-      const run = spawnSync(helper, ['--dump-text', '0x1', '--deny', 'keepassxc.exe'], {
-        encoding: 'utf8',
-        timeout: 5_000
-      })
+      const run = spawnSync(
+        helper,
+        ['--dump-text', '0x1', '--deny', 'keepassxc.exe', '--deny-names', WINDOW_TEXT_DENIED_NAMES.join(',')],
+        { encoding: 'utf8', timeout: 5_000 }
+      )
       assert.equal(run.status, 0, run.stderr)
       assert.equal(run.stdout, '{"status":"unavailable","reason":"no-window"}\n')
       assert.deepEqual(parseWindowTextResult(run.stdout), { status: 'unavailable', reason: 'no-window' })

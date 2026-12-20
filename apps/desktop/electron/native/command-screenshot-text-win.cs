@@ -7,19 +7,18 @@
 // properties, TextPattern.DocumentRange.GetText and ValuePattern.Current.Value.
 // A UIA call into a hung app cannot be cancelled in-process, so this runs in
 // its own short-lived process that Hermes kills past its deadline, never in
-// the resident Raw Input monitor.
+// the resident Raw Input monitor. Built together with window-identity-win.cs.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Automation;
 
 // What is known about the window before its text is read, so a read cut off
-// at the deadline still reports it. Never built for a denied process.
+// at the deadline still reports it. Never built for a denied window.
 internal sealed class WindowContext
 {
     private readonly object gate = new object();
@@ -227,12 +226,68 @@ internal sealed class WindowTextWalker
     }
 }
 
+// The name deny-list's one rule, mirrored by isWindowNameDenied in
+// command-screenshot-text.ts against the same samples: a value splits into
+// words (runs of letters and digits; anything else separates), ASCII letters
+// fold to lower case, and a name matches when one or more consecutive words
+// joined spell the name's own words joined, alone or with a plural "s". So
+// "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton Pass,
+// "Credentials" matches Credential, and "Zookeeper" does not match Keeper.
+internal static class DeniedNames
+{
+    internal static List<string> Words(string value)
+    {
+        List<string> words = new List<string>();
+        StringBuilder word = new StringBuilder();
+        foreach (char c in value)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                word.Append(c >= 'A' && c <= 'Z' ? (char)(c + 32) : c);
+            }
+            else if (word.Length > 0)
+            {
+                words.Add(word.ToString());
+                word.Clear();
+            }
+        }
+        if (word.Length > 0) words.Add(word.ToString());
+        return words;
+    }
+
+    // --deny-names: comma-separated names, each in the form it is matched in.
+    internal static HashSet<string> Keys(string names)
+    {
+        HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string name in names.Split(','))
+        {
+            string key = string.Concat(Words(name));
+            if (key.Length > 0) keys.Add(key);
+        }
+        return keys;
+    }
+
+    internal static bool Matches(HashSet<string> keys, string value)
+    {
+        int longest = 0;
+        foreach (string key in keys) longest = Math.Max(longest, key.Length);
+        List<string> words = Words(value);
+        for (int i = 0; i < words.Count; i++)
+        {
+            string joined = "";
+            for (int j = i; j < words.Count && joined.Length <= longest; j++)
+            {
+                joined += words[j];
+                if (keys.Contains(joined)) return true;
+                if (joined[joined.Length - 1] == 's' && keys.Contains(joined.Substring(0, joined.Length - 1))) return true;
+            }
+        }
+        return false;
+    }
+}
+
 internal static class CommandScreenshotText
 {
-    private const uint ProcessQueryLimitedInformation = 0x1000;
-    private const uint TokenQuery = 0x0008;
-    private const int TokenElevation = 20;
-    private const int AccessDenied = 5;
     // Chromium builds its accessibility tree on the first UIA query.
     private const int ChromiumNearlyEmpty = 32;
     private const int ChromiumSettleMs = 300;
@@ -241,28 +296,10 @@ internal static class CommandScreenshotText
     private const string ChromiumWindowClass = "Chrome_WidgetWin_1";
     private const string FirefoxWindowClass = "MozillaWindowClass";
 
-    [DllImport("user32.dll")]
-    private static extern bool IsWindow(IntPtr window);
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     // For another process's window this reads the stored caption without
     // sending WM_GETTEXT, so a hung target cannot block it.
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr window, StringBuilder text, int capacity);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
-    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
-    [DllImport("kernel32.dll")]
-    private static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int length, out int returned);
 
     // Pure ASCII whatever the console code page: '"', '\\' and every char
     // outside 0x20..0x7E become escapes, so lone surrogates survive too.
@@ -301,42 +338,19 @@ internal static class CommandScreenshotText
             (context == null ? "" : "," + context.Json()) + "}";
     }
 
-    // True: the token says elevated. False: not elevated, or unknown for a
-    // reason other than access denied. Null: access denied.
-    private static bool? Elevated(IntPtr process)
+    // Never the title: it may name the vault entry that got the window denied.
+    internal static string Denied(WindowOwner owner)
     {
-        IntPtr token;
-        if (!OpenProcessToken(process, TokenQuery, out token))
-            return Marshal.GetLastWin32Error() == AccessDenied ? (bool?)null : false;
-        try
-        {
-            int elevated, returned;
-            if (!GetTokenInformation(token, TokenElevation, out elevated, 4, out returned))
-                return Marshal.GetLastWin32Error() == AccessDenied ? (bool?)null : false;
-            return elevated != 0;
-        }
-        finally
-        {
-            CloseHandle(token);
-        }
+        return "{\"status\":\"denied\",\"process\":" + Quote(owner.Process) + ",\"app\":" + Quote(owner.App) + "}";
     }
 
-    private static string AppName(string path)
+    // The hosted app's process for a UWP window, then its title, app name and
+    // package id by name: a password manager in a browser tab or a frame host
+    // window is denied too.
+    internal static bool IsDenied(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
     {
-        try
-        {
-            string description = FileVersionInfo.GetVersionInfo(path).FileDescription;
-            if (!string.IsNullOrWhiteSpace(description)) return description.Trim();
-        }
-        catch (FileNotFoundException) { }
-        return Path.GetFileNameWithoutExtension(path);
-    }
-
-    private static string ClassName(IntPtr window)
-    {
-        StringBuilder name = new StringBuilder(256);
-        GetClassName(window, name, name.Capacity);
-        return name.ToString();
+        return processes.Contains(owner.Process) || DeniedNames.Matches(names, title) ||
+            DeniedNames.Matches(names, owner.App) || DeniedNames.Matches(names, owner.Aumid);
     }
 
     private static string Title(IntPtr window)
@@ -432,44 +446,26 @@ internal static class CommandScreenshotText
         }
     }
 
-    private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny)
+    private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny, HashSet<string> denyNames)
     {
         Stopwatch clock = Stopwatch.StartNew();
         long budget = timeoutMs - SinceStart();
-        uint pid;
-        if (!IsWindow(window) || GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
-            return Unavailable("no-window", null);
+        WindowOwner owner;
+        WindowLookup lookup = WindowIdentity.Identify(window, out owner);
+        if (lookup == WindowLookup.NoWindow) return Unavailable("no-window", null);
+        // An unidentifiable process cannot be checked against the deny list.
+        if (lookup == WindowLookup.Unidentified) return Unavailable("elevated", null);
 
-        // An unidentifiable process cannot be checked against the deny list,
-        // and only a higher-privilege process refuses the limited query.
-        IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (handle == IntPtr.Zero) return Unavailable("elevated", null);
-        string path;
-        bool? elevated;
-        try
-        {
-            StringBuilder name = new StringBuilder(1024);
-            uint size = (uint)name.Capacity;
-            if (!QueryFullProcessImageName(handle, 0, name, ref size)) return Unavailable("elevated", null);
-            path = name.ToString();
-            elevated = Elevated(handle);
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
+        // Before any UIA call and before the title leaves: a denied app's tree
+        // is never touched, and its title (an entry name) never leaves this process.
+        string title = Title(window);
+        if (IsDenied(owner, title, deny, denyNames)) return Denied(owner);
+        WindowContext context = new WindowContext(owner.Process, owner.App, title);
+        // A UWP app that is suspended or minimised: identified by name only, and its text is not read.
+        if (owner.Process == WindowIdentity.FrameHostProcess) return Unavailable("frame-host", context);
+        if (!WindowIdentity.SelfElevated() && owner.Elevated != false) return Unavailable("elevated", context);
 
-        string process = Path.GetFileName(path).ToLowerInvariant();
-        string app = AppName(path);
-        // Before any UIA call or the title: a denied app's tree is never
-        // touched, and its title (an entry name) never leaves this process.
-        if (deny.Contains(process))
-            return "{\"status\":\"denied\",\"process\":" + Quote(process) + ",\"app\":" + Quote(app) + "}";
-        WindowContext context = new WindowContext(process, app, Title(window));
-        if (process == "applicationframehost.exe") return Unavailable("frame-host", context);
-        if (Elevated(GetCurrentProcess()) != true && elevated != false) return Unavailable("elevated", context);
-
-        string windowClass = ClassName(window);
+        string windowClass = WindowIdentity.ClassName(window);
         WindowTextCollector collector = new WindowTextCollector(maxChars);
         WindowTextWalker walker = new WindowTextWalker(collector, clock, budget);
         Thread worker = new Thread(delegate() { Extract(window, windowClass, context, collector, walker); });
@@ -485,7 +481,8 @@ internal static class CommandScreenshotText
     {
         Console.Error.WriteLine(message);
         Console.Error.WriteLine(
-            "Usage: command-screenshot-text.exe --dump-text <hwnd> [--max-chars N] [--timeout-ms N] [--deny a.exe,b.exe]");
+            "Usage: command-screenshot-text.exe --dump-text <hwnd> [--max-chars N] [--timeout-ms N] [--deny a.exe,b.exe]" +
+            " [--deny-names \"Name One,Name Two\"]");
         return 2;
     }
 
@@ -498,6 +495,7 @@ internal static class CommandScreenshotText
         int maxChars = 200000;
         int timeoutMs = 1500;
         HashSet<string> deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> denyNames = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < args.Length; i++)
         {
             string value = i + 1 < args.Length ? args[i + 1] : null;
@@ -518,6 +516,9 @@ internal static class CommandScreenshotText
                     foreach (string name in value.Split(','))
                         if (name.Trim().Length > 0) deny.Add(name.Trim());
                     break;
+                case "--deny-names":
+                    denyNames.UnionWith(DeniedNames.Keys(value));
+                    break;
                 default:
                     return Usage("Unknown argument: " + args[i]);
             }
@@ -525,7 +526,7 @@ internal static class CommandScreenshotText
         }
         if (!hasWindow) return Usage("--dump-text <hwnd> is required");
 
-        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny);
+        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames);
         Console.Out.Write(line + "\n");
         Console.Out.Flush();
         // A worker stuck in a UIA call into a hung app must not hold the exit.

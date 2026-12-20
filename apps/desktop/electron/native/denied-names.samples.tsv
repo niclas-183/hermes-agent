@@ -1,0 +1,51 @@
+# The name deny-list rule's shared samples: "deny" or "allow", a tab, then a
+# window title, app name, package id or URL host. command-screenshot-text.test.ts
+# checks isWindowNameDenied against them and command-screenshot-text.test.cs
+# checks the helper's DeniedNames.Matches, both with WINDOW_TEXT_DENIED_NAMES.
+deny	1Password
+deny	Login – 1Password
+deny	AgileBits.1Password_8wekyb3d8bbwe!1Password
+deny	Vaults | Bitwarden Web vault
+deny	bitwarden_desktop
+deny	vault.bitwarden.com
+deny	KeePass
+deny	Database.kdbx [Locked] - KeePassXC
+deny	KeeWeb
+deny	Dashlane
+deny	LastPass: Free Password Manager
+deny	Keeper
+deny	Keepers
+deny	KEEPER Security — Sign in
+deny	Enpass
+deny	NordPass
+deny	Proton Pass
+deny	ProtonPass
+deny	Proton-Pass
+deny	proton   pass
+deny	RoboForm
+deny	Sticky Password
+deny	StickyPassword
+deny	Zoho Vault
+deny	Credential Manager
+deny	Enter credentials
+deny	CREDENTIAL
+deny	Windows Security
+deny	Windows-Sicherheit
+deny	Windows Sicherheit
+deny	Anmeldeinformationsverwaltung
+deny	Anmeldeinformationen eingeben
+deny	Grüße «Bitwarden»
+allow	notes.txt - Notepad
+allow	Zookeeper
+allow	Zookeeper Admin - Notepad
+allow	Goalkeeper training.docx
+allow	KeePassword
+allow	Credentialing process.pdf
+allow	Password reset instructions - Word
+allow	Sticky Notes
+allow	Proton Mail
+allow	Windows
+allow	Security
+allow	Bitwardenß
+allow	bitwardendesktop
+allow	Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI

@@ -8,7 +8,9 @@ vi.mock('node:child_process', () => ({
 }))
 
 const { execFileSync } = await import('node:child_process')
-const { buildCommandScreenshotMonitor, uiAutomationReferences } = await import('./build-command-screenshot-monitor.mjs')
+const { buildCommandScreenshotMonitor, uiAutomationReferences, WINDOWS_HELPER_SOURCES } =
+  await import('./build-command-screenshot-monitor.mjs')
+const native = await import('./prepared-native-deps.mjs')
 
 afterEach(() => {
   vi.mocked(execFileSync).mockReset()
@@ -50,6 +52,36 @@ describe('buildCommandScreenshotMonitor argv', () => {
 
     expect(buildCommandScreenshotMonitor({ distDir, platform: 'win32' })).toBeNull()
     expect(execFileSync).not.toHaveBeenCalled()
+  })
+})
+
+// A prepared build reused after one of a helper's sources changed would ship a stale helper.
+describe('WINDOWS_HELPER_SOURCES', () => {
+  it('are all prepared native inputs: changing any one asks for preparation again', () => {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'csm-inputs-'))
+
+    try {
+      const app = path.join(source, 'apps/desktop')
+      const out = path.join(app, 'build/native-deps')
+      fs.mkdirSync(path.join(out, 'node-pty'), { recursive: true })
+      fs.writeFileSync(path.join(out, 'node-pty/package.json'), '{}')
+      fs.cpSync(path.join(import.meta.dirname, '../electron/native'), path.join(app, 'electron/native'), { recursive: true })
+      fs.writeFileSync(path.join(source, 'pnpm-lock.yaml'), "lockfileVersion: '9.0'\n")
+      fs.writeFileSync(path.join(app, 'package.json'), '{}')
+      const selection = { source, nativeDeps: out, platform: 'win32', arch: 'x64' }
+      native.recordNativeInputs({ ...selection, out })
+
+      for (const name of Object.values(WINDOWS_HELPER_SOURCES).flat()) {
+        const file = path.join(app, 'electron/native', name)
+        const original = fs.readFileSync(file)
+        fs.appendFileSync(file, '\n// changed\n')
+        expect(() => native.readNativeInputs(selection), name).toThrow(/run preparation again/)
+        fs.writeFileSync(file, original)
+        expect(native.readNativeInputs(selection)).toBe(fs.realpathSync(out))
+      }
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true })
+    }
   })
 })
 

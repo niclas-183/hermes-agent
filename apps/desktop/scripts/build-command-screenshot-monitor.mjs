@@ -54,6 +54,14 @@ export function uiAutomationReferences(compiler) {
     .map(name => `/reference:${win32.join(win32.dirname(compiler), 'WPF', name)}`)
 }
 
+// The C# files csc compiles into each Windows helper, from electron/native. The
+// native tests build from this same table, and every file in it is an input of
+// the prepared native build (prepared-native-deps.mjs, desktop_build_cache.py).
+export const WINDOWS_HELPER_SOURCES = {
+  'command-screenshot-monitor': ['command-screenshot-monitor-win.cs', 'command-screenshot-gesture.cs'],
+  'command-screenshot-text': ['window-identity-win.cs', 'command-screenshot-text-win.cs'],
+}
+
 // Windows' in-box .NET Framework compiler, the same flags as the HUD helper. A
 // cross-host Windows package is refused by the HUD builder, so skip it here.
 function buildWindows({ source, distDir }) {
@@ -77,13 +85,13 @@ function buildWindows({ source, distDir }) {
       rmSync(stagingDir, { recursive: true, force: true })
     }
   }
+  const sources = name => WINDOWS_HELPER_SOURCES[name].map(nativeSource)
   const output = compile('command-screenshot-monitor', [
-    '/reference:System.Windows.Forms.dll',
-    nativeSource('command-screenshot-monitor-win.cs'), nativeSource('command-screenshot-gesture.cs'),
+    '/reference:System.Windows.Forms.dll', ...sources('command-screenshot-monitor'),
   ])
   // One short-lived process per gesture with window text on, killable by main.
   compile('command-screenshot-text', [
-    ...uiAutomationReferences(compiler), nativeSource('command-screenshot-text-win.cs'),
+    ...uiAutomationReferences(compiler), ...sources('command-screenshot-text'),
   ])
   return output
 }

@@ -1,11 +1,16 @@
 // Checks command-screenshot-text-win.cs's JSON escaper, window-handle parser,
-// address-bar URL check and result line. Built with /main:CommandScreenshotTextTest and run on Windows by
-// command-screenshot-text-native.test.ts with the in-box csc.
+// address-bar URL check, result line and deny checks. Built with /main:CommandScreenshotTextTest and run on
+// Windows by command-screenshot-text-native.test.ts with the in-box csc, which passes the shared
+// denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAMES as its two arguments.
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 
 internal static class CommandScreenshotTextTest
 {
+    private static readonly HashSet<string> NoProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
     private static readonly List<string> Failures = new List<string>();
 
     private static void Expect(string name, string actual, string expected)
@@ -25,8 +30,58 @@ internal static class CommandScreenshotTextTest
         return url == null ? "omitted" : url;
     }
 
-    private static int Main()
+    // The same table command-screenshot-text.test.ts checks isWindowNameDenied against.
+    private static void ExpectSharedSamples(string samples, HashSet<string> names)
     {
+        foreach (string line in File.ReadAllLines(samples, Encoding.UTF8))
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            string[] sample = line.Split(new char[] { '\t' }, 2);
+            Expect("name sample " + sample[1], DeniedNames.Matches(names, sample[1]) ? "deny" : "allow", sample[0]);
+        }
+    }
+
+    private static string Verdict(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
+    {
+        return CommandScreenshotText.IsDenied(owner, title, processes, names) ? CommandScreenshotText.Denied(owner) : "allowed";
+    }
+
+    private static void ExpectDenyChecks(HashSet<string> names)
+    {
+        HashSet<string> processes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sechealthui.exe" };
+        WindowOwner frameHost = new WindowOwner(7, "applicationframehost.exe", "Application Frame Host", false, "");
+        Expect("unresolved frame host, plain title", Verdict(frameHost, "Calculator", processes, names), "allowed");
+        Expect("unresolved frame host, denied title", Verdict(frameHost, "Windows Security", processes, names),
+            "{\"status\":\"denied\",\"process\":\"applicationframehost.exe\",\"app\":\"Application Frame Host\"}");
+        WindowOwner hosted = new WindowOwner(8, "sechealthui.exe", "SecHealthUI", false,
+            "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI");
+        Expect("hosted app on the process list", Verdict(hosted, "Home", processes, names),
+            "{\"status\":\"denied\",\"process\":\"sechealthui.exe\",\"app\":\"SecHealthUI\"}");
+        Expect("hosted app off the process list", Verdict(hosted, "Home", NoProcesses, names), "allowed");
+        WindowOwner chrome = new WindowOwner(9, "chrome.exe", "Google Chrome", false, "");
+        Expect("browser tab by title", Verdict(chrome, "Vaults | Bitwarden Web vault - Google Chrome", NoProcesses, names),
+            "{\"status\":\"denied\",\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"}");
+        Expect("browser tab, plain title", Verdict(chrome, "Zookeeper - Google Chrome", NoProcesses, names), "allowed");
+        WindowOwner packaged = new WindowOwner(10, "app.exe", "App", false, "AgileBits.1Password_8wekyb3d8bbwe!1Password");
+        Expect("package id", Verdict(packaged, "Main", NoProcesses, names),
+            "{\"status\":\"denied\",\"process\":\"app.exe\",\"app\":\"App\"}");
+        WindowOwner named = new WindowOwner(11, "pm.exe", "Proton Pass", false, "");
+        Expect("app name", Verdict(named, "Main", NoProcesses, names),
+            "{\"status\":\"denied\",\"process\":\"pm.exe\",\"app\":\"Proton Pass\"}");
+        Expect("no names given", Verdict(named, "Main", NoProcesses, DeniedNames.Keys("")), "allowed");
+    }
+
+    private static int Main(string[] args)
+    {
+        if (args.Length != 2)
+        {
+            Console.WriteLine("Usage: command-screenshot-text-test.exe <denied-names.samples.tsv> <names,comma,separated>");
+            return 2;
+        }
+        HashSet<string> names = DeniedNames.Keys(args[1]);
+        ExpectSharedSamples(args[0], names);
+        ExpectDenyChecks(names);
+
         Expect("plain", CommandScreenshotText.Quote("Notepad"), "\"Notepad\"");
         Expect("quote and backslash", CommandScreenshotText.Quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
         Expect("controls", CommandScreenshotText.Quote("1\n2\r\t\u0000\u007f"), "\"1\\u000a2\\u000d\\u0009\\u0000\\u007f\"");

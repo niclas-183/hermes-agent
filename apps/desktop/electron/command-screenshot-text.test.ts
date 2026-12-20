@@ -1,15 +1,19 @@
 import { type SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   extractWindowText,
+  isWindowNameDenied,
   isWindowTextDenied,
   parseWindowTextResult,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
+  WINDOW_TEXT_DENIED_NAMES,
   WINDOW_TEXT_DENIED_PROCESSES,
   windowTextSkipLog
 } from './command-screenshot-text'
@@ -175,6 +179,64 @@ describe('parseWindowTextResult', () => {
       app: 'Bitwarden'
     })
   })
+
+  it('denies a window by a denied name in its title, app name or URL host, keeping only its app name', () => {
+    const chrome = { ...ok, process: 'chrome.exe', app: 'Google Chrome', text: 'Login: alice' }
+    const deniedChrome = { status: 'denied', process: 'chrome.exe', app: 'Google Chrome' }
+
+    expect(parseWindowTextResult(line({ ...chrome, title: 'Vaults | Bitwarden Web vault - Google Chrome' }))).toEqual(
+      deniedChrome
+    )
+    expect(
+      parseWindowTextResult(line({ ...chrome, title: 'Vault - Google Chrome', url: 'vault.bitwarden.com/#/vault' }))
+    ).toEqual(deniedChrome)
+    expect(
+      parseWindowTextResult(line({ ...chrome, title: 'Home - Google Chrome', url: 'https://my.1password.com/home' }))
+    ).toEqual(deniedChrome)
+    expect(parseWindowTextResult(line({ ...ok, process: 'pp.exe', app: 'Proton Pass', title: 'Main' }))).toEqual({
+      status: 'denied',
+      process: 'pp.exe',
+      app: 'Proton Pass'
+    })
+    // A UWP window whose hosted app the helper could not resolve: its title is all there is to check.
+    expect(
+      parseWindowTextResult(
+        line({
+          status: 'unavailable',
+          reason: 'frame-host',
+          process: 'applicationframehost.exe',
+          app: 'Application Frame Host',
+          title: 'Windows-Sicherheit'
+        })
+      )
+    ).toEqual({ status: 'denied', process: 'applicationframehost.exe', app: 'Application Frame Host' })
+
+    // A denied name only in the URL's path or query, or a word that merely contains one, is no match.
+    for (const fields of [
+      { title: 'Search - GitHub', url: 'github.com/bitwarden/clients?q=keeper' },
+      { title: 'Zookeeper Admin - Google Chrome', url: 'zookeeper.apache.org' }
+    ]) {
+      expect(parseWindowTextResult(line({ ...chrome, ...fields })).status).toBe('ok')
+    }
+  })
+})
+
+describe('isWindowNameDenied', () => {
+  // The same table the helper's DeniedNames.Matches is checked against in command-screenshot-text.test.cs.
+  const samples = readFileSync(resolve(import.meta.dirname, 'native/denied-names.samples.tsv'), 'utf8')
+    .split(/\r?\n/)
+    .filter(row => row && !row.startsWith('#'))
+    .map(row => row.split('\t') as [string, string])
+
+  it.each(samples)('%s: %s', (verdict, value) => {
+    expect(isWindowNameDenied(value) ? 'deny' : 'allow').toBe(verdict)
+  })
+
+  it('denies nothing for an empty or separator-only value', () => {
+    for (const value of ['', ' - ', '\ud83d']) {
+      expect(isWindowNameDenied(value)).toBe(false)
+    }
+  })
 })
 
 describe('isWindowTextDenied', () => {
@@ -184,6 +246,9 @@ describe('isWindowTextDenied', () => {
       'Bitwarden.exe',
       'KeePass.exe',
       'keepassxc.exe',
+      'NordPass.exe',
+      'stpass.exe',
+      'SecHealthUI.exe',
       'CONSENT.EXE',
       'LogonUI.exe'
     ]) {
@@ -215,11 +280,15 @@ describe('extractWindowText', () => {
         '--timeout-ms',
         '1500',
         '--deny',
-        WINDOW_TEXT_DENIED_PROCESSES.join(',')
+        WINDOW_TEXT_DENIED_PROCESSES.join(','),
+        '--deny-names',
+        WINDOW_TEXT_DENIED_NAMES.join(',')
       ],
       { stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true }
     )
-    const deny = spawn.mock.calls[0]![1].at(-1)!.split(',')
+    // No name holds the separator, so the helper gets each one whole.
+    expect(spawn.mock.calls[0]![1].at(-1)!.split(',')).toEqual(WINDOW_TEXT_DENIED_NAMES)
+    const deny = spawn.mock.calls[0]![1].at(-3)!.split(',')
     expect(deny).toEqual(
       expect.arrayContaining([
         '1password.exe',
@@ -323,6 +392,24 @@ describe('renderer result and log', () => {
     for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'helper-error'] as const) {
       expect(toScreenshotTextResult({ status: 'unavailable', reason })).toEqual({ ok: false, reason: 'unavailable' })
     }
+  })
+
+  it('hands a window denied by its title over as the denied app, never with the title', () => {
+    const title = 'Bank login – 1Password'
+    const result = toScreenshotTextResult(
+      parseWindowTextResult(
+        line({
+          status: 'unavailable',
+          reason: 'frame-host',
+          process: 'applicationframehost.exe',
+          app: 'Application Frame Host',
+          title
+        })
+      )
+    )
+
+    expect(result).toEqual({ ok: false, reason: 'denied', app: 'Application Frame Host' })
+    expect(JSON.stringify(result)).not.toContain('Bank login')
   })
 
   it('redacts the title, URL and text before handing them over, and counts every value', () => {

@@ -13,9 +13,9 @@ import { redactSecrets, redactUrl } from './redact-secrets'
 
 /**
  * Apps whose window text is never read: password managers and the Windows
- * credential, sign-in and UAC prompts. This list is the single authority: it
- * is passed to the helper as `--deny`, and a result naming one of these
- * processes is treated as denied even if it carried text (a stale helper).
+ * credential, sign-in, UAC and Windows Security windows. This list is the single
+ * authority: it is passed to the helper as `--deny`, and a result naming one of
+ * these processes is treated as denied even if it carried text (a stale helper).
  */
 export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
   '1password.exe',
@@ -26,13 +26,113 @@ export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
   'enpass.exe',
   'keeperpasswordmanager.exe',
   'lastpass.exe',
+  'nordpass.exe',
+  'stpass.exe',
   'credentialuibroker.exe',
   'logonui.exe',
-  'consent.exe'
+  'consent.exe',
+  'sechealthui.exe'
+]
+
+/**
+ * Names that deny a window whatever its process: matched by `isWindowNameDenied` against its title
+ * and app name (and, in the helper, its package id; here, its URL's host). That catches a password
+ * manager's web vault in a browser tab and a UWP app whose frame host could not be resolved. Passed
+ * to the helper as `--deny-names`, so this list is the single authority for both checks.
+ */
+export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
+  '1Password',
+  'Bitwarden',
+  'KeePass',
+  'KeePassXC',
+  'KeeWeb',
+  'Dashlane',
+  'LastPass',
+  'Keeper',
+  'Enpass',
+  'NordPass',
+  'Proton Pass',
+  'RoboForm',
+  'Sticky Password',
+  'Zoho Vault',
+  'Credential Manager',
+  'Anmeldeinformationsverwaltung',
+  'Anmeldeinformationen',
+  'Credential',
+  'Windows Security',
+  'Windows-Sicherheit'
 ]
 
 export function isWindowTextDenied(process: string): boolean {
   return WINDOW_TEXT_DENIED_PROCESSES.includes(process.toLowerCase())
+}
+
+// One UTF-16 unit at a time, like the helper's char.IsLetterOrDigit: a lone surrogate is no letter.
+const NAME_CHAR = /^[\p{L}\p{Nd}]$/u
+
+// Runs of letters and digits, ASCII letters lower-cased; anything else separates.
+function nameWords(value: string): string[] {
+  const words: string[] = []
+  let word = ''
+
+  for (const unit of value.split('')) {
+    if (NAME_CHAR.test(unit)) {
+      word += unit >= 'A' && unit <= 'Z' ? unit.toLowerCase() : unit
+    } else if (word) {
+      words.push(word)
+      word = ''
+    }
+  }
+
+  return word ? [...words, word] : words
+}
+
+const DENIED_NAME_KEYS: ReadonlySet<string> = new Set(
+  WINDOW_TEXT_DENIED_NAMES.map(name => nameWords(name).join('')).filter(Boolean)
+)
+
+const LONGEST_NAME_KEY = Math.max(...[...DENIED_NAME_KEYS].map(key => key.length))
+
+/**
+ * The name deny-list's one rule, mirrored by `DeniedNames.Matches` in the helper (the same samples
+ * test both): a value splits into words (runs of letters and digits), ASCII letters fold to lower
+ * case, and a name matches when one or more consecutive words joined spell the name's own words
+ * joined, alone or with a plural "s". "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton
+ * Pass, "Credentials" matches Credential, and "Zookeeper" does not match Keeper.
+ */
+export function isWindowNameDenied(value: string): boolean {
+  const words = nameWords(value)
+
+  for (let i = 0; i < words.length; i++) {
+    let joined = ''
+
+    for (let j = i; j < words.length && joined.length <= LONGEST_NAME_KEY; j++) {
+      joined += words[j]
+
+      if (DENIED_NAME_KEYS.has(joined) || (joined.endsWith('s') && DENIED_NAME_KEYS.has(joined.slice(0, -1)))) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
+// The host of a URL as the address bar shows it, with or without a scheme; '' when it has none.
+function urlHost(url: string): string {
+  try {
+    return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url) ? url : `https://${url}`).hostname
+  } catch {
+    return ''
+  }
+}
+
+/** A window is denied by its process, or by a denied name in its title, app name or URL host. */
+export function isWindowContextDenied(context: ScreenshotWindowContext): boolean {
+  return (
+    isWindowTextDenied(context.process) ||
+    [context.title, context.app, context.url ? urlHost(context.url) : ''].some(isWindowNameDenied)
+  )
 }
 
 export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'timeout' | 'helper-error'
@@ -161,7 +261,10 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
   }
 }
 
-/** One JSON line from the helper; anything else is unavailable. A denied process always wins, with no context. */
+/**
+ * One JSON line from the helper; anything else is unavailable. A denied window (by process or by name)
+ * always wins, with no context: only its process and app name remain, never its title.
+ */
 export function parseWindowTextResult(stdout: string): WindowTextResult {
   let value: unknown
 
@@ -181,7 +284,7 @@ export function parseWindowTextResult(stdout: string): WindowTextResult {
     return unavailable('helper-error')
   }
 
-  if (result.status !== 'denied' && result.context && isWindowTextDenied(result.context.process)) {
+  if (result.status !== 'denied' && result.context && isWindowContextDenied(result.context)) {
     return { status: 'denied', process: result.context.process, app: result.context.app }
   }
 
@@ -249,7 +352,9 @@ export function extractWindowText({
       '--timeout-ms',
       String(Math.max(100, timeoutMs - HELPER_MARGIN_MS)),
       '--deny',
-      WINDOW_TEXT_DENIED_PROCESSES.join(',')
+      WINDOW_TEXT_DENIED_PROCESSES.join(','),
+      '--deny-names',
+      WINDOW_TEXT_DENIED_NAMES.join(',')
     ]
 
     try {
