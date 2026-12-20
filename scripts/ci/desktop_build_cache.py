@@ -44,6 +44,7 @@ _INPUT_FILES = (
     "apps/desktop/electron/native/command-screenshot-gesture.cs",
     "apps/desktop/electron/native/command-screenshot-text-win.cs",
     "apps/desktop/electron/native/window-identity-win.cs",
+    "apps/desktop/electron/native/raw-input-win.cs",
     "apps/desktop/electron/native/hud-modifier-gesture.h",
     "apps/desktop/electron/native/hud-modifier-gesture.cs",
     "apps/desktop/electron/native/hud-modifier-monitor.m",

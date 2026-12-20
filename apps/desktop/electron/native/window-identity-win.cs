@@ -5,6 +5,7 @@
 // only, so it never blocks on a hung target.
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -92,6 +93,15 @@ internal static class WindowIdentity
             if (hosted != 0) owner = Owner(hosted);
         }
         return owner == null ? WindowLookup.Unidentified : WindowLookup.Found;
+    }
+
+    internal static bool Matches(IntPtr window, string pid, string ownerPid, string process)
+    {
+        WindowOwner owner;
+        uint frame;
+        return GetWindowThreadProcessId(window, out frame) != 0 && frame.ToString(CultureInfo.InvariantCulture) == pid &&
+            Identify(window, out owner) == WindowLookup.Found && owner.Pid.ToString(CultureInfo.InvariantCulture) == ownerPid &&
+            owner.Process == process && process != FrameHostProcess;
     }
 
     // UI Automation from a process that is not elevated cannot read an elevated window.

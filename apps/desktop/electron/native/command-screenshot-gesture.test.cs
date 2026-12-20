@@ -1,12 +1,29 @@
-// Replays input scripts against command-screenshot-gesture.cs. Built and run on
-// Windows by command-screenshot-gesture-native.test.ts with the in-box csc.
+// Replays input scripts against command-screenshot-gesture.cs, and Raw Input
+// events through raw-input-win.cs's normaliser into it. Built with the helper's
+// own sources and run on Windows by command-screenshot-gesture-native.test.ts
+// with the in-box csc.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 internal static class CommandScreenshotGestureTest
 {
     private const int LCtrl = 0xA2, RCtrl = 0xA3, LAlt = 0xA4, RAlt = 0xA5, LShift = 0xA0, Q = 0x51;
     private const int Mouse = -1, Prune = -2, HeldAtStart = -3;
+
+    // RI_KEY_BREAK, RI_KEY_E0; VK_SHIFT, VK_CONTROL, VK_MENU.
+    private const int Break = 1, E0 = 2, VkShift = 0x10, VkCtrl = 0x11, VkAlt = 0x12;
+
+    // { MakeCode, Flags, VKey } as Raw Input reports each physical key.
+    private static readonly int[] LeftCtrlKey = { 0x1D, 0, VkCtrl };
+    private static readonly int[] RightCtrlKey = { 0x1D, E0, VkCtrl };
+    private static readonly int[] LeftAltKey = { 0x38, 0, VkAlt };
+    private static readonly int[] RightAltKey = { 0x38, E0, VkAlt };
+    private static readonly int[] LeftShiftKey = { 0x2A, 0, VkShift };
+    private static readonly int[] RightShiftKey = { 0x36, 0, VkShift };
+    // AltGr's synthetic Ctrl half: marked 0x21D, or (de-DE) Right Alt's scan code with E0.
+    private static readonly int[] AltGrCtrlMarked = { 0x21D, 0, VkCtrl };
+    private static readonly int[] AltGrCtrlScan38 = { 0x38, E0, VkCtrl };
 
     private static readonly List<string> Failures = new List<string>();
 
@@ -50,6 +67,37 @@ internal static class CommandScreenshotGestureTest
             }
         }
         return string.Join(",", fired);
+    }
+
+    private static int[] Press(int[] key, int time) { return new[] { key[0], key[1], key[2], time }; }
+    private static int[] Release(int[] key, int time) { return new[] { key[0], key[1] | Break, key[2], time }; }
+
+    // The same as Run, fed through the normaliser the helper's window uses.
+    private static string RunRaw(params int[][] events)
+    {
+        CommandScreenshotGesture gesture = new CommandScreenshotGesture();
+        gesture.Reset(new bool[256]);
+        List<string> fired = new List<string>();
+        for (int i = 0; i < events.Length; i++)
+        {
+            int key;
+            bool down, synthetic;
+            if (!RawInput.NormalizeKey(events[i][0], events[i][1], events[i][2], out key, out down, out synthetic))
+                continue;
+            int chord = gesture.Update(key, down, synthetic, events[i][3]);
+            if (chord != 0) fired.Add(chord + "@" + i);
+        }
+        return string.Join(",", fired);
+    }
+
+    // "A2 down", "A2 up synthetic", or "ignored".
+    private static string Normalized(int[] raw)
+    {
+        int key;
+        bool down, synthetic;
+        if (!RawInput.NormalizeKey(raw[0], raw[1], raw[2], out key, out down, out synthetic)) return "ignored";
+        return key.ToString("X2", CultureInfo.InvariantCulture) + (down ? " down" : " up") +
+            (synthetic ? " synthetic" : "");
     }
 
     private static void Expect(string name, string expected, string actual)
@@ -132,6 +180,71 @@ internal static class CommandScreenshotGestureTest
         Expect("a marked release of a Left Ctrl tracked normally clears it", "1@5",
             Run(Down(LCtrl, 0), Down(RAlt, 200), MarkedUp(LCtrl, 300), Up(RAlt, 300), Down(LAlt, 400), Down(RAlt, 420),
                 Up(LAlt, 500), Up(RAlt, 510)));
+
+        Expect("normalise Left Ctrl (0x1D)", "A2 down", Normalized(Press(LeftCtrlKey, 0)));
+        Expect("normalise Right Ctrl (0x1D + E0)", "A3 up", Normalized(Release(RightCtrlKey, 0)));
+        Expect("normalise AltGr's Ctrl marked 0x21D", "A2 down synthetic", Normalized(Press(AltGrCtrlMarked, 0)));
+        Expect("normalise AltGr's Ctrl marked 0x21D, released", "A2 up synthetic",
+            Normalized(Release(AltGrCtrlMarked, 0)));
+        Expect("normalise AltGr's Ctrl as 0x38 + E0 (not Right Ctrl)", "A2 down synthetic",
+            Normalized(Press(AltGrCtrlScan38, 0)));
+        Expect("normalise Left Alt", "A4 down", Normalized(Press(LeftAltKey, 0)));
+        Expect("normalise Right Alt", "A5 up", Normalized(Release(RightAltKey, 0)));
+        Expect("normalise Left Shift", "A0 down", Normalized(Press(LeftShiftKey, 0)));
+        Expect("normalise Right Shift", "A1 down", Normalized(Press(RightShiftKey, 0)));
+        Expect("a letter keeps its virtual key", "51 down", Normalized(new[] { 0x10, 0, Q, 0 }));
+        Expect("VK 0xFF (no virtual key) is ignored", "ignored", Normalized(new[] { 0x45, 0, 0xFF, 0 }));
+
+        Expect("a button press blocks", "True", RawInput.PressOrWheel(0x1).ToString());
+        Expect("an X2 press blocks", "True", RawInput.PressOrWheel(0x100).ToString());
+        Expect("a wheel blocks", "True", RawInput.PressOrWheel(0x400).ToString());
+        Expect("a horizontal wheel blocks", "True", RawInput.PressOrWheel(0x800).ToString());
+        Expect("a button release does not block", "False", RawInput.PressOrWheel(0x2).ToString());
+        Expect("a bare move does not block", "False", RawInput.PressOrWheel(0).ToString());
+
+        // The cross-trigger table, appshot side; hud-modifier-gesture.test.cs has the HUD side.
+        Expect("cross-trigger: Left Ctrl + Left Alt tap (the HUD) captures nothing", "",
+            RunRaw(Press(LeftCtrlKey, 0), Press(LeftAltKey, 30), Release(LeftAltKey, 100),
+                Release(LeftCtrlKey, 120)));
+        Expect("cross-trigger: AltGr (marked 0x21D) captures nothing", "",
+            RunRaw(Press(AltGrCtrlMarked, 0), Press(RightAltKey, 0), Release(AltGrCtrlMarked, 80),
+                Release(RightAltKey, 80)));
+        Expect("cross-trigger: AltGr (0x38 + E0) captures nothing", "",
+            RunRaw(Press(AltGrCtrlScan38, 0), Press(RightAltKey, 0), Release(AltGrCtrlScan38, 80),
+                Release(RightAltKey, 80)));
+        Expect("cross-trigger: Left Alt + Right Alt is the Alt chord", "1@1",
+            RunRaw(Press(LeftAltKey, 0), Press(RightAltKey, 30), Release(LeftAltKey, 100), Release(RightAltKey, 120)));
+        Expect("cross-trigger: Left Ctrl + Right Ctrl is the Ctrl chord", "2@3",
+            RunRaw(Press(LeftCtrlKey, 0), Press(RightCtrlKey, 30), Release(RightCtrlKey, 100),
+                Release(LeftCtrlKey, 120)));
+        Expect("cross-trigger: Left Alt + AltGr (marked 0x21D) is the Alt chord", "1@2",
+            RunRaw(Press(LeftAltKey, 0), Press(AltGrCtrlMarked, 40), Press(RightAltKey, 40), Release(LeftAltKey, 100),
+                Release(AltGrCtrlMarked, 120), Release(RightAltKey, 120)));
+        Expect("cross-trigger: Left Alt + AltGr (0x38 + E0) is the Alt chord", "1@2",
+            RunRaw(Press(LeftAltKey, 0), Press(AltGrCtrlScan38, 40), Press(RightAltKey, 40), Release(LeftAltKey, 100),
+                Release(AltGrCtrlScan38, 120), Release(RightAltKey, 120)));
+        // A marked Ctrl needs no timing: it is AltGr's however late its Right Alt comes.
+        Expect("Left Alt + AltGr (marked 0x21D) with Right Alt 80 ms later is the Alt chord", "1@2",
+            RunRaw(Press(LeftAltKey, 0), Press(AltGrCtrlMarked, 40), Press(RightAltKey, 120), Release(LeftAltKey, 200),
+                Release(AltGrCtrlMarked, 220), Release(RightAltKey, 220)));
+
+        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43);
+        Expect("the capture line carries the rect and the resolved process",
+            "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
+            "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\"}", line);
+        Expect("an unidentified owner leaves process out",
+            "{\"type\":\"capture\",\"chord\":\"ctrl\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
+            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0));
+        Expect("a name needing escaping is left out", "False",
+            CommandScreenshotInput.PlainProcessName("a\"b.exe").ToString());
+        Expect("a non-ASCII name is left out", "False",
+            CommandScreenshotInput.PlainProcessName("caf\u00e9.exe").ToString());
+        Expect("a plain name with space, dash and underscore is kept", "True",
+            CommandScreenshotInput.PlainProcessName("My App_2-x.exe").ToString());
+        Expect("260 characters are kept", "True", CommandScreenshotInput.PlainProcessName(new string('a', 260)).ToString());
+        Expect("261 characters are left out", "False",
+            CommandScreenshotInput.PlainProcessName(new string('a', 261)).ToString());
+        Expect("an empty name is left out", "False", CommandScreenshotInput.PlainProcessName("").ToString());
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);
         if (Failures.Count > 0) return 1;

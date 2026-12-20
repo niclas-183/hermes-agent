@@ -150,10 +150,15 @@ test('runs the unpacked Windows helper and keeps only a valid chord and owner pi
   child.stdout.write('{"type":"capture","chord":"alt","windowId":4,"width":100,"height":200,"pid":7,"title":"x"}\n')
   child.stdout.write('{"type":"capture","chord":"ctrl","windowId":5,"width":10,"height":20,"pid":4294967295}\n')
   child.stdout.write('{"type":"capture","windowId":6,"width":10,"height":20}\n')
+  const target = { type: 'capture', windowId: 7, width: 10, height: 20, pid: 7, ownerPid: 8, process: 'SIGNAL.exe', x: -40, y: 0 }
+  for (const extra of [{ process: '../app' }, { ownerPid: 0 }, { x: null }, { y: 0.1 }, {}]) {
+    child.stdout.write(`${JSON.stringify({ ...target, ...extra })}\n`)
+  }
   assert.deepEqual(captures, [
     { type: 'capture', chord: 'alt', windowId: 4, width: 100, height: 200, pid: 7 },
     { type: 'capture', chord: 'ctrl', windowId: 5, width: 10, height: 20, pid: 4294967295 },
-    { type: 'capture', windowId: 6, width: 10, height: 20 }
+    { type: 'capture', windowId: 6, width: 10, height: 20 },
+    { type: 'capture', windowId: 7, width: 10, height: 20, pid: 7, ownerPid: 8, process: 'signal.exe', bounds: { x: -40, y: 0, width: 10, height: 20 } }
   ])
   assert.deepEqual(statuses, [{ type: 'starting' }, { type: 'ready' }])
   monitor.stop()

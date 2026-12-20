@@ -11,6 +11,7 @@ const { execFileSync } = await import('node:child_process')
 const { buildCommandScreenshotMonitor, uiAutomationReferences, WINDOWS_HELPER_SOURCES } =
   await import('./build-command-screenshot-monitor.mjs')
 const native = await import('./prepared-native-deps.mjs')
+const { WINDOWS_HUD_SOURCES } = await import('./build-hud-modifier-monitor.mjs')
 
 afterEach(() => {
   vi.mocked(execFileSync).mockReset()
@@ -71,7 +72,7 @@ describe('WINDOWS_HELPER_SOURCES', () => {
       const selection = { source, nativeDeps: out, platform: 'win32', arch: 'x64' }
       native.recordNativeInputs({ ...selection, out })
 
-      for (const name of Object.values(WINDOWS_HELPER_SOURCES).flat()) {
+      for (const name of new Set([...Object.values(WINDOWS_HELPER_SOURCES).flat(), ...WINDOWS_HUD_SOURCES])) {
         const file = path.join(app, 'electron/native', name)
         const original = fs.readFileSync(file)
         fs.appendFileSync(file, '\n// changed\n')

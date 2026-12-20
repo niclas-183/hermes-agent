@@ -6,14 +6,18 @@ import { resolve } from 'node:path'
 
 import { test } from 'vitest'
 
-import { resolveWindowsFrameworkCompiler } from '../scripts/build-hud-modifier-monitor.mjs'
+import { WINDOWS_HELPER_SOURCES } from '../scripts/build-command-screenshot-monitor.mjs'
+import { resolveWindowsFrameworkCompiler, WINDOWS_HUD_SOURCES } from '../scripts/build-hud-modifier-monitor.mjs'
 
 // command-screenshot-gesture.cs is the chord state machine the Windows helper
 // runs. Compile it with a script-replaying driver, using the in-box csc and the
 // helper's own flags, and run it where that compiler ships: Windows.
-test.skipIf(process.platform !== 'win32')(
-  'Windows screenshot chord fires only on a clean, bounded pair of Alt or Ctrl keys',
-  () => {
+test.skipIf(process.platform !== 'win32').each([
+  { driver: 'CommandScreenshotGestureTest', sources: WINDOWS_HELPER_SOURCES['command-screenshot-monitor'], file: 'command-screenshot-gesture.test.cs' },
+  { driver: 'HudModifierGestureTest', sources: WINDOWS_HUD_SOURCES, file: 'hud-modifier-gesture.test.cs' }
+])(
+  '$driver: Windows gestures fire only on their own clean chord',
+  ({ driver, sources, file }) => {
     const dir = mkdtempSync(resolve(tmpdir(), 'hermes-screenshot-gesture-'))
 
     try {
@@ -29,8 +33,10 @@ test.skipIf(process.platform !== 'win32')(
           '/optimize+',
           '/warnaserror+',
           `/out:${binary}`,
-          source('command-screenshot-gesture.cs'),
-          source('command-screenshot-gesture.test.cs')
+          '/reference:System.Windows.Forms.dll',
+          `/main:${driver}`,
+          ...sources.map(source),
+          source(file)
         ],
         { encoding: 'utf8', timeout: 120_000 }
       )

@@ -10,6 +10,8 @@ import { macosSysroot, xcrunClangArgv } from './macos-sysroot.mjs'
 const script = fileURLToPath(import.meta.url)
 const root = resolve(dirname(script), '..')
 
+export const WINDOWS_HUD_SOURCES = ['raw-input-win.cs', 'hud-modifier-monitor-win.cs', 'hud-modifier-gesture.cs']
+
 export function resolveWindowsFrameworkCompiler() {
   const framework = resolve(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET')
   const compiler = ['Framework64', 'Framework']
@@ -75,7 +77,7 @@ export function buildHudModifierMonitor({
       execFileSync(resolveWindowsFrameworkCompiler(), [
         '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/warnaserror+',
         '/reference:System.Windows.Forms.dll', `/out:${staging}`,
-        nativeSource('hud-modifier-monitor-win.cs'), nativeSource('hud-modifier-gesture.cs')
+        ...WINDOWS_HUD_SOURCES.map(nativeSource)
       ], { stdio: 'pipe', timeout: 120_000 })
     } else {
       execFileSync(

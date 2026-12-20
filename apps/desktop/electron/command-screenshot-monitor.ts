@@ -47,24 +47,43 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     return null
   }
 
-  const { chord, pid } = message
-
-  if (chord !== undefined && chord !== 'alt' && chord !== 'ctrl') {
+  if (!windowsFieldsValid(message)) {
     return null
   }
 
-  if (pid !== undefined && (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff)) {
-    return null
-  }
+  const { chord, pid, ownerPid, process, x, y } = message
 
   return {
     type: 'capture',
     windowId,
     width,
     height,
-    ...(chord === undefined ? {} : { chord }),
-    ...(pid === undefined ? {} : { pid })
+    ...(chord === 'alt' || chord === 'ctrl' ? { chord } : {}),
+    ...(typeof pid === 'number' ? { pid } : {}),
+    ...(typeof ownerPid === 'number' ? { ownerPid } : {}),
+    ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
+    ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {})
   }
+}
+
+const PROCESS_NAME = /^[\w .-]{1,260}$/
+
+function isInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value)
+}
+
+// The Windows helper's optional fields. A malformed one rejects the whole
+// capture: main's sensitive-app check must never see a dropped process.
+function windowsFieldsValid({ chord, pid, ownerPid, process, x, y, width, height }: Record<string, unknown>): boolean {
+  const rectSent = x !== undefined || y !== undefined
+
+  return (
+    (chord === undefined || chord === 'alt' || chord === 'ctrl') &&
+    (pid === undefined || (isInteger(pid) && pid > 0 && pid <= 0xffffffff)) &&
+    (ownerPid === undefined || (isInteger(ownerPid) && ownerPid > 0 && ownerPid <= 0xffffffff)) &&
+    (process === undefined || (typeof process === 'string' && PROCESS_NAME.test(process))) &&
+    (!rectSent || (isInteger(x) && isInteger(y) && isInteger(width) && isInteger(height)))
+  )
 }
 
 /** Own one passive native monitor. Call stop() before app quit or disabling the gesture. */

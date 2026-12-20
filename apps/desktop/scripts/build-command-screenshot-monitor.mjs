@@ -58,7 +58,7 @@ export function uiAutomationReferences(compiler) {
 // native tests build from this same table, and every file in it is an input of
 // the prepared native build (prepared-native-deps.mjs, desktop_build_cache.py).
 export const WINDOWS_HELPER_SOURCES = {
-  'command-screenshot-monitor': ['command-screenshot-monitor-win.cs', 'command-screenshot-gesture.cs'],
+  'command-screenshot-monitor': ['raw-input-win.cs', 'window-identity-win.cs', 'command-screenshot-monitor-win.cs', 'command-screenshot-gesture.cs'],
   'command-screenshot-text': ['window-identity-win.cs', 'command-screenshot-text-win.cs'],
 }
 
