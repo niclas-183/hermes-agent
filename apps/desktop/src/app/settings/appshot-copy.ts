@@ -110,6 +110,8 @@ const en = {
   open: 'Open draft',
   elevated: (app: string) => `${app} runs as administrator, so only the picture and app info were attached.`,
   lost: "Hermes couldn't identify the window, or it changed during capture. Nothing was attached.",
+  notInFront: (app: string) =>
+    `${app} wasn’t in front anymore after you allowed it, so nothing was captured. Click into ${app} and try the shortcut again.`,
   appInfo: 'App info',
   infoBadge: 'Info',
   linkCount: (count: number, formatted: string) => (count === 1 ? '1 link' : `${formatted} links`),
@@ -216,6 +218,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Entwurf öffnen',
     elevated: app => `${app} läuft als Administrator, daher wurden nur das Bild und die App-Infos angehängt.`,
     lost: 'Hermes konnte das Fenster nicht erkennen, oder es hat sich während der Aufnahme geändert. Es wurde nichts angehängt.',
+    notInFront: app =>
+      `${app} war nach Ihrer Freigabe nicht mehr im Vordergrund, daher wurde nichts aufgenommen. Klicken Sie in ${app} und versuchen Sie die Tastenkombination erneut.`,
     appInfo: 'App-Infos',
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 Link' : `${formatted} Links`),
@@ -318,6 +322,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Abrir borrador',
     elevated: app => `${app} se ejecuta como administrador, así que solo se adjuntaron la imagen y los datos de la app.`,
     lost: 'Hermes no pudo identificar la ventana o esta cambió durante la captura. No se adjuntó nada.',
+    notInFront: app =>
+      `${app} ya no estaba en primer plano después de que lo permitieras, así que no se capturó nada. Haz clic en ${app} y vuelve a usar el atajo.`,
     appInfo: 'Datos de la app',
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 enlace' : `${formatted} enlaces`),
@@ -426,6 +432,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Ouvrir le brouillon',
     elevated: app => `${app} s’exécute en tant qu’administrateur : seuls l’image et les infos de l’app ont été joints.`,
     lost: 'Hermes n’a pas pu identifier la fenêtre, ou elle a changé pendant la capture. Rien n’a été joint.',
+    notInFront: app =>
+      `${app} n’était plus au premier plan après votre autorisation, donc rien n’a été capturé. Cliquez dans ${app} et réessayez le raccourci.`,
     appInfo: 'Infos de l’app',
     infoBadge: 'Infos',
     linkCount: (count, formatted) => (count <= 1 ? `${formatted} lien` : `${formatted} liens`),
@@ -528,6 +536,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Открыть черновик',
     elevated: app => `${app} запущено от имени администратора, поэтому прикреплены только снимок и данные приложения.`,
     lost: 'Hermes не удалось определить окно, или оно изменилось во время съёмки. Ничего не прикреплено.',
+    notInFront: app =>
+      `После вашего разрешения ${app} уже не было на переднем плане, поэтому ничего не снято. Щёлкните в ${app} и нажмите сочетание клавиш ещё раз.`,
     appInfo: 'Данные приложения',
     infoBadge: 'Инфо',
     linkCount: (count, formatted) => `${formatted} ${RU_PLURAL(count, 'ссылка', 'ссылки', 'ссылок')}`,
@@ -629,6 +639,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '下書きを開く',
     elevated: app => `${app} は管理者として実行されているため、画像とアプリ情報だけを添付しました。`,
     lost: 'ウィンドウを特定できなかったか、撮影中に変わりました。何も添付されていません。',
+    notInFront: app =>
+      `許可した後、${app} が最前面になかったため、何も取り込まれませんでした。${app} をクリックしてから、もう一度ショートカットを押してください。`,
     appInfo: 'アプリ情報',
     infoBadge: '情報',
     linkCount: (_count, formatted) => `リンク ${formatted} 件`,
@@ -727,6 +739,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '打开草稿',
     elevated: app => `${app} 以管理员身份运行，因此只附加了图片和应用信息。`,
     lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
+    notInFront: app => `你允许后，${app} 已不在最前面，因此未截取任何内容。请点击 ${app}，然后再次使用快捷键。`,
     appInfo: '应用信息',
     infoBadge: '信息',
     linkCount: (_count, formatted) => `${formatted} 个链接`,
@@ -825,6 +838,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '開啟草稿',
     elevated: app => `${app} 以系統管理員身分執行，因此只附加了圖片和應用程式資訊。`,
     lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
+    notInFront: app => `你允許後，${app} 已不在最前方，因此未擷取任何內容。請點一下 ${app}，然後再次使用快速鍵。`,
     appInfo: '應用程式資訊',
     infoBadge: '資訊',
     linkCount: (_count, formatted) => `${formatted} 個連結`,
@@ -924,6 +938,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'فتح المسودة',
     elevated: app => `يعمل ${app} بصلاحيات المسؤول، لذا أُرفقت الصورة ومعلومات التطبيق فقط.`,
     lost: 'تعذّر على Hermes تحديد النافذة، أو تغيّرت أثناء الالتقاط. لم يُرفق أي شيء.',
+    notInFront: app =>
+      `لم يعد ${app} في المقدمة بعد أن سمحت به، لذا لم يُلتقط أي شيء. انقر داخل ${app} ثم جرّب الاختصار مرة أخرى.`,
     appInfo: 'معلومات التطبيق',
     infoBadge: 'معلومات',
     linkCount: (count, formatted) => AR_LINKS[new Intl.PluralRules('ar').select(count)](formatted),

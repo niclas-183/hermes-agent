@@ -163,8 +163,11 @@ describe('Windows screenshot gesture', () => {
     expect(electron.extractWindowText).not.toHaveBeenCalled()
     choice.resolve('cancel')
     expect(await request).toEqual({ ok: false, reason: 'cancelled' })
+    // Allowed, but Signal was not back in front in time: nothing, with a reason naming the app.
     verify.mockResolvedValueOnce(false)
-    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'signal.exe' })
+    verify.mockResolvedValueOnce(false)
+    expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: false, reason: 'unavailable' })
     expect(electron.getSources).not.toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
     expect(await invoke('settings:get', event)).toMatchObject({ appshots: { allowed: [] } })

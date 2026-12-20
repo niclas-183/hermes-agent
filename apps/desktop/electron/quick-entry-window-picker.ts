@@ -201,7 +201,11 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const shot = await deps.capture.take(owner, request, generation?.signal)
 
       if (!shot.ok) {
-        return { ok: false, reason: shot.reason === 'cancelled' ? 'expired' : shot.reason }
+        // Quick Entry has no consent prompt, so 'not-in-front' cannot happen; it is a lost window.
+        return {
+          ok: false,
+          reason: shot.reason === 'cancelled' ? 'expired' : shot.reason === 'not-in-front' ? 'unavailable' : shot.reason
+        }
       }
 
       const after = await validate(choice.window)

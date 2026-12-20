@@ -3,11 +3,12 @@ import { useLayoutEffect, useRef } from 'react'
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { type Translations, useI18n } from '@/i18n'
 import { appshotImageFileName, newAppshotId } from '@/lib/appshot'
+import { appshotAppName } from '@/lib/appshot-apps'
 import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
-import type { ScreenshotResult, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
+import type { ScreenshotFailure, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
 import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
 import { animateAppshot } from '../appshot-motion'
@@ -38,12 +39,14 @@ const TEXT_NOTICES: Partial<
 
 // Why nothing was attached. A Cancel in the sensitive-app prompt is the person's own answer: silent.
 const CAPTURE_NOTICES: Record<
-  Exclude<ScreenshotResult, { ok: true }>['reason'],
-  ((copy: ScreenshotCopy, locale: string) => string) | null
+  ScreenshotFailure['reason'],
+  ((copy: ScreenshotCopy, locale: string, app: string) => string) | null
 > = {
   cancelled: null,
   // Main could not identify the window, or it was no longer the one the gesture named.
   unavailable: (_copy, locale) => appshotCopy(locale).lost,
+  // Allowed in the sensitive-app prompt, but the app was not back in front: say what to do.
+  'not-in-front': (_copy, locale, app) => appshotCopy(locale).notInFront(appshotAppName(app)),
   expired: copy => copy.captureFailed,
   'screen-permission': copy => copy.captureFailed
 }
@@ -219,7 +222,8 @@ export function useComposerScreenshot({
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
           } else if (!result.ok) {
-            const notice = CAPTURE_NOTICES[result.reason]?.(latest.current.copy, locale)
+            const app = result.reason === 'not-in-front' ? result.app : ''
+            const notice = CAPTURE_NOTICES[result.reason]?.(latest.current.copy, locale, app)
 
             if (notice) {
               report(notice)

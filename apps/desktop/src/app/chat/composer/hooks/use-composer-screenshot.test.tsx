@@ -144,6 +144,20 @@ describe('screenshot composer routing', () => {
     expect(onAttach).not.toHaveBeenCalled()
   })
 
+  it('after an allowed prompt, names the app that was no longer in front and what to do', async () => {
+    bridge()
+    mount('main', 'primary')
+
+    capture.mockResolvedValueOnce({ ok: false, reason: 'not-in-front', app: 'signal.exe' })
+    fire('moved')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    const { message } = $notifications.get()[0]!
+    expect(message).toBe(appshotCopy('en').notInFront('Signal'))
+    expect(message).not.toBe(appshotCopy('en').lost)
+    expect(onAttach).not.toHaveBeenCalled()
+    expect(present).not.toHaveBeenCalled()
+  })
+
   it('attaches the image before a slow read; waits to present and keeps links with the draft', async () => {
     bridge()
     mount('main', 'primary')

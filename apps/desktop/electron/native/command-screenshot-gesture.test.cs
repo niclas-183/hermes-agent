@@ -108,6 +108,28 @@ internal static class CommandScreenshotGestureTest
         if (expected != actual) Failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
     }
 
+    // Replays --verify's poll against a fake clock: polls (where the check passes), sleeps, result.
+    private static string Wait(int passAt, int clockStepMs)
+    {
+        int polls = 0;
+        long now = 0;
+        List<string> sleeps = new List<string>();
+        bool result = ForegroundWait.Until(delegate() { return ++polls == passAt; },
+            delegate() { return now; },
+            delegate(int ms) { sleeps.Add(ms.ToString(CultureInfo.InvariantCulture)); now += Math.Max(ms, clockStepMs); });
+        return polls + " polls, slept " + string.Join("+", sleeps) + ", " + result;
+    }
+
+    private static void ForegroundWaitCases()
+    {
+        Expect("the target already in front passes at once", "1 polls, slept , True", Wait(1, 0));
+        Expect("the target back in front on the third poll", "3 polls, slept 25+25, True", Wait(3, 0));
+        Expect("never back in front: gives up at 400 ms", "17 polls, slept " + string.Join("+",
+            new[] { "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25" }) +
+            ", False", Wait(-1, 0));
+        Expect("a slow sleep still ends at the deadline", "3 polls, slept 25+25, False", Wait(-1, 300));
+    }
+
     private static int Main()
     {
         Expect("both Alt fires once, at the second press", "1@1",
@@ -265,6 +287,8 @@ internal static class CommandScreenshotGestureTest
         Expect("261 characters are left out", "False",
             CommandScreenshotInput.PlainProcessName(new string('a', 261)).ToString());
         Expect("an empty name is left out", "False", CommandScreenshotInput.PlainProcessName("").ToString());
+
+        ForegroundWaitCases();
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);
         if (Failures.Count > 0) return 1;

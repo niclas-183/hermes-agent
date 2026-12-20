@@ -164,10 +164,14 @@ export function changeOptions(options: AppshotOptions, change: unknown): Appshot
   }
 }
 
+/**
+ * The helper polls up to 400 ms for the exact target to be in front (after "Allow" the prompt
+ * hides and Windows hands the foreground back); the rest of the budget is the helper's start.
+ */
 export function verifyForeground(helper: string, target: ScreenshotWindow): Promise<boolean> {
   const args = ['--verify', String(target.windowId), String(target.pid), String(target.ownerPid), target.process!]
   return new Promise(resolve => {
-    execFile(helper, args, { timeout: 1250, windowsHide: true, shell: false }, error => resolve(!error))
+    execFile(helper, args, { timeout: 2000, windowsHide: true, shell: false }, error => resolve(!error))
   })
 }
 
@@ -176,7 +180,8 @@ export function verifyForeground(helper: string, target: ScreenshotWindow): Prom
  * so "Always allow" stores exactly that; null when nothing was asked.
  */
 export interface AppshotApproval {
-  decision: 'once' | 'always' | 'cancelled' | 'unavailable'
+  /** `not-in-front`: the person allowed it, but the target was not back in front in time. */
+  decision: 'once' | 'always' | 'cancelled' | 'unavailable' | 'not-in-front'
   entry: string | null
 }
 
@@ -202,5 +207,7 @@ export async function approveAppshot(
   const ask = matched ?? (options.sensitive.includes(name) && !options.allowed.includes(name) ? name : null)
   const choice = ask ? await confirm(ask) : 'once'
   if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry: ask }}
-  return { decision: (await verify(target)) ? choice : 'unavailable', entry: ask }
+  if (await verify(target)) {return { decision: choice, entry: ask }}
+  // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
+  return { decision: ask ? 'not-in-front' : 'unavailable', entry: ask }
 }

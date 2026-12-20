@@ -115,8 +115,9 @@ export function installCommandScreenshot({
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
     const { decision, entry } = await approveAppshot(target, options, app => confirm(rendererUrl, preload,
       target.bounds!, { app, level: options.level }, signal), checkTarget, probeSite)
-    if (signal.aborted || !recipients.has(owner)) {return 'cancelled' as const}
-    if (decision === 'cancelled' || decision === 'unavailable') {return decision}
+    if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
+    if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}
+    if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? '' } as const}
     if (decision === 'always' && entry) {
       const next = changeOptions(options, { allow: entry })
       save({ enabled, chord, ...next })

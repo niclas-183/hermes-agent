@@ -28,13 +28,28 @@ it.each(['image', 'info', 'full'] as const)(
     const approve = async () => (await approveAppshot(fixture, options, confirm, verify)).decision
     expect(await approve()).toBe('cancelled')
     expect(verify).not.toHaveBeenCalled()
-    expect(await approve()).toBe('unavailable')
+    // Allowed, but the target was not back in front: nothing is captured, and the reason is specific.
+    expect(await approve()).toBe('not-in-front')
     expect(verify).toHaveBeenCalledWith(fixture)
     expect(await approve()).toBe('once')
     expect(confirm).toHaveBeenCalledTimes(3)
     expect(confirm).toHaveBeenCalledWith('signal.exe')
   }
 )
+
+it('keeps the generic unavailable when nothing was asked and the target is not in front', async () => {
+  const confirm = vi.fn()
+  const verify = vi.fn().mockResolvedValue(false)
+  expect(await approveAppshot({ ...fixture, process: 'notepad.exe' }, readOptions(), confirm, verify)).toEqual({
+    decision: 'unavailable',
+    entry: null
+  })
+  expect(confirm).not.toHaveBeenCalled()
+  expect(await approveAppshot(fixture, readOptions(), confirm.mockResolvedValue('once'), verify)).toEqual({
+    decision: 'not-in-front',
+    entry: 'signal.exe'
+  })
+})
 
 it('fails closed without a resolved owner; exceptions are per executable, removable and resettable', async () => {
   const confirm = vi.fn().mockResolvedValue('cancel')

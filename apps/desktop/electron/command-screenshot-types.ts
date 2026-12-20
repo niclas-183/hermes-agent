@@ -50,7 +50,11 @@ export interface ScreenshotBounds {
 }
 
 export type ScreenshotResult =
-  { ok: true; png: Uint8Array } | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
+  | { ok: true; png: Uint8Array }
+  | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
+  /** The person allowed the sensitive app (`app`: the list entry asked about), but it was not back in front in time. */
+  | { ok: false; reason: 'not-in-front'; app: string }
+export type ScreenshotFailure = Extract<ScreenshotResult, { ok: false }>
 
 /** The most window text one read returns; beyond it the read is `truncated`. */
 export const SCREENSHOT_TEXT_MAX_CHARS = 200_000

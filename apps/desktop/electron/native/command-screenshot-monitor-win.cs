@@ -4,8 +4,29 @@
 // chord fires and never captures pixels; Electron's desktopCapturer does that
 // in the main process.
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
+
+// --verify: after "Allow", the prompt hides and Windows hands the foreground back,
+// which can take a moment. Poll for the exact target until the deadline; never
+// accept another window.
+internal static class ForegroundWait
+{
+    internal const int TimeoutMs = 400, StepMs = 25;
+
+    internal static bool Until(Func<bool> check, Func<long> elapsedMs, Action<int> sleep)
+    {
+        while (true)
+        {
+            if (check()) return true;
+            long left = TimeoutMs - elapsedMs();
+            if (left <= 0) return false;
+            sleep((int)Math.Min(StepMs, left));
+        }
+    }
+}
 
 internal sealed class CommandScreenshotInput : IRawInputListener
 {
@@ -160,17 +181,26 @@ internal sealed class CommandScreenshotInput : IRawInputListener
         SetProcessDPIAware();
     }
 
+    // args: --verify <hwnd> <pid> <ownerPid> <process>.
+    private static bool InFront(string[] args)
+    {
+        IntPtr target = GetForegroundWindow();
+        return target.ToInt64().ToString(CultureInfo.InvariantCulture) == args[1] && IsWindowVisible(target) &&
+            !IsIconic(target) && !Cloaked(target) && WindowIdentity.Matches(target, args[2], args[3], args[4]);
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
         // A separate, short-lived, content-free check. Never look for another
         // window of the same app, even if the original HWND has disappeared.
+        // Every poll repeats every identity check (ForegroundWait).
         if (Array.IndexOf(args, "--verify") >= 0)
         {
-            IntPtr target = GetForegroundWindow();
-            return args.Length == 5 && target.ToInt64().ToString(CultureInfo.InvariantCulture) == args[1] &&
-                IsWindowVisible(target) && !IsIconic(target) && !Cloaked(target) &&
-                WindowIdentity.Matches(target, args[2], args[3], args[4]) ? 0 : 1;
+            if (args.Length != 5) return 1;
+            Stopwatch elapsed = Stopwatch.StartNew();
+            return ForegroundWait.Until(delegate() { return InFront(args); },
+                delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep) ? 0 : 1;
         }
         return RawInputMonitor.Run(args, "Hermes screenshot chord input", delegate()
         {

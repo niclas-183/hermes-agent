@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import type { ScreenshotResult, ScreenshotWindow } from './command-screenshot-types'
+import type { ScreenshotFailure, ScreenshotResult, ScreenshotWindow } from './command-screenshot-types'
 
 interface ScreenshotSource {
   id: string
@@ -19,7 +19,7 @@ type CaptureDependencies = { hasScreenPermission(): boolean } & (
   | ThumbnailCapture
   | {
       captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null>
-      prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<'cancelled' | 'unavailable' | 'ready'>
+      prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<ScreenshotFailure | 'ready'>
       verify?(target: ScreenshotWindow): Promise<boolean>
     }
 )
@@ -71,7 +71,7 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
         if ('captureWindow' in deps) {
           if (deps.prepare) {
             const result = await deps.prepare(window, owner, requestId)
-            if (result !== 'ready') {return { ok: false, reason: result }}
+            if (result !== 'ready') {return result}
             if (capturedGeneration !== generation || signal?.aborted) {return { ok: false, reason: 'expired' }}
           }
           const verify = deps.verify
