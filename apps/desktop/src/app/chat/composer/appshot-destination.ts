@@ -107,7 +107,9 @@ export function planAppshot(route: AppshotRoute, scope: ComposerScope, origin: s
   return {
     current: () => owner === ownerKey(scope),
     resolve: async (): Promise<AppshotDraft | undefined> => {
-      if (!fresh) {return reuse?.draft}
+      // Checked here, after consent: a reused draft whose tab closed meanwhile gets a new
+      // draft instead of an approved capture dropped as "context changed".
+      if (!fresh && (!reuse?.draft || reuse.draft.current())) {return reuse?.draft}
       if (!createTab || !agent || owner !== ownerKey(scope)) {throw new Error('No current draft owner')}
       if (bot && (botTarget?.kind !== 'route' || !workspaceOwnerKey)) {throw new Error('No bot draft owner')}
       const route = bot && botTarget?.kind === 'route' ? botTarget.route : agent

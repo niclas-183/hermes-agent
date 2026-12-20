@@ -44,6 +44,31 @@ it('pins a silent tab to its agent, reuses it for a minute and never redirects a
   off()
 })
 
+it('automatic replaces a reused draft whose tab closed before the capture resolved', async () => {
+  const scope = { ...MAIN_COMPOSER_SCOPE, connectionId: 'local', profile: 'fixture' }
+  const time = vi.spyOn(Date, 'now').mockReturnValue(1000)
+  let made = 0
+  const create = vi.fn<Parameters<typeof registerAppshotDraftCreator>[0]>(async (_, options) => {
+    const stored = `closed-${++made}`
+    $sessionTiles.set([{ storedSessionId: stored, runtimeId: 'runtime', dir: 'center' }])
+    options?.onBackgroundDraft?.(stored, 'runtime')
+  })
+  const off = registerAppshotDraftCreator(create)
+  const route = { after: 'background', destination: 'auto' } as const
+  const first = planAppshot(route, scope, 'closing')
+  const used = await first.resolve()
+  first.remember(used)
+  time.mockReturnValue(30_000)
+  // Planned while the tab is open; the user closes it during the consent prompt.
+  const plan = planAppshot(route, scope, 'closing')
+  $sessionTiles.set([])
+  const next = await plan.resolve()
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(next).not.toBe(used)
+  expect(next?.current()).toBe(true)
+  off()
+})
+
 it('only genuine interaction in this surface makes automatic use the current draft; new never falls back', async () => {
   const scope = { ...MAIN_COMPOSER_SCOPE, attachments: createComposerAttachmentScope() }
   const root = document.createElement('div')
