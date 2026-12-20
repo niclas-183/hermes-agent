@@ -2,7 +2,7 @@ import type { BundledLocale } from '@/i18n'
 import { redesignCopy } from '@/i18n/redesign-copy'
 import { RU_PLURAL } from '@/i18n/ru_plural'
 
-type Four = readonly [string, string, string, string]
+type Three = readonly [string, string, string]
 
 // Arabic has six plural forms; the count is shown only when there is at least one link.
 const AR_LINKS: Record<Intl.LDMLPluralRule, (formatted: string) => string> = {
@@ -37,9 +37,12 @@ const en = {
   pause: 'Pause animation',
   play: 'Play animation',
   mac: 'Window text on macOS is coming later.',
-  neverTitle: 'Hermes never reads',
-  never: ['Password fields', 'Password managers', 'Other windows', 'Other browser tabs'] as Four,
-  askFirst: 'Sensitive apps ask first',
+  frontTitle: 'Only the window in front',
+  frontText:
+    'Hermes captures just the focused window you pressed the keys in. Other windows, apps and browser tabs are never included.',
+  neverTitle: 'Never read, even in front',
+  never: ['Password fields', 'Password managers', 'Sign-in and admin prompts'] as Three,
+  askFirst: 'Sensitive apps and sites ask first',
   askFirstText: 'Messengers and email apps, and their websites, ask before anything is captured, even the picture.',
   shortcut: 'Shortcut',
   capture: 'Capture',
@@ -63,7 +66,7 @@ const en = {
   current: 'Current chat',
   new: 'New chat',
   timing: 'Automatic uses the last chat you used in the past 60 seconds. Otherwise it starts a new draft.',
-  sensitive: 'Sensitive apps',
+  sensitive: 'Sensitive apps and sites',
   ask: 'These apps and websites ask before anything is captured, even the picture. Turn on Always allow to skip the question for one of them.',
   allow: 'Always allow',
   alwaysFor: (app: string) => `Always allow for ${app}`,
@@ -79,7 +82,7 @@ const en = {
   website: 'Website',
   blocked: 'Blocked apps',
   blockedDesc:
-    'Hermes never reads text or app info from password managers or Windows sign-in and security windows. An appshot of them is only the picture. This cannot be changed.',
+    'Hermes never reads text or app info from password managers or Windows sign-in, admin and security windows. An appshot of them is only the picture. This cannot be changed.',
   learnMore: 'Learn more',
   learnMoreDesc: 'How Hermes reads a window and hides secrets',
   learnRead:
@@ -127,7 +130,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerTitle: 'Mehr als ein Screenshot',
     explainerTitleMac: 'Hängen Sie das Fenster an, in dem Sie arbeiten',
     explainerLead: key =>
-      `Drücken Sie beide ${key}-Tasten gleichzeitig, und Hermes hängt das vorderste Fenster an Ihren Entwurf. Gesendet wird erst, wenn Sie es senden.`,
+      `Drücken Sie beide ${key}-Tasten gleichzeitig, und Hermes hängt das Fenster im Vordergrund an Ihren Entwurf. Gesendet wird erst, wenn Sie es senden.`,
     keys: { alt: 'Alt', ctrl: 'Strg', command: '⌘' },
     summary: {
       image: 'Im Moment ist ein Appshot nur das Bild, wie ein normaler Screenshot.',
@@ -144,9 +147,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'Animation pausieren',
     play: 'Animation abspielen',
     mac: 'Fenstertext für macOS kommt später.',
-    neverTitle: 'Hermes liest nie',
-    never: ['Passwortfelder', 'Passwortmanager', 'Andere Fenster', 'Andere Browser-Tabs'],
-    askFirst: 'Sensible Apps fragen zuerst',
+    frontTitle: 'Nur das Fenster im Vordergrund',
+    frontText:
+      'Hermes erfasst nur das aktive Fenster, in dem Sie die Tasten gedrückt haben. Andere Fenster, Apps und Browser-Tabs sind nie dabei.',
+    neverTitle: 'Nie gelesen, auch im Vordergrund',
+    never: ['Passwortfelder', 'Passwortmanager', 'Anmelde- und Administratorabfragen'],
+    askFirst: 'Sensible Apps und Websites fragen zuerst',
     askFirstText: 'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser.',
     shortcut: 'Tastenkürzel',
     capture: 'Aufnahme',
@@ -171,7 +177,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Neuer Chat',
     timing:
       'Automatisch verwendet den zuletzt in den vergangenen 60 Sekunden genutzten Chat. Sonst entsteht ein neuer Entwurf.',
-    sensitive: 'Sensible Apps',
+    sensitive: 'Sensible Apps und Websites',
     ask: 'Diese Apps und Websites fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Mit „Immer erlauben“ entfällt die Frage für einen Eintrag.',
     allow: 'Immer erlauben',
     alwaysFor: app => `Immer erlauben für ${app}`,
@@ -187,11 +193,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'Website',
     blocked: 'Gesperrte Apps',
     blockedDesc:
-      'Aus Passwortmanagern sowie Anmelde- und Sicherheitsfenstern von Windows liest Hermes nie Text oder App-Infos. Ein Appshot davon ist nur das Bild. Das lässt sich nicht ändern.',
+      'Aus Passwortmanagern sowie Anmelde-, Administrator- und Sicherheitsfenstern von Windows liest Hermes nie Text oder App-Infos. Ein Appshot davon ist nur das Bild. Das lässt sich nicht ändern.',
     learnMore: 'Mehr erfahren',
     learnMoreDesc: 'Wie Hermes ein Fenster liest und Geheimnisse verbirgt',
     learnRead:
-      'Hermes liest Fenstertext über Windows UI Automation, den Barrierefreiheitsbaum, den auch Screenreader nutzen. Es sieht nur, was die App dort bereitstellt, und nur im vordersten Fenster.',
+      'Hermes liest Fenstertext über Windows UI Automation, den Barrierefreiheitsbaum, den auch Screenreader nutzen. Es sieht nur, was die App dort bereitstellt, und nur für das Fenster im Vordergrund.',
     learnSecrets:
       'Bevor etwas angehängt wird, verbirgt Hermes in Fenstertext, Titel, Adresse und Links alles, was wie ein Passwort, API-Schlüssel, Token oder privater Schlüssel aussieht. Das passiert immer auf Ihrem PC und lässt sich nicht abschalten.',
     learnPicture:
@@ -249,9 +255,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'Pausar animación',
     play: 'Reproducir animación',
     mac: 'El texto de ventanas llegará más adelante a macOS.',
-    neverTitle: 'Hermes nunca lee',
-    never: ['Campos de contraseña', 'Gestores de contraseñas', 'Otras ventanas', 'Otras pestañas del navegador'],
-    askFirst: 'Las apps sensibles preguntan antes',
+    frontTitle: 'Solo la ventana activa',
+    frontText:
+      'Hermes captura solo la ventana activa en la que pulsaste las teclas. Nunca incluye otras ventanas, apps ni pestañas del navegador.',
+    neverTitle: 'Nunca se lee, ni siquiera en primer plano',
+    never: ['Campos de contraseña', 'Gestores de contraseñas', 'Avisos de inicio de sesión y de administrador'],
+    askFirst: 'Las apps y webs sensibles preguntan antes',
     askFirstText: 'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen.',
     shortcut: 'Atajo',
     capture: 'Captura',
@@ -275,7 +284,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: 'Chat actual',
     new: 'Nuevo chat',
     timing: 'Automático usa el último chat utilizado en los últimos 60 segundos. Si no hay ninguno, crea un borrador.',
-    sensitive: 'Apps sensibles',
+    sensitive: 'Apps y webs sensibles',
     ask: 'Estas apps y webs preguntan antes de capturar nada, ni siquiera la imagen. Activa Permitir siempre para que una de ellas deje de preguntar.',
     allow: 'Permitir siempre',
     alwaysFor: app => `Permitir siempre para ${app}`,
@@ -291,7 +300,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'Sitio web',
     blocked: 'Apps bloqueadas',
     blockedDesc:
-      'Hermes nunca lee texto ni datos de la app en gestores de contraseñas ni en ventanas de inicio de sesión y seguridad de Windows. Un Appshot de ellas es solo la imagen. Esto no se puede cambiar.',
+      'Hermes nunca lee texto ni datos de la app en gestores de contraseñas ni en ventanas de inicio de sesión, administrador y seguridad de Windows. Un Appshot de ellas es solo la imagen. Esto no se puede cambiar.',
     learnMore: 'Más información',
     learnMoreDesc: 'Cómo lee Hermes una ventana y oculta secretos',
     learnRead:
@@ -353,14 +362,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'Suspendre l’animation',
     play: 'Lire l’animation',
     mac: 'Le texte des fenêtres arrivera plus tard sur macOS.',
-    neverTitle: 'Hermes ne lit jamais',
-    never: [
-      'Les champs de mot de passe',
-      'Les gestionnaires de mots de passe',
-      'Les autres fenêtres',
-      'Les autres onglets du navigateur'
-    ],
-    askFirst: 'Les applis sensibles demandent d’abord',
+    frontTitle: 'Seulement la fenêtre active',
+    frontText:
+      'Hermes ne capture que la fenêtre active dans laquelle vous avez appuyé sur les touches. Les autres fenêtres, applis et onglets du navigateur n’en font jamais partie.',
+    neverTitle: 'Jamais lu, même au premier plan',
+    never: ['Les champs de mot de passe', 'Les gestionnaires de mots de passe', 'Les invites de connexion et d’administrateur'],
+    askFirst: 'Les applis et sites sensibles demandent d’abord',
     askFirstText: 'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image.',
     shortcut: 'Raccourci',
     capture: 'Capture',
@@ -385,7 +392,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Nouvelle discussion',
     timing:
       'Le mode automatique choisit la dernière discussion utilisée dans les 60 dernières secondes. Sinon, il crée un brouillon.',
-    sensitive: 'Applis sensibles',
+    sensitive: 'Applis et sites sensibles',
     ask: 'Ces applis et sites web demandent avant toute capture, même de l’image. Activez Toujours autoriser pour que l’un d’eux ne demande plus.',
     allow: 'Toujours autoriser',
     alwaysFor: app => `Toujours autoriser pour ${app}`,
@@ -401,7 +408,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'Site web',
     blocked: 'Applis bloquées',
     blockedDesc:
-      'Hermes ne lit jamais de texte ni d’infos d’appli dans les gestionnaires de mots de passe ni dans les fenêtres de connexion et de sécurité de Windows. Un Appshot de celles-ci n’est que l’image. Ce réglage ne peut pas être modifié.',
+      'Hermes ne lit jamais de texte ni d’infos d’appli dans les gestionnaires de mots de passe ni dans les fenêtres de connexion, d’administrateur et de sécurité de Windows. Un Appshot de celles-ci n’est que l’image. Ce réglage ne peut pas être modifié.',
     learnMore: 'En savoir plus',
     learnMoreDesc: 'Comment Hermes lit une fenêtre et masque les secrets',
     learnRead:
@@ -463,9 +470,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'Приостановить анимацию',
     play: 'Запустить анимацию',
     mac: 'Текст окон на macOS появится позже.',
-    neverTitle: 'Hermes никогда не читает',
-    never: ['Поля паролей', 'Менеджеры паролей', 'Другие окна', 'Другие вкладки браузера'],
-    askFirst: 'Конфиденциальные приложения спрашивают заранее',
+    frontTitle: 'Только активное окно',
+    frontText:
+      'Hermes снимает только активное окно, в котором вы нажали клавиши. Другие окна, приложения и вкладки браузера никогда не попадают в снимок.',
+    neverTitle: 'Не читается даже в активном окне',
+    never: ['Поля паролей', 'Менеджеры паролей', 'Запросы входа и прав администратора'],
+    askFirst: 'Конфиденциальные приложения и сайты спрашивают заранее',
     askFirstText: 'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением.',
     shortcut: 'Сочетание клавиш',
     capture: 'Снимок',
@@ -489,7 +499,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: 'Текущий чат',
     new: 'Новый чат',
     timing: 'Автоматически выбирается последний чат, открытый за последние 60 секунд. Иначе создаётся новый черновик.',
-    sensitive: 'Конфиденциальные приложения',
+    sensitive: 'Конфиденциальные приложения и сайты',
     ask: 'Эти приложения и сайты спрашивают перед любым снимком, даже перед изображением. Включите «Разрешать всегда», чтобы приложение или сайт больше не спрашивали.',
     allow: 'Разрешать всегда',
     alwaysFor: app => `Разрешать всегда для ${app}`,
@@ -505,7 +515,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'Сайт',
     blocked: 'Заблокированные приложения',
     blockedDesc:
-      'Hermes никогда не читает текст и сведения из менеджеров паролей и окон входа и безопасности Windows. Appshot таких окон — только изображение. Это нельзя изменить.',
+      'Hermes никогда не читает текст и сведения из менеджеров паролей и окон входа, повышения прав и безопасности Windows. Appshot таких окон — только изображение. Это нельзя изменить.',
     learnMore: 'Подробнее',
     learnMoreDesc: 'Как Hermes читает окно и скрывает секреты',
     learnRead:
@@ -567,9 +577,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'アニメーションを一時停止',
     play: 'アニメーションを再生',
     mac: 'macOS のウィンドウテキストには後日対応します。',
-    neverTitle: 'Hermes が読み取らないもの',
-    never: ['パスワード欄', 'パスワードマネージャー', '他のウィンドウ', 'ブラウザーの他のタブ'],
-    askFirst: '機密アプリは事前に確認します',
+    frontTitle: '最前面のウィンドウのみ',
+    frontText:
+      'Hermes が撮影するのは、キーを押したときの最前面のウィンドウだけです。他のウィンドウ、アプリ、ブラウザーのタブは含まれません。',
+    neverTitle: '最前面でも読み取らないもの',
+    never: ['パスワード欄', 'パスワードマネージャー', 'サインインと管理者の確認画面'],
+    askFirst: '機密アプリとサイトは事前に確認します',
     askFirstText: 'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。',
     shortcut: 'ショートカット',
     capture: '撮影',
@@ -592,7 +605,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: '現在のチャット',
     new: '新規チャット',
     timing: '自動では過去60秒間に最後に使ったチャットを選びます。なければ新しい下書きを作成します。',
-    sensitive: '機密アプリ',
+    sensitive: '機密アプリとサイト',
     ask: 'これらのアプリと Web サイトでは、画像も含めて何かを撮影する前に確認します。「常に許可」をオンにすると、その項目では確認しません。',
     allow: '常に許可',
     alwaysFor: app => `${app} を常に許可`,
@@ -608,7 +621,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'Web サイト',
     blocked: 'ブロック対象のアプリ',
     blockedDesc:
-      'パスワードマネージャーと Windows のサインイン・セキュリティ画面からは、テキストもアプリ情報も読み取りません。これらの Appshot は画像のみです。この設定は変更できません。',
+      'パスワードマネージャーと Windows のサインイン・管理者確認・セキュリティ画面からは、テキストもアプリ情報も読み取りません。これらの Appshot は画像のみです。この設定は変更できません。',
     learnMore: '詳細',
     learnMoreDesc: 'Hermes がウィンドウを読み取り、機密情報を隠すしくみ',
     learnRead:
@@ -669,9 +682,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: '暂停动画',
     play: '播放动画',
     mac: 'macOS 窗口文本功能稍后推出。',
-    neverTitle: 'Hermes 从不读取',
-    never: ['密码字段', '密码管理器', '其他窗口', '浏览器的其他标签页'],
-    askFirst: '敏感应用会先询问',
+    frontTitle: '仅最前面的窗口',
+    frontText: 'Hermes 只截取你按下快捷键时最前面的那个窗口。其他窗口、应用和浏览器标签页都不会包含在内。',
+    neverTitle: '即使在最前面也不读取',
+    never: ['密码字段', '密码管理器', '登录和管理员提示'],
+    askFirst: '敏感应用和网站会先询问',
     askFirstText: '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。',
     shortcut: '快捷键',
     capture: '截取',
@@ -693,7 +708,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: '当前聊天',
     new: '新建聊天',
     timing: '自动选择过去 60 秒内最近使用的聊天，否则创建新草稿。',
-    sensitive: '敏感应用',
+    sensitive: '敏感应用和网站',
     ask: '这些应用和网站在截取任何内容之前都会先询问，包括图片。开启“始终允许”后，该项不再询问。',
     allow: '始终允许',
     alwaysFor: app => `始终允许 ${app}`,
@@ -709,7 +724,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: '网站',
     blocked: '已屏蔽的应用',
     blockedDesc:
-      'Hermes 从不读取密码管理器以及 Windows 登录和安全窗口中的文本或应用信息。对它们的 Appshot 只有图片。此设置无法更改。',
+      'Hermes 从不读取密码管理器以及 Windows 登录、管理员和安全窗口中的文本或应用信息。对它们的 Appshot 只有图片。此设置无法更改。',
     learnMore: '了解更多',
     learnMoreDesc: 'Hermes 如何读取窗口并隐藏机密',
     learnRead:
@@ -768,9 +783,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: '暫停動畫',
     play: '播放動畫',
     mac: 'macOS 視窗文字功能稍後推出。',
-    neverTitle: 'Hermes 從不讀取',
-    never: ['密碼欄位', '密碼管理工具', '其他視窗', '瀏覽器的其他分頁'],
-    askFirst: '敏感應用程式會先詢問',
+    frontTitle: '僅限最前方的視窗',
+    frontText: 'Hermes 只擷取你按下快速鍵時最前方的那個視窗。其他視窗、應用程式和瀏覽器分頁都不會包含在內。',
+    neverTitle: '即使在最前方也不讀取',
+    never: ['密碼欄位', '密碼管理工具', '登入和系統管理員提示'],
+    askFirst: '敏感應用程式和網站會先詢問',
     askFirstText: '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。',
     shortcut: '快速鍵',
     capture: '擷取',
@@ -792,7 +809,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: '目前的聊天',
     new: '新增聊天',
     timing: '自動選擇過去 60 秒內最近使用的聊天，否則建立新草稿。',
-    sensitive: '敏感應用程式',
+    sensitive: '敏感應用程式和網站',
     ask: '這些應用程式和網站在擷取任何內容前都會先詢問，包括圖片。開啟「一律允許」後，該項目就不再詢問。',
     allow: '一律允許',
     alwaysFor: app => `一律允許 ${app}`,
@@ -808,7 +825,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: '網站',
     blocked: '已封鎖的應用程式',
     blockedDesc:
-      'Hermes 從不讀取密碼管理工具以及 Windows 登入和安全性視窗中的文字或應用程式資訊。對它們的 Appshot 只有圖片。此設定無法變更。',
+      'Hermes 從不讀取密碼管理工具以及 Windows 登入、系統管理員和安全性視窗中的文字或應用程式資訊。對它們的 Appshot 只有圖片。此設定無法變更。',
     learnMore: '深入了解',
     learnMoreDesc: 'Hermes 如何讀取視窗並隱藏機密',
     learnRead:
@@ -867,9 +884,12 @@ const COPY: Record<BundledLocale, typeof en> = {
     pause: 'إيقاف الحركة مؤقتًا',
     play: 'تشغيل الحركة',
     mac: 'سيتوفر نص النوافذ على macOS لاحقًا.',
-    neverTitle: 'لا يقرأ Hermes أبدًا',
-    never: ['حقول كلمات المرور', 'مديري كلمات المرور', 'النوافذ الأخرى', 'علامات تبويب المتصفح الأخرى'],
-    askFirst: 'التطبيقات الحساسة تسأل أولًا',
+    frontTitle: 'النافذة الأمامية فقط',
+    frontText:
+      'يلتقط Hermes النافذة الأمامية التي ضغطت فيها المفاتيح فقط. لا تُضمَّن أبدًا النوافذ الأخرى أو التطبيقات الأخرى أو علامات تبويب المتصفح.',
+    neverTitle: 'لا يُقرأ أبدًا، حتى في المقدمة',
+    never: ['حقول كلمات المرور', 'مديري كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول'],
+    askFirst: 'التطبيقات والمواقع الحساسة تسأل أولًا',
     askFirstText: 'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة.',
     shortcut: 'الاختصار',
     capture: 'الالتقاط',
@@ -892,7 +912,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     current: 'المحادثة الحالية',
     new: 'محادثة جديدة',
     timing: 'يختار الوضع التلقائي آخر محادثة استخدمتها خلال 60 ثانية، وإلا ينشئ مسودة جديدة.',
-    sensitive: 'تطبيقات حساسة',
+    sensitive: 'تطبيقات ومواقع حساسة',
     ask: 'تسأل هذه التطبيقات والمواقع قبل التقاط أي شيء، حتى الصورة. فعّل «السماح دائمًا» ليتوقف أحدها عن السؤال.',
     allow: 'السماح دائمًا',
     alwaysFor: app => `السماح دائمًا لـ ${app}`,
@@ -908,7 +928,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     website: 'موقع ويب',
     blocked: 'التطبيقات المحظورة',
     blockedDesc:
-      'لا يقرأ Hermes أبدًا النص أو معلومات التطبيق من مديري كلمات المرور أو نوافذ تسجيل الدخول والأمان في Windows. يكون Appshot لها صورة فقط. لا يمكن تغيير ذلك.',
+      'لا يقرأ Hermes أبدًا النص أو معلومات التطبيق من مديري كلمات المرور أو نوافذ تسجيل الدخول والمسؤول والأمان في Windows. يكون Appshot لها صورة فقط. لا يمكن تغيير ذلك.',
     learnMore: 'معرفة المزيد',
     learnMoreDesc: 'كيف يقرأ Hermes النافذة ويخفي الأسرار',
     learnRead:

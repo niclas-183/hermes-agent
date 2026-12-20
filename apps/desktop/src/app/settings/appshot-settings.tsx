@@ -215,6 +215,7 @@ export function AppshotLimits() {
 
   return (
     <>
+      <ListRow description={c.frontText} title={c.frontTitle} />
       <ListRow
         below={
           <ul aria-label={c.neverTitle} className="mt-2 flex flex-wrap gap-1.5">

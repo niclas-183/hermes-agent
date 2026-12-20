@@ -261,7 +261,9 @@ describe('ScreenshotSettings', () => {
         c.destination,
         c.sensitive,
         c.blocked,
+        c.frontTitle,
         c.neverTitle,
+        c.askFirst,
         c.learnMore
       ]) {
         expect(screen.queryByText(hidden)).toBeNull()
@@ -320,6 +322,20 @@ describe('Appshots page', () => {
     expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ level: 'full' })
     expect(parts()).toEqual([c.parts.image, c.parts.info, c.parts.text, c.parts.links])
     expect(screen.getByText(c.summary.full)).toBeTruthy()
+  })
+
+  it('promises the window in front, what is never read even there, and who asks first', async () => {
+    await renderWindows()
+
+    expect(screen.getByText(c.frontTitle)).toBeTruthy()
+    expect(screen.getByText(c.frontText)).toBeTruthy()
+    expect(
+      within(screen.getByRole('list', { name: c.neverTitle }))
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+    ).toEqual([...c.never])
+    expect(screen.getByText(c.askFirst)).toBeTruthy()
+    expect(screen.getByText(c.askFirstText)).toBeTruthy()
   })
 
   it('lets the explainer animation be paused and resumed', async () => {
