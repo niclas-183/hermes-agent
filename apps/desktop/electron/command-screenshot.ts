@@ -5,11 +5,12 @@ import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences 
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { confirmAppshot } from './appshot-consent'
-import { approveAppshot, changeOptions, readOptions, verifyForeground } from './appshot-policy'
+import { approveAppshot, changeOptions, readOptions, savedOptions, verifyForeground } from './appshot-policy'
 import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
 import {
   extractWindowText,
+  readSiteUrl,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
   WINDOW_TEXT_DENIED_NAMES,
@@ -104,14 +105,20 @@ export function installCommandScreenshot({
     return verify(resolveCommandScreenshotMonitorPath(app.getAppPath(), 'win32'), target)
   }
 
+  // The URL goes straight to the site matcher in approveAppshot and no further.
+  function probeSite(target: ScreenshotWindow) {
+    return readSiteUrl({ target, helperPath: textHelperPath })
+  }
+
   async function prepare(target: ScreenshotWindow, owner: number, request: string) {
     const { signal } = lifetime
-    const decision = await approveAppshot(target, options, () => confirm(rendererUrl, preload, target.bounds!,
-      { app: target.process!, level: options.level }, signal), checkTarget)
+    // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
+    const { decision, entry } = await approveAppshot(target, options, app => confirm(rendererUrl, preload,
+      target.bounds!, { app, level: options.level }, signal), checkTarget, probeSite)
     if (signal.aborted || !recipients.has(owner)) {return 'cancelled' as const}
     if (decision === 'cancelled' || decision === 'unavailable') {return decision}
-    if (decision === 'always') {
-      const next = changeOptions(options, { allow: target.process })
+    if (decision === 'always' && entry) {
+      const next = changeOptions(options, { allow: entry })
       save({ enabled, chord, ...next })
       options = next
       publish()
@@ -145,7 +152,7 @@ export function installCommandScreenshot({
 
   const save = (next: { enabled: boolean; chord: ScreenshotChord } & AppshotOptions) => {
     mkdirSync(path.dirname(configPath), { recursive: true })
-    writeFileSync(`${configPath}.tmp`, JSON.stringify(next), { mode: 0o600 })
+    writeFileSync(`${configPath}.tmp`, JSON.stringify(savedOptions(next)), { mode: 0o600 })
     renameSync(`${configPath}.tmp`, configPath)
   }
 

@@ -109,6 +109,9 @@ internal static class CommandScreenshotTextTest
         Expect("missing url", Url(null), "omitted");
         Expect("long url", Url("a" + new string('b', 2047)), "a" + new string('b', 2047));
         Expect("too long url", Url(new string('b', 2049)), "omitted");
+        Expect("site probe: only the url", CommandScreenshotText.Site("web.whatsapp.com/"),
+            "{\"status\":\"site\",\"url\":\"web.whatsapp.com/\"}");
+        Expect("site probe: no address bar", CommandScreenshotText.Site(null), "{\"status\":\"site\"}");
 
         WindowContext context = new WindowContext("helium.exe", "Helium", "YouTube \u2013 Helium");
         WindowTextCollector empty = new WindowTextCollector(10);

@@ -18,6 +18,7 @@ const electron = vi.hoisted(() => ({
   onCapture: null as null | ((capture: CommandScreenshotCapture) => void),
   getSources: vi.fn(),
   extractWindowText: vi.fn<(options: { windowId: number }) => Promise<WindowTextResult>>(),
+  readSiteUrl: vi.fn<(options: { target: { windowId: number } }) => Promise<string | null>>(),
   view: {
     mainFrame: {},
     session: { setDisplayMediaRequestHandler: vi.fn() },
@@ -69,7 +70,8 @@ vi.mock('./command-screenshot-monitor', () => ({
 // The per-gesture text helper is a process boundary too; the test decides when it answers.
 vi.mock('./command-screenshot-text', async importOriginal => ({
   ...(await importOriginal<typeof TextModule>()),
-  extractWindowText: electron.extractWindowText
+  extractWindowText: electron.extractWindowText,
+  readSiteUrl: electron.readSiteUrl
 }))
 
 import { installCommandScreenshot } from './command-screenshot'
@@ -101,6 +103,7 @@ afterEach(() => {
   electron.onCapture = null
   electron.window = null
   electron.extractWindowText.mockReset()
+  electron.readSiteUrl.mockReset()
   vi.clearAllMocks()
 })
 
@@ -179,6 +182,55 @@ describe('Windows screenshot gesture', () => {
     expect(await invoke('capture', event, gesture(sender, 'teams.exe'))).toMatchObject({ reason: 'cancelled' })
     expect(electron.getSources).toHaveBeenCalledTimes(2)
   })
+  it.each(['image', 'info', 'full'])(
+    'asks for a sensitive site in a browser by the site alone and remembers it on always (%s)',
+    async level => {
+      const url = 'https://web.whatsapp.com/?thread=secret-thread'
+      installOnWindows({ enabled: true, chord: 'alt', level, sensitive: ['signal.exe'] })
+      primeImageCapture()
+      electron.extractWindowText.mockResolvedValue({ status: 'unavailable', reason: 'timeout' })
+      electron.readSiteUrl.mockResolvedValue(url)
+      const { event, sender } = subscribe()
+      confirm.mockResolvedValueOnce('always')
+
+      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual({ ok: true, png })
+      expect(electron.readSiteUrl).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ target: expect.objectContaining({ windowId: 42, process: 'chrome.exe' }) })
+      )
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', identity.bounds, { app: 'web.whatsapp.com', level }, expect.anything())
+      const saved = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
+      // The list saved before sites existed gained them once; the site, not the browser, is allowed.
+      expect(JSON.parse(saved)).toMatchObject({ sensitiveVersion: 2, allowed: ['web.whatsapp.com'] })
+      expect(JSON.parse(saved).sensitive).toEqual(expect.arrayContaining(['signal.exe', 'web.whatsapp.com']))
+
+      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual({ ok: true, png })
+      expect(confirm).toHaveBeenCalledOnce()
+      // Nothing else asks for a plain app, and nothing probes it.
+      expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: true, png })
+      expect(electron.readSiteUrl).toHaveBeenCalledTimes(2)
+
+      const status = await invoke('settings:get', event)
+      for (const leak of [saved, JSON.stringify(status), JSON.stringify(confirm.mock.calls), log.mock.calls.flat().join('\n')]) {
+        expect(leak).not.toContain('secret-thread')
+        expect(leak).not.toContain(url)
+      }
+    }
+  )
+
+  it('falls back to the process rules when the site probe finds nothing', async () => {
+    installOnWindows()
+    primeImageCapture()
+    electron.readSiteUrl.mockResolvedValue(null)
+    const { event, sender } = subscribe()
+
+    expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: true, png })
+    expect(electron.readSiteUrl).toHaveBeenCalledOnce()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'cancelled' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', identity.bounds, { app: 'signal.exe', level: 'image' }, expect.anything())
+    expect(electron.readSiteUrl).toHaveBeenCalledOnce()
+  })
+
   it('captures only the gesture window, without rendering a thumbnail of any window', async () => {
     const selected = { id: 'window:42:0' }
     const replies: (Streams | null)[] = []

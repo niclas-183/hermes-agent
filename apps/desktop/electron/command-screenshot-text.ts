@@ -372,31 +372,50 @@ export interface ExtractWindowTextOptions {
 // The helper gets the whole budget but this margin, so it can report a partial read before the kill.
 const HELPER_MARGIN_MS = 500
 
+type HelperSpawn = NonNullable<ExtractWindowTextOptions['spawn']>
+type HelperOutput = { stdout: string } | { failed: 'timeout' | 'helper-error' }
+
+// The window and the checks every helper run makes before it touches the window: the gesture's
+// exact window (`--identity`) and both deny lists.
+const helperArgs = (
+  windowId: number,
+  level: string | undefined,
+  target: ScreenshotWindow | undefined,
+  timeoutMs: number,
+  extra: string[] = []
+) => [
+  '--dump-text',
+  String(windowId),
+  ...(level ? ['--level', level] : []),
+  ...(target ? ['--identity', `${target.pid},${target.ownerPid},${target.process}`] : []),
+  ...extra,
+  '--timeout-ms',
+  String(Math.max(100, timeoutMs - HELPER_MARGIN_MS)),
+  '--deny',
+  WINDOW_TEXT_DENIED_PROCESSES.join(','),
+  '--deny-names',
+  WINDOW_TEXT_DENIED_NAME_RULES.join(',')
+]
+
 /**
- * Run the per-gesture helper once. Never rejects: a spawn failure, oversized
- * or malformed output, or a helper still running at `timeoutMs` (killed)
- * resolves unavailable. The helper subtracts its own startup from its budget,
- * so it reports (partial) before this kill.
+ * Run the helper once and collect its stdout. Never rejects: a spawn failure, output past `limit`
+ * bytes or a helper still running at `timeoutMs` (killed) is a failure.
  */
-export function extractWindowText({
-  target,
-  level,
-  windowId,
-  helperPath,
-  spawn = nodeSpawn,
-  timeoutMs = 2000,
-  maxChars = SCREENSHOT_TEXT_MAX_CHARS
-}: ExtractWindowTextOptions): Promise<WindowTextResult> {
-  return new Promise(resolveResult => {
-    // Every char may be a six-byte \uXXXX escape.
-    const limit = maxChars * 6 + (level === 'full' ? 512 : 64) * 1024
+function runHelper(
+  spawn: HelperSpawn,
+  helperPath: string,
+  args: string[],
+  limit: number,
+  timeoutMs: number
+): Promise<HelperOutput> {
+  return new Promise(resolveOutput => {
     const chunks: Buffer[] = []
     let size = 0
     let settled = false
     let child: TextHelperChild | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    const finish = (result: WindowTextResult, kill = false) => {
+    const finish = (output: HelperOutput, kill = false) => {
       if (settled) {
         return
       }
@@ -408,53 +427,99 @@ export function extractWindowText({
         child?.kill()
       }
 
-      resolveResult(result)
+      resolveOutput(output)
     }
-
-    const args = [
-      '--dump-text',
-      String(windowId),
-      ...(level ? ['--level', level] : []),
-      ...(target ? ['--identity', `${target.pid},${target.ownerPid},${target.process}`] : []),
-      '--max-chars',
-      String(maxChars),
-      '--timeout-ms',
-      String(Math.max(100, timeoutMs - HELPER_MARGIN_MS)),
-      '--deny',
-      WINDOW_TEXT_DENIED_PROCESSES.join(','),
-      '--deny-names',
-      WINDOW_TEXT_DENIED_NAME_RULES.join(',')
-    ]
 
     try {
       child = spawn(helperPath, args, { stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true })
     } catch {
-      finish(unavailable('helper-error'))
+      finish({ failed: 'helper-error' })
 
       return
     }
 
-    timer = setTimeout(() => finish(unavailable('timeout'), true), timeoutMs)
+    timer = setTimeout(() => finish({ failed: 'timeout' }, true), timeoutMs)
     timer.unref?.()
-    child.on('error', () => finish(unavailable('helper-error'), true))
+    child.on('error', () => finish({ failed: 'helper-error' }, true))
     child.stdout?.on('data', (chunk: Buffer | string) => {
       const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
       size += buffer.length
 
       if (size > limit) {
-        finish(unavailable('helper-error'), true)
+        finish({ failed: 'helper-error' }, true)
 
         return
       }
 
       chunks.push(buffer)
     })
-    child.once('close', () => finish(parseWindowTextResult(Buffer.concat(chunks).toString('utf8'))))
+    child.once('close', () => finish({ stdout: Buffer.concat(chunks).toString('utf8') }))
 
     if (!child.stdout) {
-      finish(unavailable('helper-error'), true)
+      finish({ failed: 'helper-error' }, true)
     }
   })
+}
+
+/**
+ * Run the per-gesture helper once. Never rejects: a spawn failure, oversized
+ * or malformed output, or a helper still running at `timeoutMs` (killed)
+ * resolves unavailable. The helper subtracts its own startup from its budget,
+ * so it reports (partial) before this kill.
+ */
+export async function extractWindowText({
+  target,
+  level,
+  windowId,
+  helperPath,
+  spawn = nodeSpawn,
+  timeoutMs = 2000,
+  maxChars = SCREENSHOT_TEXT_MAX_CHARS
+}: ExtractWindowTextOptions): Promise<WindowTextResult> {
+  const args = helperArgs(windowId, level, target, timeoutMs, ['--max-chars', String(maxChars)])
+  // Every char may be a six-byte \uXXXX escape.
+  const output = await runHelper(spawn, helperPath, args, maxChars * 6 + (level === 'full' ? 512 : 64) * 1024, timeoutMs)
+
+  return 'failed' in output ? unavailable(output.failed) : parseWindowTextResult(output.stdout)
+}
+
+/** Long enough for the helper's start and one address-bar read; a hung browser only costs this. */
+const SITE_PROBE_TIMEOUT_MS = 1500
+
+export interface ReadSiteUrlOptions {
+  target: ScreenshotWindow
+  helperPath: string
+  spawn?: HelperSpawn
+  timeoutMs?: number
+}
+
+/**
+ * The gesture window's address bar, before the consent question (`--level site`): the helper runs
+ * the same identity and deny checks as a text read, then reads only the address bar. No title,
+ * tree walk or text. Null when there is no URL, the window is denied or unavailable, or the helper
+ * fails or times out. The caller only matches it against site entries and drops it: never log,
+ * store or forward it.
+ */
+export async function readSiteUrl({
+  target,
+  helperPath,
+  spawn = nodeSpawn,
+  timeoutMs = SITE_PROBE_TIMEOUT_MS
+}: ReadSiteUrlOptions): Promise<string | null> {
+  const output = await runHelper(spawn, helperPath, helperArgs(target.windowId, 'site', target, timeoutMs), 64 * 1024, timeoutMs)
+
+  if ('failed' in output) {
+    return null
+  }
+
+  try {
+    // Any JSON value: a number or string has no status either.
+    const message = JSON.parse(output.stdout.trim()) as Record<string, unknown> | null
+
+    return message?.status === 'site' ? (urlFor(message.url) ?? null) : null
+  } catch {
+    return null
+  }
 }
 
 /**

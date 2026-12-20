@@ -1,6 +1,6 @@
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { approveAppshot, changeOptions, readOptions } from './appshot-policy'
+import { approveAppshot, changeOptions, matchSite, readOptions, savedOptions } from './appshot-policy'
 
 const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0, y: 0, width: 900, height: 600 }
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
@@ -25,13 +25,14 @@ it.each(['image', 'info', 'full'] as const)(
       .mockResolvedValueOnce('always')
       .mockResolvedValueOnce('once')
     const verify = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    const approve = () => approveAppshot(fixture, options, confirm, verify)
+    const approve = async () => (await approveAppshot(fixture, options, confirm, verify)).decision
     expect(await approve()).toBe('cancelled')
     expect(verify).not.toHaveBeenCalled()
     expect(await approve()).toBe('unavailable')
     expect(verify).toHaveBeenCalledWith(fixture)
     expect(await approve()).toBe('once')
     expect(confirm).toHaveBeenCalledTimes(3)
+    expect(confirm).toHaveBeenCalledWith('signal.exe')
   }
 )
 
@@ -39,15 +40,191 @@ it('fails closed without a resolved owner; exceptions are per executable, remova
   const confirm = vi.fn().mockResolvedValue('cancel')
   const verify = vi.fn().mockResolvedValue(true)
   const defaults = readOptions()
+  const decision = async (...args: Parameters<typeof approveAppshot>) => (await approveAppshot(...args)).decision
   for (const process of [undefined, 'applicationframehost.exe']) {
-    expect(await approveAppshot({ ...fixture, process }, defaults, confirm, verify)).toBe('unavailable')
+    expect(await decision({ ...fixture, process }, defaults, confirm, verify)).toBe('unavailable')
   }
   const allow = changeOptions(defaults, { allow: 'signal.exe' })
-  expect(await approveAppshot(fixture, allow, confirm, verify)).toBe('once')
+  expect(await decision(fixture, allow, confirm, verify)).toBe('once')
   expect(confirm).not.toHaveBeenCalled()
-  expect(await approveAppshot({ ...fixture, process: 'olk.exe' }, allow, confirm, verify)).toBe('cancelled')
+  expect(await decision({ ...fixture, process: 'olk.exe' }, allow, confirm, verify)).toBe('cancelled')
   const reset = changeOptions(allow, { reset: true })
-  expect(await approveAppshot(fixture, reset, confirm, verify)).toBe('cancelled')
+  expect(await decision(fixture, reset, confirm, verify)).toBe('cancelled')
   expect(changeOptions(allow, { remove: 'signal.exe' }).allowed).toEqual([])
   expect(changeOptions(reset, { add: 'PRIVATE.EXE' }).sensitive).toContain('private.exe')
+})
+
+describe('matchSite', () => {
+  const defaults = readOptions().sensitive
+
+  it.each([
+    ['web.whatsapp.com/', 'web.whatsapp.com'],
+    ['https://web.whatsapp.com/', 'web.whatsapp.com'],
+    ['WEB.WhatsApp.com', 'web.whatsapp.com'],
+    ['web.whatsapp.com.', 'web.whatsapp.com'],
+    ['http://web.telegram.org/k/#@chat', 'web.telegram.org'],
+    ['discord.com/channels/123/456', 'discord.com/channels'],
+    ['https://discord.com/app', 'discord.com/app'],
+    ['mail.proton.me/u/0/inbox', 'mail.proton.me'],
+    ['proton.me/mail/', 'proton.me/mail'],
+    ['outlook.office.com/mail/inbox?x=1', 'outlook.office.com'],
+    ['https://someone@mail.google.com/mail/u/0', 'mail.google.com']
+  ])('matches %j as %s', (url, entry) => {
+    expect(matchSite(url, defaults)).toBe(entry)
+  })
+
+  it.each([
+    'discord.com/',
+    'discord.com',
+    'discord.com/application',
+    'evil-web.whatsapp.com.example',
+    'web.whatsapp.com.evil.com',
+    'whatsapp.com',
+    'my.web.whatsapp.com',
+    'proton.me/pass',
+    'proton.me',
+    'https://web.whatsapp.com@evil.example/',
+    'file:///C:/web.whatsapp.com',
+    'chrome://settings',
+    'web.whatsapp.com:bad',
+    'search for web.whatsapp.com'
+  ])('does not match %j', url => {
+    expect(matchSite(url, defaults)).toBeNull()
+  })
+
+  it('matches only entries still on the list', () => {
+    expect(matchSite('web.whatsapp.com', ['signal.exe'])).toBeNull()
+    expect(matchSite('example.com/notes/1', ['example.com/notes'])).toBe('example.com/notes')
+  })
+})
+
+describe('sensitive sites', () => {
+  const browser = { ...fixture, process: 'chrome.exe' }
+
+  it('asks by the matched site, never with the URL, and keys allow by the site', async () => {
+    const url = 'https://web.whatsapp.com/?chat=secret-thread'
+    const probe = vi.fn().mockResolvedValue(url)
+    const confirm = vi.fn().mockResolvedValue('always')
+    const verify = vi.fn().mockResolvedValue(true)
+    const options = readOptions()
+
+    expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
+      decision: 'always',
+      entry: 'web.whatsapp.com'
+    })
+    expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('web.whatsapp.com')
+    expect(JSON.stringify(confirm.mock.calls)).not.toContain('secret-thread')
+
+    // Always allow for the site stops the question for it, and only for it.
+    const allowed = changeOptions(options, { allow: 'web.whatsapp.com' })
+    confirm.mockClear()
+    expect((await approveAppshot(browser, allowed, confirm, verify, probe)).decision).toBe('once')
+    expect(confirm).not.toHaveBeenCalled()
+    probe.mockResolvedValueOnce('mail.google.com/mail/u/0/')
+    confirm.mockResolvedValueOnce('cancel')
+    expect(await approveAppshot(browser, allowed, confirm, verify, probe)).toEqual({
+      decision: 'cancelled',
+      entry: 'mail.google.com'
+    })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('mail.google.com')
+  })
+
+  it('falls back to the process rules when the probe finds nothing, fails or times out', async () => {
+    const verify = vi.fn().mockResolvedValue(true)
+    const confirm = vi.fn().mockResolvedValue('cancel')
+    // A browser the user marked sensitive by its process still asks by its process.
+    const options = changeOptions(readOptions(), { add: 'chrome.exe' })
+    for (const probe of [vi.fn().mockResolvedValue(null), vi.fn().mockResolvedValue('example.com/news')]) {
+      expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
+        decision: 'cancelled',
+        entry: 'chrome.exe'
+      })
+      expect(probe).toHaveBeenCalledOnce()
+    }
+    expect(confirm.mock.calls).toEqual([['chrome.exe'], ['chrome.exe']])
+    const quiet = vi.fn()
+    expect(await approveAppshot(browser, readOptions(), quiet, verify, vi.fn().mockResolvedValue(null))).toEqual({
+      decision: 'once',
+      entry: null
+    })
+    expect(quiet).not.toHaveBeenCalled()
+  })
+
+  it('probes only a known browser, and only while a site still asks', async () => {
+    const verify = vi.fn().mockResolvedValue(true)
+    const confirm = vi.fn().mockResolvedValue('once')
+    const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
+    const options = readOptions()
+
+    for (const process of ['notepad.exe', 'signal.exe', 'code.exe']) {
+      await approveAppshot({ ...fixture, process }, options, confirm, verify, probe)
+    }
+    expect(probe).not.toHaveBeenCalled()
+    // Signal asks by its process, as before.
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('signal.exe')
+    confirm.mockClear()
+
+    const sites = options.sensitive.filter(item => !item.endsWith('.exe'))
+    const allAllowed = sites.reduce((next, site) => changeOptions(next, { allow: site }), options)
+    expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null })
+    const removed = sites.reduce((next, site) => changeOptions(next, { remove: site }), options)
+    await approveAppshot({ ...fixture, process: 'msedge.exe' }, removed, confirm, verify, probe)
+    expect(probe).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('sensitive list', () => {
+  it('accepts an exe name or a site entry and rejects anything else', () => {
+    const options = readOptions()
+    for (const [input, stored] of [
+      ['Notes.EXE', 'notes.exe'],
+      ['Mail.Example.com', 'mail.example.com'],
+      ['example.com/inbox', 'example.com/inbox'],
+      ['xn--bcher-kva.example', 'xn--bcher-kva.example']
+    ]) {
+      expect(changeOptions(options, { add: input }).sensitive).toContain(stored)
+    }
+    for (const input of [
+      'https://mail.example.com',
+      'mail.example.com/',
+      'example.com/a/b',
+      'example',
+      '192.168.0.1',
+      '-bad.example.com',
+      'mail.example.com?x=1',
+      'mail example.com',
+      `${'a'.repeat(250)}.example.com`,
+      42
+    ]) {
+      expect(() => changeOptions(options, { add: input })).toThrow()
+    }
+    expect(changeOptions(options, { remove: 'web.whatsapp.com' }).sensitive).not.toContain('web.whatsapp.com')
+    expect(changeOptions(changeOptions(options, { remove: 'proton.me/mail' }), { reset: true }).sensitive).toContain(
+      'proton.me/mail'
+    )
+  })
+
+  it('adds the default sites once to a list saved before sites existed, and never drops an entry', () => {
+    const defaultSites = readOptions().sensitive.filter(item => !item.endsWith('.exe'))
+    expect(defaultSites).toEqual(expect.arrayContaining(['web.whatsapp.com', 'discord.com/channels', 'proton.me/mail']))
+
+    const before = { level: 'info', sensitive: ['signal.exe', 'mytool.exe'], allowed: ['mytool.exe'] }
+    const migrated = readOptions(before)
+    expect(migrated.sensitive).toEqual(['signal.exe', 'mytool.exe', ...defaultSites])
+    expect(migrated.allowed).toEqual(['mytool.exe'])
+
+    // Saved with the version, a removed site stays removed.
+    const removed = changeOptions(migrated, { remove: 'web.whatsapp.com' })
+    const saved = JSON.parse(JSON.stringify(savedOptions(removed)))
+    expect(readOptions(saved).sensitive).toEqual(removed.sensitive)
+    // An older app's save drops the version: the sites come back rather than going missing.
+    expect(readOptions({ ...saved, sensitiveVersion: undefined }).sensitive).toContain('web.whatsapp.com')
+
+    // A full old list keeps every entry and still gains the sites.
+    const full = Array.from({ length: 128 }, (_, i) => `app${i}.exe`)
+    expect(readOptions({ sensitive: full }).sensitive).toEqual([...full, ...defaultSites])
+    expect(readOptions({ ...savedOptions(readOptions({ sensitive: full })) }).sensitive).toHaveLength(128 + defaultSites.length)
+  })
 })

@@ -11,6 +11,7 @@ import {
   isWindowNameDenied,
   isWindowTextDenied,
   parseWindowTextResult,
+  readSiteUrl,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
   WINDOW_TEXT_DENIED_NAME_RULES,
@@ -417,6 +418,72 @@ describe('extractWindowText', () => {
     const pending = extractWindowText({ windowId: 1, helperPath: 'text.exe', spawn })
     child.emit('close', 2)
     await expect(pending).resolves.toEqual({ status: 'unavailable', reason: 'helper-error' })
+  })
+})
+
+describe('readSiteUrl', () => {
+  const target = { windowId: 0x1a2b, width: 800, height: 600, pid: 7, ownerPid: 7, process: 'chrome.exe' }
+
+  it('asks the helper for the address bar only, after the same identity and deny checks', async () => {
+    const { child, spawn } = helper()
+    const pending = readSiteUrl({ target, helperPath: 'C:\\Hermes\\text.exe', spawn })
+    child.stdout.write(line({ status: 'site', url: 'web.whatsapp.com/' }))
+    child.emit('close', 0)
+
+    await expect(pending).resolves.toBe('web.whatsapp.com/')
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(
+      'C:\\Hermes\\text.exe',
+      [
+        '--dump-text',
+        '6699',
+        '--level',
+        'site',
+        '--identity',
+        '7,7,chrome.exe',
+        '--timeout-ms',
+        '1000',
+        '--deny',
+        WINDOW_TEXT_DENIED_PROCESSES.join(','),
+        '--deny-names',
+        WINDOW_TEXT_DENIED_NAME_RULES.join(',')
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true }
+    )
+  })
+
+  it.each([
+    ['no address bar', line({ status: 'site' })],
+    ['a denied window', line({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' })],
+    ['an unavailable window', line({ status: 'unavailable', reason: 'elevated' })],
+    ['a text read instead', line(ok)],
+    ['a typed search', line({ status: 'site', url: 'what is web.whatsapp.com' })],
+    ['malformed output', '{"status":"site","url":'],
+    ['no output', '']
+  ])('finds no URL for %s', async (_name, output) => {
+    const { child, spawn } = helper()
+    const pending = readSiteUrl({ target, helperPath: 'text.exe', spawn })
+    child.stdout.write(output)
+    child.emit('close', 0)
+
+    await expect(pending).resolves.toBeNull()
+  })
+
+  it('finds no URL when the helper cannot start or is killed at its short deadline', async () => {
+    const throwing = vi.fn(() => {
+      throw new Error('EACCES')
+    })
+    await expect(readSiteUrl({ target, helperPath: 'text.exe', spawn: throwing })).resolves.toBeNull()
+
+    vi.useFakeTimers()
+    const { child, spawn } = helper()
+    const pending = readSiteUrl({ target, helperPath: 'text.exe', spawn })
+    await vi.advanceTimersByTimeAsync(1500)
+
+    await expect(pending).resolves.toBeNull()
+    expect(child.kill).toHaveBeenCalledOnce()
+    child.stdout.write(line({ status: 'site', url: 'web.whatsapp.com/' }))
+    child.emit('close', null)
+    await expect(pending).resolves.toBeNull()
   })
 })
 

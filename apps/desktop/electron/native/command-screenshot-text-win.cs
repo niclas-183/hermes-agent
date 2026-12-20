@@ -2,9 +2,11 @@
 // screenshot gesture, only when the user opted in to window text: it reads the
 // text one window exposes through UI Automation and prints ONE JSON line,
 // with the window's context: process, app name, title and, for a browser, the
-// address bar's value. Passive and read-only: no window, no focus change, no
-// scrolling, no input, and no pattern that acts. It only reads Current
-// properties, TextPattern.DocumentRange.GetText and ValuePattern.Current.Value.
+// address bar's value. With --level site (a browser, before the sensitive-site
+// question, at every level) it prints only the address bar's value. Passive
+// and read-only: no window, no focus change, no scrolling, no input, and no
+// pattern that acts. It only reads Current properties,
+// TextPattern.DocumentRange.GetText and ValuePattern.Current.Value.
 // A UIA call into a hung app cannot be cancelled in-process, so this runs in
 // its own short-lived process that Hermes kills past its deadline, never in
 // the resident Raw Input monitor. Built together with window-identity-win.cs.
@@ -483,8 +485,38 @@ internal static class CommandScreenshotText
         }
     }
 
+    // --level site: only the address bar's value, so Hermes can tell a
+    // sensitive site before it asks. No title, no tree walk, no text; no "url"
+    // when the window has no address bar or it could not be read in time.
+    private static string SiteUrl(IntPtr window, string windowClass, long left)
+    {
+        if (windowClass != ChromiumWindowClass && windowClass != FirefoxWindowClass) return Site(null);
+        string[] url = new string[1];
+        Thread worker = new Thread(delegate()
+        {
+            try
+            {
+                AutomationElement bar = AddressBar(AutomationElement.FromHandle(window), windowClass);
+                if (bar != null && !bar.Current.IsPassword) url[0] = AddressValue(bar);
+            }
+            catch (Exception)
+            {
+                // ElementNotAvailableException, COMException, a dead target: no URL.
+            }
+        });
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.IsBackground = true;
+        worker.Start();
+        return Site(worker.Join((int)Math.Max(0, left)) ? url[0] : null);
+    }
+
+    internal static string Site(string url)
+    {
+        return "{\"status\":\"site\"" + (url == null ? "" : ",\"url\":" + Quote(url)) + "}";
+    }
+
     private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny, HashSet<string> denyNames,
-        bool infoOnly, string[] identity)
+        bool infoOnly, bool siteOnly, string[] identity)
     {
         Stopwatch clock = Stopwatch.StartNew();
         long budget = timeoutMs - SinceStart();
@@ -504,12 +536,14 @@ internal static class CommandScreenshotText
         string title = Title(window);
         by = Denial(owner, title, deny, denyNames);
         if (by != null) return Denied(owner, by);
-        WindowContext context = new WindowContext(owner.Process, owner.App, title);
+        // A site probe reports no context: the title only ever served the deny check.
+        WindowContext context = siteOnly ? null : new WindowContext(owner.Process, owner.App, title);
         // A UWP app that is suspended or minimised: identified by name only, and its text is not read.
         if (owner.Process == WindowIdentity.FrameHostProcess) return Unavailable("frame-host", context);
         if (!WindowIdentity.SelfElevated() && owner.Elevated != false) return Unavailable("elevated", context);
 
         string windowClass = WindowIdentity.ClassName(window);
+        if (siteOnly) return SiteUrl(window, windowClass, budget - clock.ElapsedMilliseconds);
         WindowTextCollector collector = new WindowTextCollector(maxChars);
         WindowTextWalker walker = new WindowTextWalker(collector, clock, budget);
         Thread worker = new Thread(delegate() { Extract(window, windowClass, context, collector, walker, infoOnly); });
@@ -525,8 +559,8 @@ internal static class CommandScreenshotText
     {
         Console.Error.WriteLine(message);
         Console.Error.WriteLine(
-            "Usage: command-screenshot-text.exe --dump-text <hwnd> [--max-chars N] [--timeout-ms N] [--deny a.exe,b.exe]" +
-            " [--deny-names \"Name One,Name Two\"]");
+            "Usage: command-screenshot-text.exe --dump-text <hwnd> [--level site|info|full] [--identity pid,ownerPid,exe]" +
+            " [--max-chars N] [--timeout-ms N] [--deny a.exe,b.exe] [--deny-names \"Name One,Name Two\"]");
         return 2;
     }
 
@@ -537,6 +571,7 @@ internal static class CommandScreenshotText
         long window = 0;
         bool hasWindow = false;
         bool infoOnly = false;
+        bool siteOnly = false;
         string[] identity = null;
         int maxChars = 200000;
         int timeoutMs = 1500;
@@ -549,8 +584,9 @@ internal static class CommandScreenshotText
             switch (args[i])
             {
                 case "--level":
-                    if (value != "info" && value != "full") return Usage("Bad context level");
+                    if (value != "site" && value != "info" && value != "full") return Usage("Bad context level");
                     infoOnly = value == "info";
+                    siteOnly = value == "site";
                     break;
                 case "--identity":
                     identity = value.Split(',');
@@ -580,7 +616,7 @@ internal static class CommandScreenshotText
         }
         if (!hasWindow) return Usage("--dump-text <hwnd> is required");
 
-        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames, infoOnly, identity);
+        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames, infoOnly, siteOnly, identity);
         Console.Out.Write(line + "\n");
         Console.Out.Flush();
         // A worker stuck in a UIA call into a hung app must not hold the exit.
