@@ -224,6 +224,14 @@ describe('redactSecrets', () => {
     )
   })
 
+  it('hides a long secret whole: bounds on what a rule reads never leave a tail visible', () => {
+    const key = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(50)
+    const pgp = `-----BEGIN PGP PRIVATE KEY BLOCK-----\n${'lQdGBF4x'.repeat(4000)}\n-----END PGP PRIVATE KEY BLOCK-----`
+
+    expect(redactSecrets(`PRIVATE_KEY=${key}.`)).toEqual({ text: `PRIVATE_KEY=${s('private-key')}.`, count: 1 })
+    expect(redactSecrets(`${pgp}\nafter`)).toEqual({ text: `${s('private-key')}\nafter`, count: 1 })
+  })
+
   it('counts a secret once, even when several rules would match it', () => {
     expect(redactSecrets(`GITHUB_TOKEN=${GITHUB}`)).toEqual({ text: `GITHUB_TOKEN=${s('github-token')}`, count: 1 })
     expect(redactSecrets(`https://x.example/?token=${JWT}`)).toEqual({
@@ -372,5 +380,81 @@ describe('redactSecrets properties', () => {
         expect(text).not.toContain(secret)
       }
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Hostile text: main redacts up to ~200k characters synchronously, so no input may make a rule
+// rescan the rest of the text from every position it rejects
+// ---------------------------------------------------------------------------
+
+const HOSTILE_LENGTH = 200_000
+
+const hostile = (unit: string, lead = '', trail = '') =>
+  lead + unit.repeat(Math.ceil(HOSTILE_LENGTH / unit.length)).slice(0, HOSTILE_LENGTH) + trail
+
+function base64Run(seed: number): string {
+  const next = random(seed)
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
+
+  return Array.from({ length: HOSTILE_LENGTH }, () => pick(next, [...alphabet])).join('')
+}
+
+/** Per rule: runs of its own prefix and near-misses that it must reject, with no whitespace to stop a value. */
+const HOSTILE: ReadonlyArray<readonly [rule: string, input: string]> = [
+  ['assignment, bare names', hostile('a:')],
+  ['assignment, bare names', hostile('k=')],
+  ['assignment, credential names', hostile('token:')],
+  ['assignment, credential names', hostile('password:')],
+  ['assignment, credential names', hostile('secret:x')],
+  ['assignment, quotes', hostile('key="')],
+  ['assignment, nested quotes', hostile(`token="token=\\"token='`)],
+  ['assignment, unclosed quote', hostile('a', 'password="')],
+  ['assignment, spaces before the separator', hostile(' ', 'password', ':')],
+  ['every rule, base64-ish run', base64Run(4)],
+  ['private key', hostile('-----BEGIN ')],
+  ['private key, header words', hostile('PRIVATE ', '-----BEGIN ')],
+  ['private key, unclosed', hostile('-----END A ', '-----BEGIN RSA PRIVATE KEY-----\n')],
+  ['age key', hostile('AGE-SECRET-KEY-1')],
+  ['jwt', hostile('eyJ')],
+  ['jwt, segments', hostile('eyJhbGciOiJIUzI1NiJ9.')],
+  ['prefix', hostile('sk-')],
+  ['prefix, dotted', hostile('sk-aaaaaaaaaa.')],
+  ['prefix, unchecked', hostile('ghp_aaaaaaaaaa.')],
+  ['prefix, discord', hostile('MTIzNDU2Nzg5MDEyMzQ1Njc4.GxAbCd.')],
+  ['prefix, telegram', hostile('bot123456789:')],
+  ['authorization', hostile('authorization:')],
+  ['authorization, scheme', hostile('Authorization: Bearer ')],
+  ['bearer', hostile('a.', 'Bearer ')],
+  ['url userinfo', hostile('https://a:')],
+  ['url userinfo', hostile('x://a@')],
+  ['url userinfo, at signs', hostile('b@', 'https://a:')],
+  ['query', hostile('a=&', '?')],
+  ['query, credential names', hostile('token=&', '?')],
+  ['fragment', hostile('a=;', '#')],
+  ['connection string', hostile(';password=')],
+  ['connection string, spaces', hostile(' ', ';password=', ';')],
+  ['sentinels', hostile('«redacted:')],
+  ['mixed delimiters', hostile(`a:b=c;d&e?f#g"h'i<j>k/l@m.n-o_p:token=sk-`)],
+  ['mixed names', hostile('Password:Token=Authorization:Bearer:')]
+]
+
+describe('redactSecrets on hostile text', () => {
+  it('stays linear: 200k characters of near-misses for every rule take under half a second in all', () => {
+    const times: string[] = []
+    let total = 0
+
+    for (const [rule, input] of HOSTILE) {
+      const start = performance.now()
+      const { text, count } = redactSecrets(input)
+      const sentinels = countRedactionSentinels(text)
+      const ms = performance.now() - start
+      total += ms
+      times.push(`${ms.toFixed(1)} ms  ${rule}`)
+
+      expect(count).toBe(sentinels)
+    }
+
+    expect(total, times.join('\n')).toBeLessThan(500)
   })
 })

@@ -15,6 +15,11 @@
  * Each match becomes `«redacted:<label>»`: it names the kind, keeps no
  * character of the secret, and cannot pass for a usable or truncated value.
  * The output is a fixed point: redacting it again changes and counts nothing.
+ *
+ * It runs synchronously in main on up to ~200k characters of hostile window
+ * text, so every rule is linear: each value and quoted body has an upper
+ * bound (sized above any real secret of its kind), and a rule that rejects a
+ * match resumes where no work is repeated.
  */
 
 export interface Redacted {
@@ -26,7 +31,9 @@ type Mark = (label: string) => string
 type Rule = (text: string, mark: Mark) => string
 
 const SENTINEL_PREFIX = '«redacted'
-const SENTINEL_RE = /«redacted:[^»\s]*»/g
+// Labels are short (`query:x-amz-security-token` is the longest), so the bound stops a page full
+// of `«redacted:` from making the count rescan to the end of the text from every one of them.
+const SENTINEL_RE = /«redacted:[^»«\s]{0,64}»/g
 
 /** How many redaction sentinels a string carries (what survives of a redacted read). */
 export const countRedactionSentinels = (text: string) => text.match(SENTINEL_RE)?.length ?? 0
@@ -34,11 +41,27 @@ export const countRedactionSentinels = (text: string) => text.match(SENTINEL_RE)
 // A value that already holds a sentinel was redacted by an earlier rule (or an earlier run).
 const held = (value: string) => value.includes(SENTINEL_PREFIX)
 
+/** A rule's replacement for the text from its match's start up to `end`. */
+interface Swap {
+  text: string
+  end: number
+}
+
+/** Replace exactly the match. */
+const swap = (match: RegExpExecArray, text: string): Swap => ({ text, end: match.index + match[0].length })
+
 /**
- * `text.replace(re, …)`, except that a rejected match (`undefined`) consumes nothing: the
- * scan resumes one character on, so `Token: Password: hunter2` still finds the password.
+ * `text.replace(re, …)`, except that a rule may replace past its match (`end`), and a rejected
+ * match (`undefined`) consumes nothing: the scan resumes at `resume(match)`, by default one
+ * character on. A rule whose rejected value could be rescanned from inside passes a later
+ * resume point, so no input makes it repeat work.
  */
-function replaceMatches(text: string, re: RegExp, replace: (match: RegExpExecArray) => string | undefined): string {
+function replaceMatches(
+  text: string,
+  re: RegExp,
+  replace: (match: RegExpExecArray) => Swap | undefined,
+  resume: (match: RegExpExecArray) => number = match => match.index + 1
+): string {
   let out = ''
   let last = 0
   re.lastIndex = 0
@@ -47,16 +70,24 @@ function replaceMatches(text: string, re: RegExp, replace: (match: RegExpExecArr
     const replacement = replace(match)
 
     if (replacement === undefined) {
-      re.lastIndex = match.index + 1
+      re.lastIndex = resume(match)
 
       continue
     }
 
-    out += text.slice(last, match.index) + replacement
-    last = re.lastIndex = match.index + match[0].length
+    out += text.slice(last, match.index) + replacement.text
+    last = re.lastIndex = replacement.end
   }
 
   return out + text.slice(last)
+}
+
+/** Where the run that sticky `chars` (a starred character class) matches from `from` ends. */
+function runEnd(text: string, from: number, chars: RegExp): number {
+  chars.lastIndex = from
+  chars.exec(text)
+
+  return chars.lastIndex
 }
 
 // ---------------------------------------------------------------------------
@@ -121,16 +152,23 @@ function hasSnowflakeId(token: string): boolean {
 // ---------------------------------------------------------------------------
 
 // PEM (RSA, EC, OpenSSH, PKCS#8, encrypted) and PGP armour; a block cut off by
-// truncation is redacted to the end, never left half visible.
+// truncation is redacted to the end, never left half visible. Real labels put one short word
+// before `PRIVATE KEY` (`RSA`, `ENCRYPTED`, `OPENSSH`, `PGP`); four of up to 16 are allowed.
+// The body alone is unbounded, on purpose: once a header matches, the `$` branch makes the
+// match succeed and consume the body, so it is scanned once; a cap would only leave a large
+// PGP key visible.
 const PRIVATE_KEY_BLOCK_RE =
-  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g
-const AGE_KEY_RE = /(?<![A-Za-z0-9-])AGE-SECRET-KEY-1[0-9A-Z]{20,}/g
+  /-----BEGIN (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]{1,16} ){0,4}PRIVATE KEY(?: BLOCK)?-----|$)/g
+// An age identity is exactly 58 bech32 characters after the `1`.
+const AGE_KEY_RE = /(?<![A-Za-z0-9-])AGE-SECRET-KEY-1[0-9A-Z]{20,128}/g
 
 const privateKeys: Rule = (text, mark) =>
   text.replace(PRIVATE_KEY_BLOCK_RE, () => mark('private-key')).replace(AGE_KEY_RE, () => mark('private-key'))
 
-// A base64url JSON header (`eyJ`), then at least a payload segment; signature and JWE parts follow.
-const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_=-]{4,}(?:\.[A-Za-z0-9_=-]+)*/g
+// A base64url JSON header (`eyJ`), then at least a payload segment; signature and JWE parts
+// follow (five segments at most). A segment stays under 8 KiB: servers cap a whole header at
+// about that, so no JWT sent as a bearer token or cookie has a longer one.
+const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,8192}\.[A-Za-z0-9_=-]{4,8192}(?:\.[A-Za-z0-9_=-]{1,8192}){0,3}/g
 
 const jwts: Rule = (text, mark) => text.replace(JWT_RE, () => mark('jwt'))
 
@@ -142,81 +180,100 @@ interface PrefixRule {
   check?: (token: string) => boolean
 }
 
-/** A subset of agent/redact.py `_PREFIX_PATTERNS` (same bodies), plus its Telegram and Discord shapes. */
+/**
+ * A subset of agent/redact.py `_PREFIX_PATTERNS` (same bodies), plus its Telegram and Discord
+ * shapes. Each open body is capped at 512 characters, several times the longest real key here
+ * (OpenAI project keys reach ~170, Anthropic ~110, GitHub fine-grained PATs 93); Google's
+ * `ya29.` access tokens are documented up to 2048 bytes. A longer run fails the boundary on
+ * the right and is no key.
+ */
 const PREFIX_RULES: readonly PrefixRule[] = [
-  { label: 'anthropic-key', pattern: 'sk-ant-[A-Za-z0-9_-]{20,}', check: hasOpaqueRun },
-  { label: 'context7-key', pattern: 'ctx7sk-[A-Za-z0-9_-]{10,}' },
-  { label: 'api-key', pattern: 'sk-[A-Za-z0-9_-](?:\\.?[A-Za-z0-9_-]){9,}', check: hasOpaqueRun },
-  { label: 'github-token', pattern: 'gh[pousr]_[A-Za-z0-9]{10,}' },
-  { label: 'github-token', pattern: 'github_pat_[A-Za-z0-9_]{10,}' },
-  { label: 'slack-token', pattern: 'xapp-\\d+-[A-Za-z0-9-]{10,}' },
-  { label: 'slack-token', pattern: 'xox[baprs]-[A-Za-z0-9-]{10,}' },
-  { label: 'google-key', pattern: 'AIza[A-Za-z0-9_-]{30,}' },
-  { label: 'google-key', pattern: 'AQ\\.[A-Za-z0-9_-]{40,}' },
-  { label: 'google-oauth', pattern: 'GOCSPX-[A-Za-z0-9_-]{8,}' },
-  { label: 'google-oauth', pattern: 'ya29\\.(?:[a-z]\\.)?[A-Za-z0-9_-]{20,}' },
-  { label: 'google-oauth', pattern: '1//0[A-Za-z0-9_-]{20,}' },
+  { label: 'anthropic-key', pattern: 'sk-ant-[A-Za-z0-9_-]{20,512}', check: hasOpaqueRun },
+  { label: 'context7-key', pattern: 'ctx7sk-[A-Za-z0-9_-]{10,512}' },
+  { label: 'api-key', pattern: 'sk-[A-Za-z0-9_-](?:\\.?[A-Za-z0-9_-]){9,512}', check: hasOpaqueRun },
+  { label: 'github-token', pattern: 'gh[pousr]_[A-Za-z0-9]{10,512}' },
+  { label: 'github-token', pattern: 'github_pat_[A-Za-z0-9_]{10,512}' },
+  { label: 'slack-token', pattern: 'xapp-\\d{1,16}-[A-Za-z0-9-]{10,512}' },
+  { label: 'slack-token', pattern: 'xox[baprs]-[A-Za-z0-9-]{10,512}' },
+  { label: 'google-key', pattern: 'AIza[A-Za-z0-9_-]{30,512}' },
+  { label: 'google-key', pattern: 'AQ\\.[A-Za-z0-9_-]{40,512}' },
+  { label: 'google-oauth', pattern: 'GOCSPX-[A-Za-z0-9_-]{8,512}' },
+  { label: 'google-oauth', pattern: 'ya29\\.(?:[a-z]\\.)?[A-Za-z0-9_-]{20,2048}' },
+  { label: 'google-oauth', pattern: '1//0[A-Za-z0-9_-]{20,512}' },
   { label: 'aws-key', pattern: '(?:AKIA|ASIA)[A-Z0-9]{16}' },
-  { label: 'stripe-key', pattern: '[sr]k_(?:live|test)_[A-Za-z0-9]{10,}' },
-  { label: 'elevenlabs-key', pattern: 'sk_[A-Za-z0-9_]{10,}', check: hasOpaqueRun },
+  { label: 'stripe-key', pattern: '[sr]k_(?:live|test)_[A-Za-z0-9]{10,512}' },
+  { label: 'elevenlabs-key', pattern: 'sk_[A-Za-z0-9_]{10,512}', check: hasOpaqueRun },
   { label: 'sendgrid-key', pattern: 'SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}' },
-  { label: 'huggingface-token', pattern: 'hf_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'replicate-token', pattern: 'r8_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'npm-token', pattern: 'npm_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'pypi-token', pattern: 'pypi-[A-Za-z0-9_-]{10,}', check: hasOpaqueRun },
-  { label: 'digitalocean-token', pattern: 'do[op]_v1_[A-Za-z0-9]{10,}' },
-  { label: 'perplexity-key', pattern: 'pplx-[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'fal-key', pattern: 'fal_[A-Za-z0-9_-]{10,}', check: hasOpaqueRun },
-  { label: 'firecrawl-key', pattern: 'fc-[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'browserbase-key', pattern: 'bb_live_[A-Za-z0-9_-]{10,}' },
-  { label: 'agentmail-key', pattern: 'am_(?:org_)?[A-Za-z0-9]{20,}', check: hasOpaqueRun },
-  { label: 'tavily-key', pattern: 'tvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'exa-key', pattern: 'exa_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'groq-key', pattern: 'gsk_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'matrix-token', pattern: 'syt_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'retaindb-key', pattern: 'retaindb_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'hindsight-key', pattern: 'hsk-[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'mem0-key', pattern: 'mem0_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'byterover-key', pattern: 'brv_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'xai-key', pattern: 'xai-[A-Za-z0-9]{30,}' },
-  { label: 'notion-token', pattern: 'ntn_[A-Za-z0-9]{10,}', check: hasOpaqueRun },
-  { label: 'fireworks-key', pattern: '(?:fw[-_]|fpk_)[A-Za-z0-9]{30,}' },
+  { label: 'huggingface-token', pattern: 'hf_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'replicate-token', pattern: 'r8_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'npm-token', pattern: 'npm_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'pypi-token', pattern: 'pypi-[A-Za-z0-9_-]{10,512}', check: hasOpaqueRun },
+  { label: 'digitalocean-token', pattern: 'do[op]_v1_[A-Za-z0-9]{10,512}' },
+  { label: 'perplexity-key', pattern: 'pplx-[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'fal-key', pattern: 'fal_[A-Za-z0-9_-]{10,512}', check: hasOpaqueRun },
+  { label: 'firecrawl-key', pattern: 'fc-[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'browserbase-key', pattern: 'bb_live_[A-Za-z0-9_-]{10,512}' },
+  { label: 'agentmail-key', pattern: 'am_(?:org_)?[A-Za-z0-9]{20,512}', check: hasOpaqueRun },
+  { label: 'tavily-key', pattern: 'tvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'exa-key', pattern: 'exa_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'groq-key', pattern: 'gsk_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'matrix-token', pattern: 'syt_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'retaindb-key', pattern: 'retaindb_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'hindsight-key', pattern: 'hsk-[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'mem0-key', pattern: 'mem0_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'byterover-key', pattern: 'brv_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'xai-key', pattern: 'xai-[A-Za-z0-9]{30,512}' },
+  { label: 'notion-token', pattern: 'ntn_[A-Za-z0-9]{10,512}', check: hasOpaqueRun },
+  { label: 'fireworks-key', pattern: '(?:fw[-_]|fpk_)[A-Za-z0-9]{30,512}' },
   {
     label: 'gitlab-token',
-    pattern: 'gl(?:pat|oas|dt|cbt|ptt|ft|imt|agent|soat|ffct|wt)-[A-Za-z0-9_-]{10,}'
+    pattern: 'gl(?:pat|oas|dt|cbt|ptt|ft|imt|agent|soat|ffct|wt)-[A-Za-z0-9_-]{10,512}'
   },
-  { label: 'gitlab-token', pattern: 'glrtr?-[A-Za-z0-9_.-]{10,}' },
-  { label: 'gitlab-token', pattern: 'GR1348941[A-Za-z0-9_-]{10,}' },
-  { label: 'grafana-token', pattern: 'glsa_[A-Za-z0-9]{10,}(?:_[A-Fa-f0-9]{8})?' },
-  { label: 'grafana-token', pattern: 'glc_eyJ[A-Za-z0-9+/]{29,}={0,3}' },
-  { label: 'telegram-token', pattern: '(?:bot)?\\d{8,10}:[A-Za-z0-9_-]{30,}' },
+  { label: 'gitlab-token', pattern: 'glrtr?-[A-Za-z0-9_.-]{10,512}' },
+  { label: 'gitlab-token', pattern: 'GR1348941[A-Za-z0-9_-]{10,512}' },
+  { label: 'grafana-token', pattern: 'glsa_[A-Za-z0-9]{10,512}(?:_[A-Fa-f0-9]{8})?' },
+  { label: 'grafana-token', pattern: 'glc_eyJ[A-Za-z0-9+/]{29,512}={0,3}' },
+  { label: 'telegram-token', pattern: '(?:bot)?\\d{8,10}:[A-Za-z0-9_-]{30,512}' },
   {
     label: 'discord-token',
-    pattern: 'mfa\\.[A-Za-z0-9_-]{84}|[MNO][A-Za-z0-9_-]{22,27}\\.[A-Za-z0-9_-]{6,7}\\.[A-Za-z0-9_-]{27,}',
+    pattern: 'mfa\\.[A-Za-z0-9_-]{84}|[MNO][A-Za-z0-9_-]{22,27}\\.[A-Za-z0-9_-]{6,7}\\.[A-Za-z0-9_-]{27,512}',
     check: hasSnowflakeId
   }
 ]
 
-// One pass for every prefix: a named group per rule says which one matched. Not glued to a
-// word on the left (`backup-sk-…` is an identifier), nor running on into one on the right.
+// One pass for every prefix: capture group N + 1 says rule N matched (numbered, not named:
+// a 45-name `groups` object per match is most of the cost on a page of near-misses). Not
+// glued to a word on the left (`backup-sk-…` is an identifier), nor running on into one on
+// the right.
 const PREFIX_RE = new RegExp(
-  `(?<![A-Za-z0-9_-])(?:${PREFIX_RULES.map(({ pattern }, index) => `(?<p${index}>${pattern})`).join('|')})(?![A-Za-z0-9])`,
+  `(?<![A-Za-z0-9_-])(?:${PREFIX_RULES.map(({ pattern }) => `(${pattern})`).join('|')})(?![A-Za-z0-9])`,
   'g'
 )
 
-const prefixedKeys: Rule = (text, mark) =>
-  replaceMatches(text, PREFIX_RE, match => {
-    const rule = PREFIX_RULES.find((_, index) => match.groups?.[`p${index}`] !== undefined)!
+const prefixRuleOf = (match: RegExpExecArray) =>
+  PREFIX_RULES[match.findIndex((group, index) => index > 0 && group !== undefined) - 1]!
 
-    return !rule.check || rule.check(match[0]) ? mark(rule.label) : undefined
-  })
+const prefixedKeys: Rule = (text, mark) =>
+  replaceMatches(
+    text,
+    PREFIX_RE,
+    match => {
+      const rule = prefixRuleOf(match)
+
+      return !rule.check || rule.check(match[0]) ? swap(match, mark(rule.label)) : undefined
+    },
+    // An opaque run in any key inside a rejected one would be inside it too, so a key that
+    // starts within it (`sk-a.sk-b.…`, after a dot) is rejected as well: skip it whole.
+    match => (prefixRuleOf(match).check === hasOpaqueRun ? match.index + match[0].length : match.index + 1)
+  )
 
 // The scheme word stays readable. The value must look like a credential (with no scheme, a
 // token), so `Authorization: Required` is prose (agent/redact_headers.py `_AUTH_HEADER_RE`).
+// Values stop at 8 KiB, about what servers accept for a whole header.
 const AUTH_HEADER_RE =
-  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)((?:bearer|basic|token|bot|digest|negotiate)[ \t]+)?([A-Za-z0-9._~+/=:-]{8,})/gi
+  /(?<![A-Za-z0-9_-])((?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)((?:bearer|basic|token|bot|digest|negotiate)[ \t]+)?([A-Za-z0-9._~+/=:-]{8,8192})/gi
 // A bare `Bearer <token>` (agent/redact.py `_BEARER_RESIDUE_RE`): capitalised, 20+ chars.
-const BEARER_RE = /(?<![A-Za-z0-9_])(Bearer[ \t]+)([A-Za-z0-9._~+/-]{20,}=*)/g
+const BEARER_RE = /(?<![A-Za-z0-9_])(Bearer[ \t]+)([A-Za-z0-9._~+/-]{20,8192}={0,2})/g
 
 function authorizationValue(scheme: string | undefined, value: string): boolean {
   return !isPlaceholder(value) && (scheme ? hasCredentialShape(value) : looksOpaque(value))
@@ -224,31 +281,49 @@ function authorizationValue(scheme: string | undefined, value: string): boolean 
 
 const authorization: Rule = (text, mark) =>
   replaceMatches(
-    replaceMatches(text, AUTH_HEADER_RE, ([, head, scheme, value]) =>
-      authorizationValue(scheme, value!) ? `${head}${scheme ?? ''}${mark('authorization')}` : undefined
+    replaceMatches(
+      text,
+      AUTH_HEADER_RE,
+      match => {
+        const [, head, scheme, value] = match
+
+        return authorizationValue(scheme, value!)
+          ? swap(match, `${head}${scheme ?? ''}${mark('authorization')}`)
+          : undefined
+      },
+      // A header inside a rejected value (`authorization:authorization:…`) would have a suffix
+      // of that value as its own, which lacks a credential's shape just as well (all but a
+      // digit-free hex run, which no real token is): skip it whole.
+      match => match.index + match[0].length
     ),
     BEARER_RE,
-    ([, head, value]) => (hasCredentialShape(value!) ? `${head}${mark('bearer-token')}` : undefined)
+    match => (hasCredentialShape(match[2]!) ? swap(match, `${match[1]}${mark('bearer-token')}`) : undefined)
   )
 
 // `scheme://user:password@host` (any scheme: web, database, broker), and a bare token as
 // the whole userinfo (`https://TOKEN@github.com`). The password runs to the authority's
-// LAST `@`, so a raw `p@ss` is not left half visible.
+// LAST `@`, so a raw `p@ss` is not left half visible. A user name stops at 256 characters
+// and a password at 1024 (far past real ones and the tokens used as them); a host name is
+// at most 253.
 const URL_USERINFO_RE =
-  /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{1,30}:\/\/)([^\s/?#@:"'<>]+)(?::([^\s/?#"'<>]*))?@(?=[^\s/?#@"'<>]*[A-Za-z0-9])/g
+  /(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{1,30}:\/\/)([^\s/?#@:"'<>]{1,256})(?::([^\s/?#"'<>]{0,1024}))?@(?=[^\s/?#@"'<>]{0,253}[A-Za-z0-9])/g
 const BARE_TOKEN_SCHEMES = /^(?:https?|wss?|git|ssh|s?ftps?):\/\/$/i
 
 const urlUserinfo: Rule = (text, mark) =>
-  replaceMatches(text, URL_USERINFO_RE, ([all, scheme, user, password]) => {
+  replaceMatches(text, URL_USERINFO_RE, match => {
+    const [all, scheme, user, password] = match
+
     if (held(all)) {
       return undefined
     }
 
     if (password !== undefined) {
-      return isPlaceholder(password) ? undefined : `${scheme}${user}:${mark('url-password')}@`
+      return isPlaceholder(password) ? undefined : swap(match, `${scheme}${user}:${mark('url-password')}@`)
     }
 
-    return BARE_TOKEN_SCHEMES.test(scheme!) && looksOpaque(user!) ? `${scheme}${mark('url-token')}@` : undefined
+    return BARE_TOKEN_SCHEMES.test(scheme!) && looksOpaque(user!)
+      ? swap(match, `${scheme}${mark('url-token')}@`)
+      : undefined
   })
 
 /**
@@ -286,9 +361,12 @@ const SENSITIVE_PARAMS: ReadonlySet<string> = new Set([
   'x-goog-credential'
 ])
 
-// A query or fragment run, then each `name=value` in it (`&` and `;` both separate).
+// A query or fragment run, then each `name=value` in it (`&` and `;` both separate). A name
+// stops at 128 characters (the longest listed is 20) and a value at 8 KiB (presigned
+// signatures and session tokens run to a few hundred, servers cap a URL near 8 KiB). The run
+// itself is unbounded: every run is replaced, so the scan never revisits one.
 const QUERY_RUN_RE = /[?#][^\s"'<>]+/g
-const PARAM_RE = /(^|[?#&;])([^=&;#?\s]+)=([^&;#?\s"'<>]*)/g
+const PARAM_RE = /(^|[?#&;])([^=&;#?\s]{1,128})=([^&;#?\s"'<>]{0,8192})/g
 
 function paramName(raw: string): string {
   try {
@@ -300,28 +378,35 @@ function paramName(raw: string): string {
 
 const queryParams: Rule = (text, mark) =>
   text.replace(QUERY_RUN_RE, run =>
-    replaceMatches(run, PARAM_RE, ([, separator, rawName, value]) => {
+    replaceMatches(run, PARAM_RE, match => {
+      const [, separator, rawName, value] = match
       const name = paramName(rawName!)
 
       return SENSITIVE_PARAMS.has(name) && !held(value!) && !isPlaceholder(value!)
-        ? `${separator}${rawName}=${mark(`query:${name}`)}`
+        ? swap(match, `${separator}${rawName}=${mark(`query:${name}`)}`)
         : undefined
     })
   )
 
 // ADO/ODBC and Azure connection strings: `Password=…;` may hold spaces, so it runs to the `;`.
-// Only inside a `;`-separated string: one before it, or one right after the value.
-const CONNECTION_FIELD_RE = /(^|;)([ \t]*(password|pwd|accountkey|sharedaccesskey)[ \t]*=[ \t]*)([^;\r\n]*[^;\s])/gim
+// Only inside a `;`-separated string: one before it, or one right after the value. A value
+// stops at 1024 characters (an Azure account key is 88), and starts with no space, so the
+// spaces after `=` belong to the separator alone and are never tried as value too.
+const CONNECTION_FIELD_RE =
+  /(^|;)([ \t]*(password|pwd|accountkey|sharedaccesskey)[ \t]*=[ \t]*)([^;\s](?:[^;\r\n]{0,1022}[^;\s])?)/gim
+const FIELD_END_RE = /[ \t]*;/y
 
 const connectionStrings: Rule = (text, mark) =>
-  replaceMatches(text, CONNECTION_FIELD_RE, ({ 0: all, 1: lead, 2: head, 3: field, 4: value, index }) => {
-    const inString = lead === ';' || /^[ \t]*;/.test(text.slice(index + all.length))
+  replaceMatches(text, CONNECTION_FIELD_RE, match => {
+    const [all, lead, head, field, value] = match
+    FIELD_END_RE.lastIndex = match.index + all.length
+    const inString = lead === ';' || FIELD_END_RE.test(text)
 
     if (!inString || held(value!) || isPlaceholder(value!)) {
       return undefined
     }
 
-    return `${lead}${head}${mark(/key$/i.test(field!) ? 'connection-key' : 'connection-password')}`
+    return swap(match, `${lead}${head}${mark(/key$/i.test(field!) ? 'connection-key' : 'connection-password')}`)
   })
 
 // ---------------------------------------------------------------------------
@@ -409,8 +494,15 @@ function wordKind(words: readonly string[], index: number): AssignmentKind | und
   return WORD_SUFFIX_KINDS.find(([suffix]) => word.endsWith(suffix))?.[1]
 }
 
+// Every credential word above holds one of these; most names hold none and skip the split.
+const CREDENTIAL_WORD_RE = /pass|secret|key|token/i
+
 /** Which credential a name holds, from its last credential word; none when a meta word follows it. */
 function secretKindOf(name: string): AssignmentKind | undefined {
+  if (!CREDENTIAL_WORD_RE.test(name)) {
+    return undefined
+  }
+
   const words = nameWords(name)
 
   for (let index = words.length - 1; index >= 0; index -= 1) {
@@ -441,25 +533,103 @@ function isSecretValue(kind: AssignmentKind, value: string, prose: boolean): boo
   return value.length >= 4 && (!prose || hasPasswordShape(value))
 }
 
-const ASSIGNMENT_RE =
-  /(?<![A-Za-z0-9_.-])(["']?)([A-Za-z_][A-Za-z0-9_.-]{0,63})\1([ \t]*([:=])[ \t]*)("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'|[^\s"'<>;&]+)/g
+// The name and separator alone. Only a credential name has its value read, so a page of
+// `a:a:a:…` never scans a value at all.
+const ASSIGNMENT_NAME_RE = /(?<![A-Za-z0-9_.-])(["']?)([A-Za-z_][A-Za-z0-9_.-]{0,63})\1([ \t]*([:=])[ \t]*)/g
+
+// A quoted value (a body over 1024 characters is no password or API key, and the PEM and JWT
+// rules already took the long ones), or a bare run to the next space, delimiter or sentinel,
+// read 64 characters deep. `token:token:…` puts a credential name in every bare value, so
+// the depth bounds the work per name; a bare value is judged by those 64 characters (more
+// than any key needs to show its shape) and, once judged a secret, replaced to its end.
+const BARE_VALUE_DEPTH = 64
+const ASSIGNED_VALUE_RE = new RegExp(
+  String.raw`"((?:[^"\\\r\n]|\\.){0,1024})"|'([^'\r\n]{0,1024})'|[^\s"'<>;&«]{1,${BARE_VALUE_DEPTH}}`,
+  'y'
+)
+const BARE_VALUE_RUN_RE = /[^\s"'<>;&«]*/y
 
 // Sentence punctuation after an unquoted value is the sentence's, not the value's.
-const TRAILING_PUNCTUATION_RE = /[.,:!?)\]}]+$/
+const isTrailingPunctuation = (char: string) => '.,:!?)]}'.includes(char)
 
-const assignments: Rule = (text, mark) =>
-  replaceMatches(text, ASSIGNMENT_RE, ([, quote, name, separator, operator, rawValue]) => {
-    const kind = secretKindOf(name!)
-    const raw = rawValue!
-    const open = raw.length >= 2 && (raw[0] === '"' || raw[0] === "'") ? raw[0] : ''
-    const tail = open ? '' : (TRAILING_PUNCTUATION_RE.exec(raw)?.[0] ?? '')
-    const value = open ? raw.slice(1, -1) : raw.slice(0, raw.length - tail.length)
+/** Where `text[start, end)` ends once its trailing sentence punctuation is left out. */
+function withoutTrailingPunctuation(text: string, start: number, end: number): number {
+  while (end > start && isTrailingPunctuation(text[end - 1]!)) {
+    end -= 1
+  }
 
-    // `${TOKEN}` ends in what reads as punctuation; the whole value says it is a placeholder.
-    return kind && !isPlaceholder(raw) && isSecretValue(kind, value, operator === ':' && !open)
-      ? `${quote}${name}${quote}${separator}${open}${mark(kind)}${open}${tail}`
-      : undefined
-  })
+  return end
+}
+
+/** The redaction of one bare value after `head`, or none: its window is `raw`. */
+function bareAssignment(
+  text: string,
+  head: string,
+  start: number,
+  raw: string,
+  kind: AssignmentKind,
+  prose: boolean,
+  mark: Mark
+): Swap | undefined {
+  const deep = raw.length === BARE_VALUE_DEPTH
+  const value = deep ? raw : raw.slice(0, withoutTrailingPunctuation(raw, 0, raw.length))
+
+  // `${TOKEN}` ends in what reads as punctuation; the whole value says it is a placeholder.
+  if (isPlaceholder(raw) || !isSecretValue(kind, value, prose)) {
+    return undefined
+  }
+
+  const end = deep ? runEnd(text, start + raw.length, BARE_VALUE_RUN_RE) : start + raw.length
+
+  return { text: `${head}${mark(kind)}`, end: withoutTrailingPunctuation(text, start, end) }
+}
+
+const assignments: Rule = (text, mark) => {
+  // A page repeats its names; splitting each one again is most of the cost on `token:token:…`.
+  const kinds = new Map<string, AssignmentKind | undefined>()
+
+  const kindOf = (name: string) => {
+    if (!kinds.has(name)) {
+      kinds.set(name, secretKindOf(name))
+    }
+
+    return kinds.get(name)
+  }
+
+  return replaceMatches(
+    text,
+    ASSIGNMENT_NAME_RE,
+    match => {
+      const [head, , name, , operator] = match
+      const kind = kindOf(name!)
+
+      if (!kind) {
+        return undefined
+      }
+
+      const start = match.index + head.length
+      ASSIGNED_VALUE_RE.lastIndex = start
+      const value = ASSIGNED_VALUE_RE.exec(text)
+
+      if (!value) {
+        return undefined
+      }
+
+      const [raw, doubleQuoted, singleQuoted] = value
+      const quoted = doubleQuoted ?? singleQuoted
+
+      if (quoted === undefined) {
+        return bareAssignment(text, head, start, raw, kind, operator === ':', mark)
+      }
+
+      return !isPlaceholder(raw) && isSecretValue(kind, quoted, false)
+        ? { text: `${head}${raw[0]}${mark(kind)}${raw[0]}`, end: start + raw.length }
+        : undefined
+    },
+    // After the name, not one character on: `Token: Password: hunter2` still finds the password.
+    ({ index, 1: quote, 2: name }) => index + quote!.length + name!.length
+  )
+}
 
 const RULES: readonly Rule[] = [
   privateKeys,
