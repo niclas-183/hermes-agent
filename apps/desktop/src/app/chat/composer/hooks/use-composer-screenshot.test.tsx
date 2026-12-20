@@ -9,6 +9,7 @@ import { createComposerAttachmentScope } from '@/store/composer'
 import { $notifications } from '@/store/notifications'
 
 import type { ScreenshotApi } from '../../../../../electron/command-screenshot-types'
+import type { PastedTextOptions } from '../../hooks/use-composer-actions'
 import { markActiveComposer } from '../focus'
 import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
@@ -17,12 +18,14 @@ import { useComposerScreenshot } from './use-composer-screenshot'
 const listeners = new Set<(id: string) => void>()
 const capture = vi.fn<ScreenshotApi['capture']>()
 const captureText = vi.fn<ScreenshotApi['captureText']>()
-const onAttach = vi.fn(async (_blob: Blob, isCurrent?: () => boolean) => isCurrent?.() ?? true)
+const onAttach = vi.fn(
+  async (_blob: Blob, isCurrent?: () => boolean, _options?: { appshotId?: string }) => isCurrent?.() ?? true
+)
 
 const onAttachText = vi.fn(
   async (
     _text: string,
-    options?: { name?: string; label?: string; isCurrent?: () => boolean; onMessagingChat?: () => void }
+    options?: PastedTextOptions
   ) => options?.isCurrent?.() ?? true
 )
 
@@ -31,6 +34,22 @@ const notepad = { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - No
 
 function mount(target: string, surfaceId: string, key = 'draft-a') {
   const scope = { ...MAIN_COMPOSER_SCOPE, target, attachments: createComposerAttachmentScope() }
+
+  // What the composer's attachImageBlob does with an appshot screenshot: a chip tagged with its id.
+  const attachImage = async (blob: Blob, isCurrent?: () => boolean, options?: { appshotId?: string }) => {
+    const attached = await onAttach(blob, isCurrent, options)
+
+    if (attached && options?.appshotId) {
+      scope.attachments.add({
+        appshot: { id: options.appshotId, part: 'image' },
+        id: `image:${options.appshotId}`,
+        kind: 'image',
+        label: (blob as File).name
+      })
+    }
+
+    return attached
+  }
 
   const Wrapper = ({ children }: PropsWithChildren) => (
     <I18nProvider configClient={null}>
@@ -44,14 +63,16 @@ function mount(target: string, surfaceId: string, key = 'draft-a') {
     </I18nProvider>
   )
 
-  return renderHook(
+  const hook = renderHook(
     ({ sessionKey }) =>
-      useComposerScreenshot({ sessionKey, onAttachImageBlob: onAttach, onAttachPastedText: onAttachText }),
+      useComposerScreenshot({ sessionKey, onAttachImageBlob: attachImage, onAttachPastedText: onAttachText }),
     {
       initialProps: { sessionKey: key },
       wrapper: Wrapper
     }
   )
+
+  return Object.assign(hook, { scope })
 }
 
 function bridge() {
@@ -248,6 +269,45 @@ describe('screenshot window text', () => {
     await act(async () => undefined)
     expect(messages()).toHaveLength(2)
     expect(onAttachText).not.toHaveBeenCalled()
+  })
+
+  it('tags the screenshot and its text with one appshot id, carried in the screenshot file name', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false })
+    const hook = mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    const [file, , imageOptions] = onAttach.mock.calls[0]!
+    const id = imageOptions?.appshotId
+    expect(id).toMatch(/^[0-9a-f]{8}$/)
+    expect((file as File).name).toBe(`appshot_${id}.png`)
+    expect(onAttachText.mock.calls[0]![1]?.appshot).toEqual({
+      id,
+      read: { context: notepad, text: 'meeting notes', truncated: false }
+    })
+    expect(hook.scope.attachments.$attachments.get().map(attachment => attachment.appshot?.id)).toEqual([id])
+
+    fire('next')
+    await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(2))
+    expect(onAttach.mock.calls[1]![2]?.appshotId).not.toBe(id)
+  })
+
+  it('drops window text whose screenshot was removed before the text arrived', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    let answer!: (value: Awaited<ReturnType<ScreenshotApi['captureText']>>) => void
+    captureText.mockImplementation(() => new Promise(resolve => (answer = resolve)))
+    const hook = mount('main', 'primary')
+    fire('gesture')
+    await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
+
+    hook.scope.attachments.clear()
+    await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false }))
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(onAttachText.mock.calls[0]![1]?.isCurrent?.()).toBe(false)
   })
 
   it('drops text that arrives after the draft changed', async () => {

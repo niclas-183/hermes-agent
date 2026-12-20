@@ -30,9 +30,9 @@ export function shouldConvertPasteToAttachment(
 }
 
 // `electron/composer-paste.ts` names a saved paste `pasted_content_<stamp>_<hex>.txt`;
-// staging into the session may append `-N`. A screenshot's window text is saved as
-// `<app>_window_text_<stamp>_<hex>.txt` and deliberately does not match: its sent chip
-// shows that file name, not "Pasted content". Anything else is a real file.
+// staging into the session may append `-N`. An appshot's window text is saved as
+// `<app>_appshot_<id>_<stamp>_<hex>.txt` and deliberately does not match: it shows as
+// its appshot (`src/lib/appshot.ts`), never as "Pasted content". Anything else is a real file.
 const PASTED_CONTENT_FILE_RE = /(?:^|[\\/])pasted_content_[\w-]+\.txt$/
 
 /** True for a large-paste file, whose chip reads "Pasted content" instead of its path. */

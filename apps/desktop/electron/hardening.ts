@@ -14,6 +14,7 @@ import {
   DATA_URL_READ_MIN_MAX_MB
 } from '../../shared/src/data-url-read-max'
 
+import { APPSHOT_ID_RE } from './composer-paste'
 import { percentDecodedResolvedPathCandidate } from './percent-path-candidate'
 import { shellMessages } from './shell-wording'
 
@@ -666,6 +667,19 @@ function composerPasteNameFromIpc(name: unknown): string | undefined {
   return name
 }
 
+/** Validate savePastedText's optional appshot id: 8 lower-case hex chars, as it goes into a file name. */
+function composerPasteAppshotIdFromIpc(id: unknown): string | undefined {
+  if (id === undefined || id === null) {
+    return undefined
+  }
+
+  if (typeof id !== 'string' || !APPSHOT_ID_RE.test(id)) {
+    throw ipcPathError('invalid-appshot-id', 'savePastedText: invalid appshot id')
+  }
+
+  return id
+}
+
 /** Validate deletePastedText's payload: a plain path string; composer-paste.ts decides whether it may go. */
 function composerPastePathFromIpc(filePath: unknown): string {
   if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 || filePath.includes('\0')) {
@@ -1007,6 +1021,7 @@ export {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteAppshotIdFromIpc,
   composerPasteNameFromIpc,
   composerPastePathFromIpc,
   composerPasteTextFromIpc,

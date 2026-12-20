@@ -6,7 +6,7 @@ import type { HermesGateway, ResolvedOwner } from '@/hermes'
 import type { VoiceAside } from '@/lib/voice-aside'
 
 import type { ChatConnectionStatus } from '../connection-status'
-import type { DroppedFile, PastedTextOptions } from '../hooks/use-composer-actions'
+import type { DroppedFile, ImageBlobOptions, PastedTextOptions } from '../hooks/use-composer-actions'
 
 export interface ContextSuggestion {
   text: string
@@ -71,7 +71,11 @@ export interface ChatBarProps {
   onChangeCwd?: (cwd: string, sessionId?: string) => Promise<void>
   onAddContextRef?: (refText: string, label?: string, detail?: string) => void
   onAddUrl?: (url: string) => void
-  onAttachImageBlob?: (blob: Blob, isCurrent?: () => boolean) => Promise<boolean | void> | boolean | void
+  onAttachImageBlob?: (
+    blob: Blob,
+    isCurrent?: () => boolean,
+    options?: ImageBlobOptions
+  ) => Promise<boolean | void> | boolean | void
   onAttachDroppedItems?: (candidates: DroppedFile[], isCurrent?: () => boolean) => Promise<boolean | void> | boolean | void
   onAttachPastedText?: (text: string, options?: PastedTextOptions) => Promise<boolean> | boolean
   onPasteClipboardImage?: (opts?: { silent?: boolean }) => Promise<boolean> | void

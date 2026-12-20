@@ -1,0 +1,278 @@
+/**
+ * One appshot = a window screenshot plus, optionally, that window's text read
+ * (`appshot-context.ts`). Transport keeps them two attachments (the image, and
+ * the text as an `@file:` ref); this module is what lets the UI show them as
+ * one chip:
+ *
+ * - an id per capture gesture (8 lower-case hex chars);
+ * - file names that carry it, so a sent message can be grouped again from its
+ *   refs alone: `appshot_<id>_<hex6>.png` (main appends the hex to the name the
+ *   renderer passes) and `<app-slug>_appshot_<id>_<stamp>_<hex>.txt`
+ *   (`electron/composer-paste.ts`);
+ * - grouping a composer's attachments (by their in-memory tag) and a sent
+ *   message's refs (by those names); anything unmatched stays its own chip;
+ * - the chip label and the list of parts a read still includes.
+ */
+import { unwrapReferenceValue } from '@/components/assistant-ui/reference-kinds'
+import type { ComposerAttachment } from '@/store/composer'
+
+import { type AppshotText, formatAppshotText } from './appshot-context'
+
+/** A part of the window read the person can remove; the app always stays. */
+export type AppshotTextPart = 'text' | 'title' | 'url'
+
+/** The in-memory tag on an appshot's composer attachments. */
+export type ComposerAppshot =
+  | {
+      id: string
+      part: 'image'
+      /** Set once the text attachment is gone, so the chip keeps naming the app. */
+      app?: string
+    }
+  | {
+      id: string
+      part: 'text'
+      /** The read as captured; `removed` says what the saved file leaves out. */
+      read: AppshotText
+      removed: readonly AppshotTextPart[]
+    }
+
+const APPSHOT_ID_RE = /^[0-9a-f]{8}$/
+const IMAGE_NAME_RE = /^appshot_([0-9a-f]{8})_[0-9a-f]{6}(?:-\d+)?\.png$/
+const TEXT_NAME_RE = /^([a-z0-9-]+)_appshot_([0-9a-f]{8})_[\w-]+\.txt$/
+
+export const isAppshotId = (value: unknown): value is string => typeof value === 'string' && APPSHOT_ID_RE.test(value)
+
+export function newAppshotId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(4))
+
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/** The name the renderer hands `saveImageBuffer`; main makes it `appshot_<id>_<hex6>.png`. */
+export const appshotImageFileName = (id: string) => `appshot_${id}.png`
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
+
+/** Which appshot a saved file belongs to, read from its name alone. */
+export function appshotIdFromPath(path: string): { id: string; part: 'image' | 'text'; slug?: string } | null {
+  const name = baseName(path)
+  const image = IMAGE_NAME_RE.exec(name)
+
+  if (image) {
+    return { id: image[1]!, part: 'image' }
+  }
+
+  const text = TEXT_NAME_RE.exec(name)
+
+  return text ? { id: text[2]!, part: 'text', slug: text[1]! } : null
+}
+
+// ---------------------------------------------------------------------------
+// Parts and labels
+// ---------------------------------------------------------------------------
+
+/** What a read still includes, given what the person removed. Empty values count as absent. */
+export function appshotIncludedParts(read: AppshotText, removed: readonly AppshotTextPart[] = []) {
+  const keep = (part: AppshotTextPart, value: string | undefined) =>
+    !removed.includes(part) && value?.trim() ? value : undefined
+
+  return {
+    text: keep('text', read.text),
+    title: keep('title', read.context.title),
+    url: keep('url', read.context.url)
+  }
+}
+
+export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
+
+export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url)
+
+/** The file content for a read without the removed parts. */
+export function formatAppshotWithout(read: AppshotText, removed: readonly AppshotTextPart[]): string {
+  const parts = appshotIncludedParts(read, removed)
+  const { url: _url, ...context } = read.context
+
+  return formatAppshotText(
+    {
+      context: { ...context, title: parts.title ?? '', ...(parts.url ? { url: parts.url } : {}) },
+      text: parts.text ?? '',
+      truncated: Boolean(parts.text) && read.truncated
+    },
+    { textRemoved: removed.includes('text') }
+  )
+}
+
+/** A URL's host without `www.`; the omnibox often drops the scheme, so one is assumed. */
+export function appshotUrlHost(url: string): string | undefined {
+  const value = url.trim()
+
+  if (!value) {
+    return undefined
+  }
+
+  let host: string
+
+  try {
+    host = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`).hostname
+  } catch {
+    host = value.split(/[/?#]/, 1)[0] ?? ''
+  }
+
+  return host.replace(/^www\./i, '') || undefined
+}
+
+/** The chip's two label halves: the app, then the URL's host, else the window title. */
+export function appshotLabel(app: string, parts?: Partial<Pick<AppshotIncludedParts, 'title' | 'url'>>) {
+  return { app, detail: (parts?.url && appshotUrlHost(parts.url)) || parts?.title || undefined }
+}
+
+/** An app name for a sent appshot whose text was not read yet: its file-name slug, words capitalised. */
+export const appshotAppFromSlug = (slug: string) =>
+  slug
+    .split('-')
+    .filter(Boolean)
+    .map(word => word[0]!.toUpperCase() + word.slice(1))
+    .join(' ')
+
+// ---------------------------------------------------------------------------
+// Grouping
+// ---------------------------------------------------------------------------
+
+export type ComposerAttachmentItem =
+  | { kind: 'attachment'; attachment: ComposerAttachment }
+  | { kind: 'appshot'; id: string; image: ComposerAttachment; text?: ComposerAttachment }
+
+const tagOf = (attachment: ComposerAttachment, part: 'image' | 'text') =>
+  attachment.appshot?.part === part ? attachment.appshot : undefined
+
+/**
+ * A composer's chips. An appshot is one item, in its image's place, once it has
+ * a text part or had one (`app`); until then its image is an ordinary image chip.
+ * A text part whose image is gone stays its own chip.
+ */
+export function groupComposerAttachments(attachments: readonly ComposerAttachment[]): ComposerAttachmentItem[] {
+  const texts = new Map<string, ComposerAttachment>()
+
+  for (const attachment of attachments) {
+    const tag = attachment && tagOf(attachment, 'text')
+
+    if (tag && !texts.has(tag.id)) {
+      texts.set(tag.id, attachment)
+    }
+  }
+
+  const grouped = new Set<ComposerAttachment>()
+  const items: ComposerAttachmentItem[] = []
+
+  for (const attachment of attachments) {
+    if (!attachment || grouped.has(attachment)) {
+      continue
+    }
+
+    const tag = tagOf(attachment, 'image')
+    const text = tag ? texts.get(tag.id) : undefined
+
+    if (tag?.part === 'image' && (text || tag.app)) {
+      items.push({ kind: 'appshot', id: tag.id, image: attachment, ...(text ? { text } : {}) })
+
+      if (text) {
+        grouped.add(text)
+      }
+
+      continue
+    }
+
+    items.push({ kind: 'attachment', attachment })
+  }
+
+  return items.filter(item => item.kind === 'appshot' || !grouped.has(item.attachment))
+}
+
+export interface AppshotRefGroup {
+  id: string
+  /** Where the screenshot loads from: its path, or the optimistic bubble's object URL. */
+  imageSource: string
+  imageRef: string
+  textPath: string
+  textRef: string
+  /** The app as its file name spells it (`microsoft-word`). */
+  slug: string
+}
+
+const MARKDOWN_IMAGE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/
+const PATH_REF_RE = /^@(image|file):(.+)$/s
+
+function decodedAlt(alt: string): string {
+  try {
+    return decodeURIComponent(alt)
+  } catch {
+    return alt
+  }
+}
+
+/** A sent ref's file name and where it loads from, for the two shapes an appshot's refs take. */
+function refFile(ref: string): { kind: 'file' | 'image'; name: string; source: string } | null {
+  const trimmed = ref.trim()
+  const markdown = MARKDOWN_IMAGE_RE.exec(trimmed)
+
+  if (markdown) {
+    return { kind: 'image', name: decodedAlt(markdown[1]!), source: markdown[2]! }
+  }
+
+  const match = PATH_REF_RE.exec(trimmed)
+
+  if (!match) {
+    return null
+  }
+
+  const path = unwrapReferenceValue(match[2]!)
+
+  return { kind: match[1] as 'file' | 'image', name: baseName(path), source: path }
+}
+
+/**
+ * A sent message's refs: each appshot whose screenshot and text file are both
+ * there (matched by the id in their names) becomes one group; every other ref,
+ * an appshot's lone half included, stays as it was, in order.
+ */
+export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRefGroup[]; rest: string[] } {
+  const images = new Map<string, { ref: string; source: string }>()
+  const texts = new Map<string, { ref: string; path: string; slug: string }>()
+
+  for (const ref of refs) {
+    const file = refFile(ref)
+    const owner = file && appshotIdFromPath(file.name)
+
+    if (!file || !owner) {
+      continue
+    }
+
+    if (owner.part === 'image' && file.kind === 'image' && !images.has(owner.id)) {
+      images.set(owner.id, { ref, source: file.source })
+    } else if (owner.part === 'text' && file.kind === 'file' && !texts.has(owner.id)) {
+      texts.set(owner.id, { ref, path: file.source, slug: owner.slug ?? '' })
+    }
+  }
+
+  const appshots: AppshotRefGroup[] = []
+  const used = new Set<string>()
+
+  for (const [id, image] of images) {
+    const text = texts.get(id)
+
+    if (text) {
+      appshots.push({
+        id,
+        imageRef: image.ref,
+        imageSource: image.source,
+        slug: text.slug,
+        textPath: text.path,
+        textRef: text.ref
+      })
+      used.add(image.ref).add(text.ref)
+    }
+  }
+
+  return { appshots, rest: refs.filter(ref => !used.has(ref)) }
+}

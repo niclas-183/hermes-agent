@@ -312,6 +312,7 @@ import {
   ATTACHMENT_UPLOAD_DEFAULT_MAX_BYTES,
   clampDataUrlReadMaxMb,
   composerImageBufferFromIpc,
+  composerPasteAppshotIdFromIpc,
   composerPasteNameFromIpc,
   composerPastePathFromIpc,
   composerPasteTextFromIpc,
@@ -15522,12 +15523,13 @@ ipcMain.handle('hermes:saveImageBuffer', async (_event, payload) => {
   return writeComposerImage(buffer, payload?.ext || '.png', payload?.name)
 })
 
+// A name only names an appshot's window text file; a plain paste stays `pasted_content_…`.
 ipcMain.handle('hermes:savePastedText', async (_event, payload) => {
-  return writeComposerPaste(
-    HERMES_HOME,
-    composerPasteTextFromIpc(payload?.text),
-    composerPasteNameFromIpc(payload?.name)
-  )
+  const text = composerPasteTextFromIpc(payload?.text)
+  const app = composerPasteNameFromIpc(payload?.name)
+  const appshotId = composerPasteAppshotIdFromIpc(payload?.appshotId)
+
+  return writeComposerPaste(HERMES_HOME, text, appshotId ? { app: app ?? '', id: appshotId } : undefined)
 })
 
 // Only a file savePastedText wrote; composer-paste.ts refuses any other path.

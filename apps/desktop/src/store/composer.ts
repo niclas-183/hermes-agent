@@ -2,6 +2,7 @@ import { randomUuid } from '@hermes/shared'
 import { atom } from 'nanostores'
 
 import type { HermesStagedUpload } from '@/global'
+import type { ComposerAppshot } from '@/lib/appshot'
 import { deriveDraftTitle } from '@/lib/draft-title'
 import { triggerHaptic } from '@/lib/haptics'
 import { forgetSentImageSource } from '@/lib/sent-image-sources'
@@ -99,6 +100,8 @@ export interface ComposerAttachment {
    * workspace (remote upload or local stage), and 'error' if that failed.
    * Drives the spinner / error state on the composer attachment card. */
   uploadState?: 'uploading' | 'error'
+  /** One half of an appshot (a screenshot gesture's image and its window text), shown as one chip. */
+  appshot?: ComposerAppshot
 }
 
 export type ComposerAttachmentPatch = Partial<Omit<ComposerAttachment, 'id' | 'occurrenceId'>>

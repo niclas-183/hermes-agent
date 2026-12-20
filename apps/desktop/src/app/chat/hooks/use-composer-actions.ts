@@ -5,6 +5,7 @@ import { droppedFileInlineRef } from '@/app/chat/composer/inline-refs'
 import { LARGE_PASTE_MAX_BYTES, LARGE_PASTE_TITLE_PREVIEW_CHARS, pasteSizeLabel } from '@/app/chat/composer/large-paste'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { useI18n } from '@/i18n'
+import type { AppshotText } from '@/lib/appshot-context'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { attachmentId, contextPath, pathLabel } from '@/lib/chat-runtime'
 import { readDesktopFileDataUrlLocalFirst, selectDesktopPaths } from '@/lib/desktop-fs'
@@ -114,8 +115,10 @@ export async function resolveImageAttachmentPreview(filePath: string, previewSou
 
 /** A text attachment that is not a typed paste (a screenshot's window text). */
 export interface PastedTextOptions {
-  /** App name: main names the file after it instead of `pasted_content_…`. */
+  /** App name: with `appshot`, main names the file after it instead of `pasted_content_…`. */
   name?: string
+  /** The appshot this text belongs to: tags the chip and puts the id into the file name. */
+  appshot?: { id: string; read: AppshotText }
   /** Chip label in place of "Pasted content"; the size suffix stays. */
   label?: string
   /** Checked after the save, before the chip is added: false drops it and deletes its file. */
@@ -125,6 +128,11 @@ export interface PastedTextOptions {
    * attaching anything, so the caller says why (never "Pasted text is too large").
    */
   onMessagingChat?: () => void
+}
+
+/** An image attachment that is one half of an appshot. */
+export interface ImageBlobOptions {
+  appshotId?: string
 }
 
 export interface DroppedFile {
@@ -639,7 +647,7 @@ export function useComposerActions({
   )
 
   const attachImagePath = useCallback(
-    async (filePath: string, previewSource?: Blob | null) => {
+    async (filePath: string, previewSource?: Blob | null, { appshotId }: ImageBlobOptions = {}) => {
       if (!filePath) {
         return false
       }
@@ -650,7 +658,8 @@ export function useComposerActions({
         kind: 'image',
         label: pathLabel(filePath),
         detail: filePath,
-        path: filePath
+        path: filePath,
+        ...(appshotId ? { appshot: { id: appshotId, part: 'image' as const } } : {})
       }
 
       attachToMain(baseAttachment)
@@ -713,7 +722,7 @@ export function useComposerActions({
   )
 
   const attachImageBlob = useCallback(
-    async (blob: Blob, isCurrent: () => boolean = () => true) => {
+    async (blob: Blob, isCurrent: () => boolean = () => true, options: ImageBlobOptions = {}) => {
       if (blob.size === 0 || !isCurrent()) {
         return false
       }
@@ -742,7 +751,7 @@ export function useComposerActions({
         // Reuse the in-hand blob for the chip preview — do not re-read the
         // just-written temp file as a data URL. A late component unmount must
         // not leak the attach: attach only while still current.
-        return isCurrent() ? attachImagePath(savedPath, blob) : false
+        return isCurrent() ? attachImagePath(savedPath, blob, options) : false
       } catch (err) {
         notifyError(err, copy.imageAttachFailed)
 
@@ -837,7 +846,7 @@ export function useComposerActions({
    * is not a paste (`onMessagingChat`) is not attached there at all.
    */
   const attachPastedText = useCallback(
-    async (text: string, { isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
+    async (text: string, { appshot, isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
       const save = window.hermesDesktop?.savePastedText
 
       if (!text || !save) {
@@ -866,7 +875,7 @@ export function useComposerActions({
       }
 
       try {
-        const savedPath = await save(text, name)
+        const savedPath = appshot ? await save(text, name, appshot.id) : await save(text)
 
         if (!savedPath) {
           return false
@@ -886,7 +895,8 @@ export function useComposerActions({
           detail: contextPath(savedPath, currentCwd),
           refText: `@file:${formatRefValue(savedPath, 'file')}`,
           path: savedPath,
-          titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS)
+          titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS),
+          ...(appshot ? { appshot: { id: appshot.id, part: 'text' as const, read: appshot.read, removed: [] } } : {})
         })
 
         return true
@@ -1077,6 +1087,11 @@ export function useComposerActions({
   const removeAttachment = useCallback(
     async (id: string) => {
       const removed = scope.remove(id)
+
+      // An appshot's window text was read from another app, not picked by the person: it goes with its chip.
+      if (removed?.appshot?.part === 'text' && removed.path) {
+        void window.hermesDesktop?.deletePastedText?.(removed.path).catch(() => undefined)
+      }
 
       if (
         removed?.kind === 'image' &&

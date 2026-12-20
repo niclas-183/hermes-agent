@@ -78,6 +78,7 @@ const shortString = (value: unknown): value is string =>
 // One header line each in the attachment: control and line-break chars become spaces.
 const oneLine = (value: string) =>
   value
+    // eslint-disable-next-line no-control-regex -- stripping control characters is the point
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
     .replace(/ {2,}/g, ' ')
     .trim()
@@ -92,6 +93,7 @@ const appFor = (process: string, app: unknown) =>
 
 // A typed search (whitespace) or an over-long value is no URL.
 const urlFor = (url: unknown) =>
+  // eslint-disable-next-line no-control-regex -- a control character means no URL
   typeof url === 'string' && url.length <= URL_MAX && /^[^\s\u0000-\u001f\u007f-\u009f]+$/.test(url) ? url : undefined
 
 function contextFor(message: Record<string, unknown>, process: string): ScreenshotWindowContext {

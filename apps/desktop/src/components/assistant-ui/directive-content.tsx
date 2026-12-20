@@ -73,7 +73,7 @@ const ABSOLUTE_PATH_RE = /^(?:[a-z][a-z\d+.-]*:|\/|~|[a-z]:[\\/]|\\\\)/i
 
 /** `file.attach` refs are workspace-relative when the file sits inside the
  *  session's cwd; resolve them there before reading or opening them. */
-function useSessionFilePath(path: string): string {
+export function useSessionFilePath(path: string): string {
   const cwd = useStore(useSessionView().$cwd)
 
   if (!path || ABSOLUTE_PATH_RE.test(path) || !cwd) {
@@ -163,19 +163,17 @@ export const DirectiveText: TextMessagePartComponent = ({ text }: TextMessagePar
   <DirectiveContent text={text ?? ''} />
 )
 
-/** Image refs render as a thumbnail rather than a chip — matches how persisted
- * messages render after the backend embeds the data URL, so the UX is stable
- * across initial send and refresh. */
-const DirectiveImage: FC<{ id: string; label: string }> = ({ id: refId, label }) => {
+/** An image ref's two sources: `src`, the bounded thumbnail painted inline, and
+ *  `zoomSrc`, the full resolution the lightbox and download use. Keeping inline
+ *  bounded is what lets the in-flight bubble render an `@image:<path>` ref without
+ *  the multi-image paint freeze the 512px cap exists to prevent (#93204). `failed`
+ *  when the file is unreadable (moved, pruned, out of reach). */
+export function useDirectiveImageSource(refId: string): { failed: boolean; id: string; src: string | null; zoomSrc: string | null } {
   const id = useSessionFilePath(refId)
   // `blob:` joins the direct-URL set: the object URL is already renderer-local
   // (the whole point of the OS-drop preview path), so painting it is free of
   // the IPC read the path branch would issue.
   const isUrl = /^(?:https?|data|blob):/i.test(id)
-  // `src` is the bounded thumbnail painted inline; `zoomSrc` is the full-
-  // resolution source the lightbox and download use. Keeping inline bounded is
-  // what lets the in-flight bubble render an `@image:<path>` ref without the
-  // multi-image paint freeze the 512px cap exists to prevent (#93204).
   const [src, setSrc] = useState<string | null>(isUrl ? id : null)
   const [zoomSrc, setZoomSrc] = useState<string | null>(isUrl ? id : null)
   const [failed, setFailed] = useState(false)
@@ -198,8 +196,8 @@ const DirectiveImage: FC<{ id: string; label: string }> = ({ id: refId, label })
           return
         }
 
-        // An unreadable file (moved, pruned, out of reach) falls back to the
-        // chip rather than leaving the placeholder pulsing forever.
+        // An unreadable file falls back to the chip rather than leaving the
+        // placeholder pulsing forever.
         if (isReadFileErrorResult(url) || !url) {
           setFailed(true)
 
@@ -224,6 +222,15 @@ const DirectiveImage: FC<{ id: string; label: string }> = ({ id: refId, label })
       alive = false
     }
   }, [id, isUrl])
+
+  return { failed, id, src, zoomSrc }
+}
+
+/** Image refs render as a thumbnail rather than a chip — matches how persisted
+ * messages render after the backend embeds the data URL, so the UX is stable
+ * across initial send and refresh. */
+const DirectiveImage: FC<{ id: string; label: string }> = ({ id: refId, label }) => {
+  const { failed, id, src, zoomSrc } = useDirectiveImageSource(refId)
 
   if (failed) {
     // The thumbnail's stand-in: an image ref's path is usually a gateway cache path, so name the file.

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { type Translations, useI18n } from '@/i18n'
+import { appshotImageFileName, newAppshotId } from '@/lib/appshot'
 import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
@@ -80,6 +81,16 @@ export function useComposerScreenshot({
       const capturedGeneration = generation
       const isCurrent = () => mounted && capturedGeneration === generation
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
+      // One id per gesture tags both halves from the start; the chip is found by it (`data-appshot-id`).
+      const appshotId = newAppshotId()
+
+      // The text joins its screenshot only while that is still in this draft: removing the
+      // screenshot removed the appshot, so text arriving after it is dropped (and its file deleted).
+      const imageInDraft = () =>
+        scope.attachments.$attachments
+          .get()
+          .some(attachment => attachment?.appshot?.id === appshotId && attachment.appshot.part === 'image')
+
       busy = true
 
       // Window text (main reads it in parallel) is attached after the image, outside busy:
@@ -101,10 +112,13 @@ export function useComposerScreenshot({
 
         if (result.ok) {
           // Attached even with an empty body: the header still names the window (and its URL).
-          await attachPastedText?.(formatAppshotText(result), {
+          const read = { context: result.context, text: result.text, truncated: result.truncated }
+
+          await attachPastedText?.(formatAppshotText(read), {
+            appshot: { id: appshotId, read },
             name: result.context.app,
             label: withApp(copy.textAttachmentLabel, result.context.app),
-            isCurrent,
+            isCurrent: () => isCurrent() && imageInDraft(),
             onMessagingChat: () => notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
           })
 
@@ -118,28 +132,14 @@ export function useComposerScreenshot({
         }
       }
 
-      void (async () => {
+      // The one place an appshot reaches the draft: its screenshot, then its window text
+      // (outside busy, so a slow read never holds the image or the next gesture). A later
+      // destination setting routes here.
+      const attachAppshot = async (png: Uint8Array) => {
         let attached = false
 
         try {
-          const result = await api.capture(requestId)
-
-          if (!isCurrent()) {
-            report(latest.current.copy.contextChanged)
-
-            return
-          }
-
-          if (!result.ok) {
-            report(latest.current.copy.captureFailed)
-
-            return
-          }
-
-          // Reuse paste/image ingestion. Its final guard runs AFTER saving the
-          // native bytes, before adding a chip, so a session swap cannot leak it.
-          const blob = new Blob([new Uint8Array(result.png)], { type: 'image/png' })
-          attached = (await attach(blob, isCurrent)) !== false && isCurrent()
+          attached = (await attachAppshotImage(attach, png, appshotId, isCurrent)) && isCurrent()
 
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
@@ -153,6 +153,30 @@ export function useComposerScreenshot({
         if (attached) {
           await attachText()
         }
+      }
+
+      void (async () => {
+        let png: Uint8Array | undefined
+
+        try {
+          const result = await api.capture(requestId)
+
+          if (!isCurrent()) {
+            report(latest.current.copy.contextChanged)
+          } else if (!result.ok) {
+            report(latest.current.copy.captureFailed)
+          } else {
+            png = result.png
+          }
+        } catch {
+          report(latest.current.copy.captureFailed)
+        }
+
+        if (png) {
+          await attachAppshot(png)
+        } else {
+          busy = false
+        }
       })()
     })
 
@@ -162,5 +186,21 @@ export function useComposerScreenshot({
       offStatus()
       offRequest()
     }
-  }, [sessionKey, focusKey, visible, scope.target, surfaceId])
+  }, [sessionKey, focusKey, visible, scope.target, scope.attachments, surfaceId])
+}
+
+/**
+ * An appshot's screenshot, through the paste/image ingestion: its final guard runs AFTER
+ * saving the bytes, before adding a chip, so a session swap cannot leak it. The file name
+ * puts the appshot id into the saved file's name.
+ */
+async function attachAppshotImage(
+  attach: NonNullable<ChatBarProps['onAttachImageBlob']>,
+  png: Uint8Array,
+  appshotId: string,
+  isCurrent: () => boolean
+): Promise<boolean> {
+  const file = new File([new Uint8Array(png)], appshotImageFileName(appshotId), { type: 'image/png' })
+
+  return (await attach(file, isCurrent, { appshotId })) !== false
 }

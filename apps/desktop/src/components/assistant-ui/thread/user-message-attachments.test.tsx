@@ -107,3 +107,36 @@ describe('sent user image attachment alignment (HADESK-842)', () => {
     expect(imagesMatch?.[1] ?? '').toMatch(/justify-content:\s*flex-end;/)
   })
 })
+
+describe('sent appshot attachments', () => {
+  const withRefs = (id: string, attachmentRefs: string[]): ThreadMessage => {
+    const base = userMessage(id, 'what is on this page?')
+    assert(base.role === 'user')
+
+    return { ...base, metadata: { ...base.metadata, custom: { ...base.metadata.custom, attachmentRefs } } }
+  }
+
+  const imageRef = '@image:/home/me/.config/Hermes/composer-images/appshot_0a1b2c3d_abcdef.png'
+  const textRef = '@file:attachments/helium_appshot_0a1b2c3d_2026-12-20_abcdef.txt'
+
+  it('renders a screenshot and its window text file, as reloaded, as one appshot chip', async () => {
+    const { container } = render(<Harness messages={[withRefs('appshot', [textRef, imageRef]), assistantMessage()]} />)
+
+    await waitFor(() => expect(container.querySelector('[data-appshot-id="0a1b2c3d"]')).not.toBeNull())
+    const attachments = container.querySelector<HTMLElement>('[data-slot="aui_user-message-attachments"]')!
+    expect(attachments.querySelector('[data-appshot-id="0a1b2c3d"]')).not.toBeNull()
+    expect(attachments.querySelector('[data-slot="aui_directive-chip"]')).toBeNull()
+    expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).toBeNull()
+  })
+
+  it('keeps unmatched halves as the ordinary file chip and image', async () => {
+    const lone = '@file:attachments/helium_appshot_ffffffff_2026-12-20_abcdef.txt'
+    const { container } = render(<Harness messages={[withRefs('halves', [lone, imageRef]), assistantMessage()]} />)
+
+    await waitFor(() => expect(container.querySelector('[data-slot="aui_user-message-attachments"]')).not.toBeNull())
+    const attachments = container.querySelector<HTMLElement>('[data-slot="aui_user-message-attachments"]')!
+    expect(attachments.querySelector('[data-appshot-id]')).toBeNull()
+    expect(attachments.querySelector('[data-slot="aui_directive-chip"]')).not.toBeNull()
+    expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).not.toBeNull()
+  })
+})

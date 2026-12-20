@@ -40,7 +40,15 @@ const APP_LINE = /^(.*) \((.*)\)$/
 // Each header field is one line.
 const oneLine = (value: string) => value.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ').trim()
 
-export function formatAppshotText({ context, text, truncated }: AppshotText): string {
+export interface FormatAppshotOptions {
+  /** The person removed the window text themselves: the empty body is their choice, so no note explains it. */
+  textRemoved?: boolean
+}
+
+export function formatAppshotText(
+  { context, text, truncated }: AppshotText,
+  { textRemoved = false }: FormatAppshotOptions = {}
+): string {
   const title = oneLine(context.title)
   const url = oneLine(context.url ?? '')
   const lines = [HEADER, `App: ${oneLine(context.app)} (${oneLine(context.process)})`]
@@ -53,7 +61,7 @@ export function formatAppshotText({ context, text, truncated }: AppshotText): st
     lines.push(`URL: ${url}`)
   }
 
-  if (text.trim().length < NOTE_BELOW_CHARS) {
+  if (!textRemoved && text.trim().length < NOTE_BELOW_CHARS) {
     lines.push(`Note: ${url ? PAGE_NOTE : WINDOW_NOTE}`)
   }
 

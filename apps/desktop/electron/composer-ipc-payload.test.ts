@@ -6,6 +6,7 @@ import {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteAppshotIdFromIpc,
   composerPasteNameFromIpc,
   composerPastePathFromIpc,
   composerPasteTextFromIpc
@@ -51,6 +52,16 @@ test('composerPasteNameFromIpc accepts an optional, bounded string name', () => 
 
   for (const name of ['', 42, {}, 'x'.repeat(257)]) {
     assert.throws(() => composerPasteNameFromIpc(name), codeOf('invalid-name'))
+  }
+})
+
+test('composerPasteAppshotIdFromIpc accepts only an optional 8-char lower-case hex id', () => {
+  assert.equal(composerPasteAppshotIdFromIpc(undefined), undefined)
+  assert.equal(composerPasteAppshotIdFromIpc(null), undefined)
+  assert.equal(composerPasteAppshotIdFromIpc('0a1b2c3d'), '0a1b2c3d')
+
+  for (const id of ['', 42, {}, '0A1B2C3D', '0a1b2c3', '0a1b2c3d4', '../x_1234', '0a1b2c3d\n']) {
+    assert.throws(() => composerPasteAppshotIdFromIpc(id), codeOf('invalid-appshot-id'))
   }
 })
 

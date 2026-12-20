@@ -3320,6 +3320,27 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     previewLabel: (label: string) => string
     couldNotPreview: (label: string) => string
     removeAttachment: (label: string) => string
+    /** An appshot: a window screenshot with that window's text, shown as one chip. */
+    appshot: {
+      title: (app: string) => string
+      chipLabel: (app: string, parts: string) => string
+      includesText: string
+      includesUrl: string
+      includesTitle: string
+      markerText: string
+      markerUrl: string
+      screenshot: string
+      windowText: string
+      url: string
+      windowTitle: string
+      characters: (count: number, formatted: string) => string
+      openScreenshot: string
+      openWindowText: string
+      removeAppshot: (app: string) => string
+      removeWindowText: string
+      removeUrl: string
+      removeWindowTitle: string
+    }
     dictating: string
     preparingAudio: string
     speakingResponse: string

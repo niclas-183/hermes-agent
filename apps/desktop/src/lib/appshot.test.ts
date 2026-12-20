@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest'
+
+import type { ComposerAttachment } from '@/store/composer'
+
+import {
+  appshotIdFromPath,
+  appshotIncludedParts,
+  appshotLabel,
+  appshotUrlHost,
+  formatAppshotWithout,
+  groupAppshotRefs,
+  groupComposerAttachments,
+  isAppshotId,
+  newAppshotId
+} from './appshot'
+import { type AppshotText, parseAppshotText } from './appshot-context'
+
+const helium: AppshotText = {
+  context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
+  text: 'Video page text',
+  truncated: true
+}
+
+const image = (id: string, extra: Partial<ComposerAttachment> = {}): ComposerAttachment => ({
+  appshot: { id, part: 'image' },
+  id: `image:/tmp/appshot_${id}_abcdef.png`,
+  kind: 'image',
+  label: `appshot_${id}_abcdef.png`,
+  path: `/tmp/appshot_${id}_abcdef.png`,
+  ...extra
+})
+
+const text = (id: string): ComposerAttachment => ({
+  appshot: { id, part: 'text', read: helium, removed: [] },
+  id: `file:/home/composer-pastes/helium_appshot_${id}_x.txt`,
+  kind: 'file',
+  label: 'Helium window text (1 KB)',
+  path: `/home/composer-pastes/helium_appshot_${id}_x.txt`
+})
+
+const file: ComposerAttachment = { id: 'file:notes.md', kind: 'file', label: 'notes.md', path: 'notes.md' }
+
+describe('appshot ids and names', () => {
+  it('makes fresh 8-hex ids', () => {
+    const ids = new Set(Array.from({ length: 50 }, newAppshotId))
+
+    expect([...ids].every(isAppshotId)).toBe(true)
+    expect(ids.size).toBe(50)
+  })
+
+  it('reads the appshot from a screenshot or window text file name, wherever it sits', () => {
+    expect(appshotIdFromPath('C:\\Users\\me\\AppData\\composer-images\\appshot_0a1b2c3d_abcdef.png')).toEqual({
+      id: '0a1b2c3d',
+      part: 'image'
+    })
+    expect(appshotIdFromPath('attachments/microsoft-word_appshot_0a1b2c3d_2026-12-20_10-00-00-000_abcdef.txt')).toEqual({
+      id: '0a1b2c3d',
+      part: 'text',
+      slug: 'microsoft-word'
+    })
+
+    for (const path of [
+      '/tmp/appshot_0a1b2c3d.png',
+      '/tmp/appshot_0A1B2C3D_abcdef.png',
+      '/tmp/composer_2026_abcdef.png',
+      '/tmp/notepad_window_text_2026_abcdef.txt',
+      '/tmp/pasted_content_2026_abcdef.txt',
+      '/tmp/upload_1234_shot.png'
+    ]) {
+      expect(appshotIdFromPath(path), path).toBeNull()
+    }
+  })
+})
+
+describe('appshot labels', () => {
+  it('names the app with the URL host (scheme optional, www. dropped), else the window title, else nothing', () => {
+    expect(appshotLabel('Helium', appshotIncludedParts(helium))).toEqual({ app: 'Helium', detail: 'youtube.com' })
+    expect(appshotLabel('Helium', { url: 'https://www.example.org:8080/a?b' })).toEqual({
+      app: 'Helium',
+      detail: 'example.org'
+    })
+    expect(appshotLabel('Notepad', { title: 'notes.txt - Notepad', url: undefined })).toEqual({
+      app: 'Notepad',
+      detail: 'notes.txt - Notepad'
+    })
+    expect(appshotLabel('Notepad', { title: undefined, url: undefined })).toEqual({ app: 'Notepad', detail: undefined })
+    expect(appshotLabel('Notepad')).toEqual({ app: 'Notepad', detail: undefined })
+  })
+
+  it('takes a host from what the address bar shows, even when it is not a parseable URL', () => {
+    expect(appshotUrlHost('localhost:3000/app')).toBe('localhost')
+    expect(appshotUrlHost('file:///C:/notes.html')).toBeUndefined()
+    expect(appshotUrlHost('   ')).toBeUndefined()
+  })
+})
+
+describe('appshot parts', () => {
+  it('lists what a read still includes and rewrites it without the removed parts', () => {
+    expect(appshotIncludedParts(helium, ['url'])).toEqual({
+      text: 'Video page text',
+      title: 'YouTube - Helium',
+      url: undefined
+    })
+
+    const withoutText = formatAppshotWithout(helium, ['text'])
+    expect(withoutText).not.toContain('Note:')
+    expect(parseAppshotText(withoutText)).toEqual({ ...helium, text: '', truncated: false })
+
+    expect(parseAppshotText(formatAppshotWithout(helium, ['url', 'title']))).toEqual({
+      context: { app: 'Helium', process: 'helium.exe', title: '' },
+      text: 'Video page text',
+      truncated: true
+    })
+  })
+})
+
+describe('groupComposerAttachments', () => {
+  it('makes one appshot item, in the screenshot place, of a tagged screenshot and its text', () => {
+    const items = groupComposerAttachments([file, image('0a1b2c3d'), text('0a1b2c3d')])
+
+    expect(items).toEqual([
+      { kind: 'attachment', attachment: file },
+      { kind: 'appshot', id: '0a1b2c3d', image: image('0a1b2c3d'), text: text('0a1b2c3d') }
+    ])
+  })
+
+  it('keeps a screenshot whose text has not arrived an ordinary image chip, and one that had text an appshot', () => {
+    expect(groupComposerAttachments([image('0a1b2c3d')])).toEqual([{ kind: 'attachment', attachment: image('0a1b2c3d') }])
+
+    const named = image('0a1b2c3d', { appshot: { app: 'Helium', id: '0a1b2c3d', part: 'image' } })
+    expect(groupComposerAttachments([named])).toEqual([{ kind: 'appshot', id: '0a1b2c3d', image: named }])
+  })
+
+  it('groups by the in-memory tag only: names alone, other ids and a lone text stay separate chips', () => {
+    const untagged = { ...image('0a1b2c3d'), appshot: undefined }
+    const items = groupComposerAttachments([text('11111111'), untagged, image('22222222'), text('0a1b2c3d')])
+
+    expect(items.map(item => item.kind)).toEqual(['attachment', 'attachment', 'attachment', 'attachment'])
+  })
+})
+
+describe('groupAppshotRefs', () => {
+  const imageRef = '@image:/home/me/.config/Hermes/composer-images/appshot_0a1b2c3d_abcdef.png'
+  const textRef = '@file:attachments/helium_appshot_0a1b2c3d_2026_abcdef.txt'
+
+  it('pairs a sent screenshot and window text by the id in their names, in either order', () => {
+    const plain = '@file:notes.md'
+
+    expect(groupAppshotRefs([textRef, plain, imageRef])).toEqual({
+      appshots: [
+        {
+          id: '0a1b2c3d',
+          imageRef,
+          imageSource: '/home/me/.config/Hermes/composer-images/appshot_0a1b2c3d_abcdef.png',
+          slug: 'helium',
+          textPath: 'attachments/helium_appshot_0a1b2c3d_2026_abcdef.txt',
+          textRef
+        }
+      ],
+      rest: [plain]
+    })
+  })
+
+  it('reads the optimistic bubble shapes: a quoted path and a markdown object-URL image', () => {
+    const quoted = '@file:`C:\\Users\\Jo Doe\\.hermes\\composer-pastes\\helium_appshot_0a1b2c3d_2026_abcdef.txt`'
+    const blob = `![${encodeURIComponent('appshot_0a1b2c3d_abcdef.png')}](blob:hermes/1)`
+    const { appshots, rest } = groupAppshotRefs([blob, quoted])
+
+    expect(rest).toEqual([])
+    expect(appshots[0]).toMatchObject({
+      imageSource: 'blob:hermes/1',
+      textPath: 'C:\\Users\\Jo Doe\\.hermes\\composer-pastes\\helium_appshot_0a1b2c3d_2026_abcdef.txt'
+    })
+  })
+
+  it('leaves every ref as it was when its other half is missing, renamed or another appshot', () => {
+    const refs = [
+      imageRef,
+      '@file:attachments/helium_appshot_ffffffff_2026_abcdef.txt',
+      '@image:/tmp/upload_1_shot.png',
+      '@file:upload_2_helium-window-text.txt'
+    ]
+
+    expect(groupAppshotRefs(refs)).toEqual({ appshots: [], rest: refs })
+  })
+})

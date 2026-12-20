@@ -603,16 +603,17 @@ describe('useComposerActions generated paste title metadata', () => {
   })
 })
 
-describe('useComposerActions window text attachment', () => {
+describe('useComposerActions appshot window text attachment', () => {
   afterEach(() => {
     Reflect.deleteProperty(window, 'hermesDesktop')
     vi.clearAllMocks()
   })
 
+  const TEXT_PATH = '/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt'
+  const read = { context: { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt' }, text: 'meeting notes', truncated: false }
+
   const render = () => {
-    const savePastedText = vi.fn(
-      async (_text: string, _name?: string) => '/tmp/composer-pastes/notepad_window_text_1.txt'
-    )
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _appshotId?: string) => TEXT_PATH)
     const deletePastedText = vi.fn(async (_path: string) => true)
     const add = vi.fn<(attachment: ComposerAttachment) => void>()
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText, deletePastedText } })
@@ -635,25 +636,35 @@ describe('useComposerActions window text attachment', () => {
     return { add, deletePastedText, result, savePastedText }
   }
 
-  it('names the file after the app and labels the chip with the given label', async () => {
+  it('names the file after the app and the appshot, labels the chip and tags it with the read', async () => {
     const { add, result, savePastedText } = render()
 
     await expect(
       result.current.attachPastedText('meeting notes', {
+        appshot: { id: '0a1b2c3d', read },
         name: 'Notepad',
         label: 'Notepad window text',
         isCurrent: () => true
       })
     ).resolves.toBe(true)
 
-    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad')
+    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad', '0a1b2c3d')
     expect(add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] },
         kind: 'file',
         label: 'Notepad window text (13 B)',
-        path: '/tmp/composer-pastes/notepad_window_text_1.txt'
+        path: TEXT_PATH
       })
     )
+  })
+
+  it('saves a plain paste without a name, even when one is passed without an appshot', async () => {
+    const { add, result, savePastedText } = render()
+
+    await expect(result.current.attachPastedText('meeting notes', { name: 'Notepad' })).resolves.toBe(true)
+    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes')
+    expect(add.mock.calls[0]![0].appshot).toBeUndefined()
   })
 
   it('adds no chip when the draft changed while the file was saved, and deletes that file', async () => {
@@ -662,14 +673,18 @@ describe('useComposerActions window text attachment', () => {
     savePastedText.mockImplementationOnce(async () => {
       current = false
 
-      return '/tmp/composer-pastes/notepad_window_text_1.txt'
+      return TEXT_PATH
     })
 
     await expect(
-      result.current.attachPastedText('meeting notes', { name: 'Notepad', isCurrent: () => current })
+      result.current.attachPastedText('meeting notes', {
+        appshot: { id: '0a1b2c3d', read },
+        name: 'Notepad',
+        isCurrent: () => current
+      })
     ).resolves.toBe(false)
     expect(add).not.toHaveBeenCalled()
-    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith('/tmp/composer-pastes/notepad_window_text_1.txt')
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(TEXT_PATH)
   })
 
   it('keeps the file of an attached chip', async () => {
@@ -677,6 +692,74 @@ describe('useComposerActions window text attachment', () => {
 
     await expect(result.current.attachPastedText('meeting notes', { isCurrent: () => true })).resolves.toBe(true)
     expect(deletePastedText).not.toHaveBeenCalled()
+  })
+})
+
+describe('useComposerActions appshot removal', () => {
+  afterEach(() => {
+    $composerAttachments.set([])
+    Reflect.deleteProperty(window, 'hermesDesktop')
+    vi.clearAllMocks()
+  })
+
+  const read = { context: { app: 'Notepad', process: 'notepad.exe', title: '' }, text: 'notes', truncated: false }
+
+  const text: ComposerAttachment = {
+    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] },
+    id: 'file:/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt',
+    kind: 'file',
+    label: 'Notepad window text (1 KB)',
+    path: '/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt'
+  }
+
+  const paste: ComposerAttachment = {
+    id: 'file:/tmp/composer-pastes/pasted_content_1.txt',
+    kind: 'file',
+    label: 'Pasted content (4 KB)',
+    path: '/tmp/composer-pastes/pasted_content_1.txt'
+  }
+
+  it('deletes the window text file of a removed appshot chip, never that of a removed paste', async () => {
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText } })
+    $composerAttachments.set([text, paste])
+
+    const { result } = renderHook(() =>
+      useComposerActions({ activeSessionId: null, currentCwd: '', requestGateway: vi.fn() })
+    )
+
+    await act(async () => {
+      await result.current.removeAttachment(paste.id)
+      await result.current.removeAttachment(text.id)
+    })
+
+    expect($composerAttachments.get()).toEqual([])
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(text.path)
+  })
+
+  it('tags an appshot screenshot with its id and passes the name that carries it to main', async () => {
+    const saveImageBuffer = vi.fn(async (_data: Uint8Array, _ext: string, _name?: string) => '/tmp/appshot_0a1b2c3d_abcdef.png')
+    const add = vi.fn<(attachment: ComposerAttachment) => void>()
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { saveImageBuffer } })
+    vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:shot'), revokeObjectURL: vi.fn() })
+
+    const { result } = renderHook(() =>
+      useComposerActions({
+        activeSessionId: null,
+        currentCwd: '',
+        requestGateway: vi.fn(),
+        scope: { add, remove: vi.fn(() => null), target: 'main', update: vi.fn(() => true), updateIfCurrent: vi.fn(() => true) }
+      })
+    )
+
+    const file = new File([new Uint8Array([1])], 'appshot_0a1b2c3d.png', { type: 'image/png' })
+    await expect(result.current.attachImageBlob(file, () => true, { appshotId: '0a1b2c3d' })).resolves.toBe(true)
+
+    expect(saveImageBuffer.mock.calls[0]![2]).toBe('appshot_0a1b2c3d.png')
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ appshot: { id: '0a1b2c3d', part: 'image' }, kind: 'image' })
+    )
+    vi.unstubAllGlobals()
   })
 })
 

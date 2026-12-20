@@ -458,8 +458,9 @@ declare global {
         viewport?: { height: number; width: number }
         webContentsId: number
       }) => Promise<string>
-      /** `name`: an app name; main names the file `<slug>_window_text_…` instead of `pasted_content_…`. */
-      savePastedText: (text: string, name?: string) => Promise<string>
+      /** With an `appshotId` (8 hex chars), main names the file `<slug of name>_appshot_<id>_…`
+       *  instead of `pasted_content_…`, so a sent message can pair it with its screenshot. */
+      savePastedText: (text: string, name?: string, appshotId?: string) => Promise<string>
       /** Delete a file savePastedText wrote (only those); false when already gone. Desktop only. */
       deletePastedText?: (path: string) => Promise<boolean>
       saveClipboardImage: () => Promise<string>

@@ -46,6 +46,13 @@ describe('formatAppshotText', () => {
     expect(formatAppshotText({ context: helium, text: 'x'.repeat(200), truncated: false })).not.toContain('Note:')
   })
 
+  it('explains no missing text the person removed themselves', () => {
+    const content = formatAppshotText({ context: helium, text: '', truncated: false }, { textRemoved: true })
+
+    expect(content).not.toContain('Note:')
+    expect(parseAppshotText(content)).toEqual({ context: helium, text: '', truncated: false })
+  })
+
   it('ends a truncated body with the visible marker', () => {
     expect(formatAppshotText({ context: notepad, text: longBody, truncated: true })).toMatch(
       /\n\n\[Truncated by Hermes: the window had more than 200,000 characters of text\.\]$/

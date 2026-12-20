@@ -2,6 +2,7 @@ import { ActionBarPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiStat
 import { useStore } from '@nanostores/react'
 import { type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
+import { AppshotRefChip } from '@/app/chat/composer/appshot-chip'
 import { useComposerScope } from '@/app/chat/composer/scope'
 import { $widthClass } from '@/app/redesign/breakpoints'
 import { DirectiveContent, isMediaAttachmentRef } from '@/components/assistant-ui/directive-content'
@@ -29,6 +30,7 @@ import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
+import { groupAppshotRefs } from '@/lib/appshot'
 import { triggerHaptic } from '@/lib/haptics'
 import { StopFilled } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
@@ -271,6 +273,20 @@ const ProcessNotificationNote: FC<{ text: string }> = ({ text }) => {
   const detail = newline === -1 ? '' : body.slice(newline + 1).trim()
 
   return <BackgroundResult process report={detail} text={headline} />
+}
+
+/** A sent turn's attachment row: each appshot (its screenshot and window text) as one chip, then the rest. */
+function SentAttachmentRefs({ refs }: { refs: readonly string[] }) {
+  const { appshots, rest } = groupAppshotRefs(refs)
+
+  return (
+    <>
+      {appshots.map(group => (
+        <AppshotRefChip group={group} key={group.id} />
+      ))}
+      {rest.length > 0 && <DirectiveContent text={rest.join(' ')} />}
+    </>
+  )
 }
 
 function isChipOnlyTurn(hasBody: boolean, attachmentRefs: readonly string[]): boolean {
@@ -732,7 +748,7 @@ export const UserMessage: FC<{
           // render as thumbnails, file refs as chips; no border.
           attachmentRefs.length > 0 && !chipOnlyTurn ? (
             <div className="mb-2 flex flex-wrap gap-1" data-slot="aui_user-message-attachments">
-              <DirectiveContent text={attachmentRefs.join(' ')} />
+              <SentAttachmentRefs refs={attachmentRefs} />
             </div>
           ) : null
         }

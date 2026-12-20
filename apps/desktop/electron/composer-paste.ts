@@ -4,10 +4,13 @@ import path from 'node:path'
 
 export const COMPOSER_PASTES_DIRNAME = 'composer-pastes'
 
-// writeComposerPaste's own names: `pasted_content_…` or `<slug>_window_text_…`.
-const COMPOSER_PASTE_FILE_RE = /^(?:pasted_content|[a-z0-9-]+_window_text)_[\w-]+\.txt$/
+/** An appshot's id (`src/lib/appshot.ts`): it names the window text file so a sent message can pair it with its screenshot. */
+export const APPSHOT_ID_RE = /^[0-9a-f]{8}$/
 
-/** A screenshot's window text file is named after its app (never the window title): ASCII, at most 40 chars. */
+// writeComposerPaste's own names: `pasted_content_…` or `<slug>_appshot_<id>_…`.
+const COMPOSER_PASTE_FILE_RE = /^(?:pasted_content|[a-z0-9-]+_appshot_[0-9a-f]{8})_[\w-]+\.txt$/
+
+/** An appshot's window text file is named after its app (never the window title): ASCII, at most 40 chars. */
 function windowTextSlug(name: string): string {
   const slug = name
     .toLowerCase()
@@ -30,12 +33,20 @@ function windowTextSlug(name: string): string {
  * `<HERMES_HOME>/composer-pastes` (agent/context_references.py::_resolve_path),
  * and on Linux/macOS userData is a different tree (#117149).
  */
-export async function writeComposerPaste(hermesHome: string, text: string, name?: string): Promise<string> {
+export async function writeComposerPaste(
+  hermesHome: string,
+  text: string,
+  appshot?: { app: string; id: string }
+): Promise<string> {
+  if (appshot && !APPSHOT_ID_RE.test(appshot.id)) {
+    throw Object.assign(new Error('savePastedText: invalid appshot id'), { code: 'invalid-appshot-id' })
+  }
+
   const dir = path.join(hermesHome, COMPOSER_PASTES_DIRNAME)
   await fs.promises.mkdir(dir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '')
   const random = crypto.randomBytes(3).toString('hex')
-  const prefix = name === undefined ? 'pasted_content' : `${windowTextSlug(name)}_window_text`
+  const prefix = appshot ? `${windowTextSlug(appshot.app)}_appshot_${appshot.id}` : 'pasted_content'
   const filePath = path.join(dir, `${prefix}_${stamp}_${random}.txt`)
   await fs.promises.writeFile(filePath, text, 'utf8')
 
