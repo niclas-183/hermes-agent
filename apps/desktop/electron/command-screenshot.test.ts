@@ -272,12 +272,29 @@ describe('Windows screenshot window text', () => {
     expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
     expect(await invoke('text', event, 42)).toEqual({ ok: false, reason: 'disabled' })
 
-    electron.extractWindowText.mockResolvedValueOnce({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })
+    electron.extractWindowText.mockResolvedValueOnce({
+      status: 'denied',
+      by: 'process',
+      process: 'keepassxc.exe',
+      app: 'KeePassXC'
+    })
     await invoke('capture', other.event, gesture(other.sender))
     const denied = other.sender.send.mock.calls.at(-1)![1]
     expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('privacy list'))
     expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
+
+    // A name match (a sign-in page in a browser) blames no app, and the log names only the list.
+    electron.extractWindowText.mockResolvedValueOnce({
+      status: 'denied',
+      by: 'name',
+      process: 'chrome.exe',
+      app: 'Google Chrome'
+    })
+    await invoke('capture', other.event, gesture(other.sender))
+    const page = other.sender.send.mock.calls.at(-1)![1]
+    expect(await invoke('text', other.event, page)).toEqual({ ok: false, reason: 'denied-name' })
+    expect(log).toHaveBeenLastCalledWith('[screenshot] window text skipped: privacy list (name)')
   })
 
   it('hands the renderer a redacted read and never logs the secret', async () => {

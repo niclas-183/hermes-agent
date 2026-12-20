@@ -1153,6 +1153,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       includeTextDesc: string
       textAttachmentLabel: string
       textDenied: string
+      textDeniedName: string
       textUnavailable: string
       textMessagingChat: string
     }

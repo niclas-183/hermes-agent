@@ -6207,6 +6207,7 @@
     "settings.screenshot.statusTitle",
     "settings.screenshot.textAttachmentLabel",
     "settings.screenshot.textDenied",
+    "settings.screenshot.textDeniedName",
     "settings.screenshot.textMessagingChat",
     "settings.screenshot.textUnavailable",
     "settings.screenshot.unavailable",

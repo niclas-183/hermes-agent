@@ -87,7 +87,10 @@ export type ScreenshotTextResult =
       /** How many values main redacted in the title, URL and text together. */
       redactions: number
     }
+  /** The app is on the privacy list: no title, URL or text. */
   | { ok: false; reason: 'denied'; app: string }
+  /** The title, app name or URL host names a password manager or sign-in window: no title, URL or text. */
+  | { ok: false; reason: 'denied-name' }
   | { ok: false; reason: 'disabled' | 'unavailable' }
 
 export interface ScreenshotApi {

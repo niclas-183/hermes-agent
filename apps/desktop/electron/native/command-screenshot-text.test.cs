@@ -43,7 +43,8 @@ internal static class CommandScreenshotTextTest
 
     private static string Verdict(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
     {
-        return CommandScreenshotText.IsDenied(owner, title, processes, names) ? CommandScreenshotText.Denied(owner) : "allowed";
+        string by = CommandScreenshotText.Denial(owner, title, processes, names);
+        return by == null ? "allowed" : CommandScreenshotText.Denied(owner, by);
     }
 
     private static void ExpectDenyChecks(HashSet<string> names)
@@ -52,24 +53,27 @@ internal static class CommandScreenshotTextTest
         WindowOwner frameHost = new WindowOwner(7, "applicationframehost.exe", "Application Frame Host", false, "");
         Expect("unresolved frame host, plain title", Verdict(frameHost, "Calculator", processes, names), "allowed");
         Expect("unresolved frame host, denied title", Verdict(frameHost, "Windows Security", processes, names),
-            "{\"status\":\"denied\",\"process\":\"applicationframehost.exe\",\"app\":\"Application Frame Host\"}");
+            "{\"status\":\"denied\",\"by\":\"name\",\"process\":\"applicationframehost.exe\"," +
+            "\"app\":\"Application Frame Host\"}");
         WindowOwner hosted = new WindowOwner(8, "sechealthui.exe", "SecHealthUI", false,
             "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI");
         Expect("hosted app on the process list", Verdict(hosted, "Home", processes, names),
-            "{\"status\":\"denied\",\"process\":\"sechealthui.exe\",\"app\":\"SecHealthUI\"}");
+            "{\"status\":\"denied\",\"by\":\"process\",\"process\":\"sechealthui.exe\",\"app\":\"SecHealthUI\"}");
         Expect("hosted app off the process list", Verdict(hosted, "Home", NoProcesses, names), "allowed");
+        Expect("process list wins over a denied title", Verdict(hosted, "Windows Security", processes, names),
+            "{\"status\":\"denied\",\"by\":\"process\",\"process\":\"sechealthui.exe\",\"app\":\"SecHealthUI\"}");
         WindowOwner chrome = new WindowOwner(9, "chrome.exe", "Google Chrome", false, "");
         Expect("browser tab by title", Verdict(chrome, "Vaults | Bitwarden Web vault - Google Chrome", NoProcesses, names),
-            "{\"status\":\"denied\",\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"}");
+            "{\"status\":\"denied\",\"by\":\"name\",\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"}");
         Expect("browser tab, plain title", Verdict(chrome, "Zookeeper - Google Chrome", NoProcesses, names), "allowed");
         Expect("browser tab, credentials in context", Verdict(chrome,
             "Managing credentials - GitHub - Google Chrome", NoProcesses, names), "allowed");
         WindowOwner packaged = new WindowOwner(10, "app.exe", "App", false, "AgileBits.1Password_8wekyb3d8bbwe!1Password");
         Expect("package id", Verdict(packaged, "Main", NoProcesses, names),
-            "{\"status\":\"denied\",\"process\":\"app.exe\",\"app\":\"App\"}");
+            "{\"status\":\"denied\",\"by\":\"name\",\"process\":\"app.exe\",\"app\":\"App\"}");
         WindowOwner named = new WindowOwner(11, "pm.exe", "Proton Pass", false, "");
         Expect("app name", Verdict(named, "Main", NoProcesses, names),
-            "{\"status\":\"denied\",\"process\":\"pm.exe\",\"app\":\"Proton Pass\"}");
+            "{\"status\":\"denied\",\"by\":\"name\",\"process\":\"pm.exe\",\"app\":\"Proton Pass\"}");
         Expect("no names given", Verdict(named, "Main", NoProcesses, DeniedNames.Keys("")), "allowed");
     }
 

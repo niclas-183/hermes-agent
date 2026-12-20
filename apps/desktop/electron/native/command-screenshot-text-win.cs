@@ -371,18 +371,22 @@ internal static class CommandScreenshotText
     }
 
     // Never the title: it may name the vault entry that got the window denied.
-    internal static string Denied(WindowOwner owner)
+    // "by" says which list matched (Denial), so Hermes can word its notice.
+    internal static string Denied(WindowOwner owner, string by)
     {
-        return "{\"status\":\"denied\",\"process\":" + Quote(owner.Process) + ",\"app\":" + Quote(owner.App) + "}";
+        return "{\"status\":\"denied\",\"by\":\"" + by + "\",\"process\":" + Quote(owner.Process) +
+            ",\"app\":" + Quote(owner.App) + "}";
     }
 
-    // The hosted app's process for a UWP window, then its title, app name and
-    // package id by name: a password manager in a browser tab or a frame host
-    // window is denied too.
-    internal static bool IsDenied(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
+    // "process" for the hosted app's process for a UWP window, else "name" for
+    // its title, app name or package id: a password manager in a browser tab
+    // or a frame host window is denied too. Null: not denied.
+    internal static string Denial(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
     {
-        return processes.Contains(owner.Process) || DeniedNames.Matches(names, title) ||
-            DeniedNames.Matches(names, owner.App) || DeniedNames.Matches(names, owner.Aumid);
+        if (processes.Contains(owner.Process)) return "process";
+        bool named = DeniedNames.Matches(names, title) || DeniedNames.Matches(names, owner.App) ||
+            DeniedNames.Matches(names, owner.Aumid);
+        return named ? "name" : null;
     }
 
     private static string Title(IntPtr window)
@@ -495,9 +499,11 @@ internal static class CommandScreenshotText
 
         // Before any UIA call and before the title leaves: a denied app's tree
         // is never touched, and its title (an entry name) never leaves this process.
-        if (IsDenied(owner, "", deny, denyNames)) return Denied(owner);
+        string by = Denial(owner, "", deny, denyNames);
+        if (by != null) return Denied(owner, by);
         string title = Title(window);
-        if (IsDenied(owner, title, deny, denyNames)) return Denied(owner);
+        by = Denial(owner, title, deny, denyNames);
+        if (by != null) return Denied(owner, by);
         WindowContext context = new WindowContext(owner.Process, owner.App, title);
         // A UWP app that is suspended or minimised: identified by name only, and its text is not read.
         if (owner.Process == WindowIdentity.FrameHostProcess) return Unavailable("frame-host", context);

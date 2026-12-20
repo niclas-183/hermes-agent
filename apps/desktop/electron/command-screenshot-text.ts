@@ -81,7 +81,10 @@ export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
 ]
 
 /** Every name rule, passed to the helper as `--deny-names`: the single authority for both checks. */
-export const WINDOW_TEXT_DENIED_NAME_RULES: readonly string[] = [...WINDOW_TEXT_DENIED_NAMES, ...WINDOW_TEXT_DENIED_PHRASES]
+export const WINDOW_TEXT_DENIED_NAME_RULES: readonly string[] = [
+  ...WINDOW_TEXT_DENIED_NAMES,
+  ...WINDOW_TEXT_DENIED_PHRASES
+]
 
 export function isWindowTextDenied(process: string): boolean {
   return WINDOW_TEXT_DENIED_PROCESSES.includes(process.toLowerCase())
@@ -161,12 +164,16 @@ function urlHost(url: string): string {
   }
 }
 
-/** A window is denied by its process, or by a denied name in its title, app name or URL host. */
-export function isWindowContextDenied(context: ScreenshotWindowContext): boolean {
-  return (
-    isWindowTextDenied(context.process) ||
-    [context.title, context.app, context.url ? urlHost(context.url) : ''].some(isWindowNameDenied)
-  )
+/** Why a window is denied: its process is on the list, or a denied name is in its title, app name or URL host. */
+export type WindowDenial = 'process' | 'name'
+
+/** The process list wins: a password manager is named as itself even when its title matched too. */
+export function windowContextDenial(context: ScreenshotWindowContext): WindowDenial | null {
+  if (isWindowTextDenied(context.process)) {
+    return 'process'
+  }
+
+  return [context.title, context.app, context.url ? urlHost(context.url) : ''].some(isWindowNameDenied) ? 'name' : null
 }
 
 export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'timeout' | 'helper-error'
@@ -186,7 +193,7 @@ export type WindowTextResult =
       partial: boolean
       source: 'text-pattern' | 'tree' | 'mixed' | 'none'
     }
-  | { status: 'denied'; process: string; app: string }
+  | { status: 'denied'; by: WindowDenial; process: string; app: string }
   | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext }
 
 const HELPER_REASONS: readonly WindowTextUnavailableReason[] = ['no-window', 'elevated', 'frame-host']
@@ -282,7 +289,10 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
   }
 
   if (status === 'denied') {
-    return { status, process, app: appFor(process, message.app) }
+    // A helper that does not say a name matched (an older one) denied by process.
+    const by = message.by === 'name' && !isWindowTextDenied(process) ? 'name' : 'process'
+
+    return { status, by, process, app: appFor(process, message.app) }
   }
 
   const { text, truncated, partial, source } = message
@@ -311,7 +321,8 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
 
 /**
  * One JSON line from the helper; anything else is unavailable. A denied window (by process or by name)
- * always wins, with no context: only its process and app name remain, never its title.
+ * always wins, with no context: only its process, its app name and which list matched remain, never
+ * its title.
  */
 export function parseWindowTextResult(stdout: string): WindowTextResult {
   let value: unknown
@@ -332,11 +343,13 @@ export function parseWindowTextResult(stdout: string): WindowTextResult {
     return unavailable('helper-error')
   }
 
-  if (result.status !== 'denied' && result.context && isWindowContextDenied(result.context)) {
-    return { status: 'denied', process: result.context.process, app: result.context.app }
+  if (result.status === 'denied' || !result.context) {
+    return result
   }
 
-  return result
+  const by = windowContextDenial(result.context)
+
+  return by ? { status: 'denied', by, process: result.context.process, app: result.context.app } : result
 }
 
 interface TextHelperChild extends EventEmitter {
@@ -487,7 +500,10 @@ export function toScreenshotTextResult(result: WindowTextResult, level?: Appshot
       return { ...redactedRead(result.context, result.text, result.truncated, result.links),
         ...(level && !result.text ? { notice: 'unavailable' as const } : {}) }
     case 'denied':
-      return { ok: false, reason: 'denied', app: redactSecrets(result.app).text }
+      // A name match is about the page, not the app: no app name, so a browser is never blamed.
+      return result.by === 'name'
+        ? { ok: false, reason: 'denied-name' }
+        : { ok: false, reason: 'denied', app: redactSecrets(result.app).text }
     case 'unavailable':
       if (level && result.context) {return { ...redactedRead(result.context, '', false), notice: result.reason === 'elevated' ? 'elevated' : 'unavailable' }}
       // A known window still goes out with an empty body; only an unknown one is unavailable.
@@ -501,7 +517,7 @@ export function windowTextSkipLog(result: WindowTextResult): string | null {
     case 'ok':
       return result.text ? null : `[screenshot] window text empty${result.partial ? ' (partial)' : ''}`
     case 'denied':
-      return '[screenshot] window text skipped: privacy list'
+      return `[screenshot] window text skipped: privacy list (${result.by})`
     case 'unavailable':
       return `[screenshot] window text unavailable (${result.reason})`
   }

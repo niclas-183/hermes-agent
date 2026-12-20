@@ -322,7 +322,7 @@ describe('screenshot window text', () => {
     expect(captureText).not.toHaveBeenCalled()
   })
 
-  it('says why no text was attached for a privacy-listed app or an unreadable window, and nothing otherwise', async () => {
+  it('says why no text came for a listed app, a sign-in page or an unreadable window, and nothing otherwise', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
     mount('main', 'primary')
@@ -338,12 +338,20 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(messages()).toHaveLength(2))
     expect(messages().map(({ message }) => message)).toContain(copy.textUnavailable)
 
+    // A sign-in page in a browser: the notice is about the window, never blames the browser.
+    captureText.mockResolvedValueOnce({ ok: false, reason: 'denied-name' })
+    fire('denied-name')
+    await waitFor(() => expect(messages()).toHaveLength(3))
+    expect(messages().map(({ message }) => message)).toContain(
+      'This window looks like a password or sign-in page, so only the picture was attached.'
+    )
+
     captureText.mockResolvedValueOnce({ ok: false, reason: 'disabled' })
     fire('disabled')
     await waitFor(() => expect(captureText).toHaveBeenLastCalledWith('disabled'))
 
     await act(async () => undefined)
-    expect(messages()).toHaveLength(2)
+    expect(messages()).toHaveLength(3)
     expect(onAttachText).not.toHaveBeenCalled()
   })
 

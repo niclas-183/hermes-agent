@@ -32,6 +32,7 @@ const TEXT_NOTICES: Partial<
   Record<Exclude<ScreenshotTextResult, { ok: true }>['reason'], (copy: ScreenshotCopy, app: string) => string>
 > = {
   denied: (copy, app) => withApp(copy.textDenied, app),
+  'denied-name': copy => copy.textDeniedName,
   unavailable: copy => copy.textUnavailable
 }
 

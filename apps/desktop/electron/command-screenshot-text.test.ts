@@ -111,10 +111,19 @@ describe('parseWindowTextResult', () => {
       truncated: true,
       source: 'mixed'
     })
+    // A helper that does not say why denied by process.
     expect(parseWindowTextResult(line({ status: 'denied', process: 'keepassxc.exe' }))).toEqual({
       status: 'denied',
+      by: 'process',
       process: 'keepassxc.exe',
       app: 'keepassxc'
+    })
+    expect(
+      parseWindowTextResult(line({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' }))
+    ).toEqual({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' })
+    // The process list wins, whatever the helper says.
+    expect(parseWindowTextResult(line({ status: 'denied', by: 'name', process: 'keepassxc.exe' }))).toMatchObject({
+      by: 'process'
     })
 
     for (const reason of ['no-window', 'elevated', 'frame-host']) {
@@ -208,6 +217,7 @@ describe('parseWindowTextResult', () => {
       parseWindowTextResult(line({ ...ok, process: 'KeePassXC.exe', app: 'KeePassXC', title: 'Bank login', text: 'hunter2' }))
     ).toEqual({
       status: 'denied',
+      by: 'process',
       process: 'keepassxc.exe',
       app: 'KeePassXC'
     })
@@ -217,6 +227,7 @@ describe('parseWindowTextResult', () => {
       )
     ).toEqual({
       status: 'denied',
+      by: 'process',
       process: 'bitwarden.exe',
       app: 'Bitwarden'
     })
@@ -224,7 +235,7 @@ describe('parseWindowTextResult', () => {
 
   it('denies a window by a denied name in its title, app name or URL host, keeping only its app name', () => {
     const chrome = { ...ok, process: 'chrome.exe', app: 'Google Chrome', text: 'Login: alice' }
-    const deniedChrome = { status: 'denied', process: 'chrome.exe', app: 'Google Chrome' }
+    const deniedChrome = { status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' }
 
     expect(parseWindowTextResult(line({ ...chrome, title: 'Vaults | Bitwarden Web vault - Google Chrome' }))).toEqual(
       deniedChrome
@@ -237,6 +248,7 @@ describe('parseWindowTextResult', () => {
     ).toEqual(deniedChrome)
     expect(parseWindowTextResult(line({ ...ok, process: 'pp.exe', app: 'Proton Pass', title: 'Main' }))).toEqual({
       status: 'denied',
+      by: 'name',
       process: 'pp.exe',
       app: 'Proton Pass'
     })
@@ -251,7 +263,7 @@ describe('parseWindowTextResult', () => {
           title: 'Windows-Sicherheit'
         })
       )
-    ).toEqual({ status: 'denied', process: 'applicationframehost.exe', app: 'Application Frame Host' })
+    ).toEqual({ status: 'denied', by: 'name', process: 'applicationframehost.exe', app: 'Application Frame Host' })
 
     // A denied name only in the URL's path or query, a word that merely contains one, or a word
     // denied only alone or in context, is no match.
@@ -431,7 +443,8 @@ describe('renderer result and log', () => {
       truncated: false,
       redactions: 0
     })
-    expect(toScreenshotTextResult({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toEqual({
+    const keepass = { status: 'denied', by: 'process', process: 'keepassxc.exe', app: 'KeePassXC' } as const
+    expect(toScreenshotTextResult(keepass)).toEqual({
       ok: false,
       reason: 'denied',
       app: 'KeePassXC'
@@ -442,7 +455,7 @@ describe('renderer result and log', () => {
     }
   })
 
-  it('hands a window denied by its title over as the denied app, never with the title', () => {
+  it('hands a window denied by its title over as a name match, never with the title or the app to blame', () => {
     const title = 'Bank login – 1Password'
     const result = toScreenshotTextResult(
       parseWindowTextResult(
@@ -456,8 +469,17 @@ describe('renderer result and log', () => {
       )
     )
 
-    expect(result).toEqual({ ok: false, reason: 'denied', app: 'Application Frame Host' })
+    expect(result).toEqual({ ok: false, reason: 'denied-name' })
     expect(JSON.stringify(result)).not.toContain('Bank login')
+
+    const chrome = { ...ok, process: 'chrome.exe', app: 'Google Chrome', text: 'Login: alice' }
+    for (const fields of [
+      { title: 'Vaults | Bitwarden Web vault - Google Chrome' },
+      { title: 'Home - Google Chrome', url: 'keepersecurity.com/vault/' }
+    ]) {
+      const page = toScreenshotTextResult(parseWindowTextResult(line({ ...chrome, ...fields })), 'full')
+      expect(page).toEqual({ ok: false, reason: 'denied-name' })
+    }
   })
 
   it('redacts the title, URL and text before handing them over, and counts every value', () => {
@@ -500,8 +522,12 @@ describe('renderer result and log', () => {
     const browser = { ...notepad, url: 'example.com/secret' }
 
     expect(windowTextSkipLog({ ...parsedOk, context: browser })).toBeNull()
-    expect(windowTextSkipLog({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })).toContain(
-      'privacy list'
+    expect(windowTextSkipLog({ status: 'denied', by: 'process', process: 'keepassxc.exe', app: 'KeePassXC' })).toBe(
+      '[screenshot] window text skipped: privacy list (process)'
+    )
+    // Which list matched, never the title, app or URL that matched it.
+    expect(windowTextSkipLog({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' })).toBe(
+      '[screenshot] window text skipped: privacy list (name)'
     )
     expect(
       windowTextSkipLog({ status: 'unavailable', reason: 'elevated', context: { ...notepad, process: 'regedit.exe' } })

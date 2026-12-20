@@ -978,6 +978,7 @@ export const zhHantSettings = {
         '同時讀取所擷取視窗的文字：包括可見部分，以及應用程式在可見區域之外提供的內容，例如長文件的其餘部分。文字會以 .txt 檔案附加，傳送前可以移除。會略過密碼欄位和密碼管理工具。絕不會自動傳送。預設關閉。',
       textAttachmentLabel: '{app} 視窗文字',
       textDenied: '{app} 受保護，因此只附加了截圖。',
+      textDeniedName: '此視窗看起來像密碼或登入頁面，因此只附加了截圖。',
       textUnavailable: '無法讀取此視窗的文字。截圖已附加。',
       textMessagingChat: '訊息平台聊天中無法附加視窗文字。截圖已附加。'
     },
