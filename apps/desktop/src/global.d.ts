@@ -458,7 +458,8 @@ declare global {
         viewport?: { height: number; width: number }
         webContentsId: number
       }) => Promise<string>
-      savePastedText: (text: string) => Promise<string>
+      /** `name`: an app name; main names the file `<slug>_window_text_…` instead of `pasted_content_…`. */
+      savePastedText: (text: string, name?: string) => Promise<string>
       saveClipboardImage: () => Promise<string>
       getPathForFile: (file: File) => string
       /** Browser-hosted drag/drop stages File bytes in authenticated,

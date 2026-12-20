@@ -973,7 +973,13 @@ export const zhHantSettings = {
       saveFailed: '無法確認快速鍵變更。請重試以檢查目前的設定。',
       permissionFailed: '無法開啟系統設定。請手動開啟「隱私權與安全性」，然後重試。',
       captureFailed: '無法擷取最前方的視窗。未附加或傳送任何內容。',
-      contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。'
+      contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。',
+      includeTextTitle: '包含視窗文字',
+      includeTextDesc:
+        '同時讀取所擷取視窗的文字：包括可見部分，以及應用程式在可見區域之外提供的內容，例如長文件的其餘部分。文字會以 .txt 檔案附加，傳送前可以移除。會略過密碼欄位和密碼管理工具。絕不會自動傳送。預設關閉。',
+      textAttachmentLabel: '{app} 視窗文字',
+      textDenied: '{app} 在隱私清單中，因此未附加其視窗文字。',
+      textUnavailable: '無法讀取此視窗的文字。截圖已附加。'
     },
     quickEntry: {
       enabledTitle: '快速輸入',

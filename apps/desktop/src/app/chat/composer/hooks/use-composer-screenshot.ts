@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from 'react'
 
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
-import { useI18n } from '@/i18n'
+import { type Translations, useI18n } from '@/i18n'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
+import type { ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
 import { getActiveComposer, getVisibleComposerSurfaceId } from '../focus'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
@@ -13,16 +14,32 @@ interface ScreenshotComposerOptions {
   sessionKey: string | null
   focusKey?: string | null
   onAttachImageBlob: ChatBarProps['onAttachImageBlob']
+  onAttachPastedText: ChatBarProps['onAttachPastedText']
+}
+
+type ScreenshotCopy = Translations['settings']['screenshot']
+
+// Why no window text was attached; `disabled` and `empty` stay silent.
+const TEXT_NOTICES: Partial<
+  Record<Exclude<ScreenshotTextResult, { ok: true }>['reason'], (copy: ScreenshotCopy, app: string) => string>
+> = {
+  denied: (copy, app) => copy.textDenied.replace('{app}', app),
+  unavailable: copy => copy.textUnavailable
 }
 
 /** Capture into the exact draft that owned the gesture, even when the OS focus is elsewhere. */
-export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob }: ScreenshotComposerOptions) {
+export function useComposerScreenshot({
+  sessionKey,
+  focusKey,
+  onAttachImageBlob,
+  onAttachPastedText
+}: ScreenshotComposerOptions) {
   const scope = useComposerScope()
   const surfaceId = useComposerSurfaceId()
   const visible = usePaneVisible()
   const { t } = useI18n()
-  const latest = useRef({ onAttachImageBlob, copy: t.settings.screenshot })
-  latest.current = { onAttachImageBlob, copy: t.settings.screenshot }
+  const latest = useRef({ onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot })
+  latest.current = { onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot }
 
   useLayoutEffect(() => {
     const api = window.hermesDesktop?.screenshot
@@ -61,7 +78,43 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
       busy = true
 
+      // Window text (main reads it in parallel) is attached after the image, outside busy:
+      // a slow read never holds the image or the next gesture.
+      const attachText = async () => {
+        let result: ScreenshotTextResult
+
+        try {
+          result = await api.captureText(requestId)
+        } catch {
+          result = { ok: false, reason: 'unavailable' }
+        }
+
+        if (!isCurrent()) {
+          return
+        }
+
+        const { copy, onAttachPastedText: attachPastedText } = latest.current
+
+        if (result.ok) {
+          await attachPastedText?.(result.text, {
+            name: result.app,
+            label: copy.textAttachmentLabel.replace('{app}', result.app),
+            isCurrent
+          })
+
+          return
+        }
+
+        const message = TEXT_NOTICES[result.reason]?.(copy, result.reason === 'denied' ? result.app : '')
+
+        if (message) {
+          notify({ kind: 'info', title: copy.enabledTitle, message })
+        }
+      }
+
       void (async () => {
+        let attached = false
+
         try {
           const result = await api.capture(requestId)
 
@@ -80,7 +133,7 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
           // Reuse paste/image ingestion. Its final guard runs AFTER saving the
           // native bytes, before adding a chip, so a session swap cannot leak it.
           const blob = new Blob([new Uint8Array(result.png)], { type: 'image/png' })
-          await attach(blob, isCurrent)
+          attached = (await attach(blob, isCurrent)) !== false && isCurrent()
 
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
@@ -89,6 +142,10 @@ export function useComposerScreenshot({ sessionKey, focusKey, onAttachImageBlob 
           report(latest.current.copy.captureFailed)
         } finally {
           busy = false
+        }
+
+        if (attached) {
+          await attachText()
         }
       })()
     })

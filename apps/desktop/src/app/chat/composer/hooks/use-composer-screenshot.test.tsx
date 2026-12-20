@@ -3,7 +3,9 @@ import type { PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
+import { en } from '@/i18n/en'
 import { createComposerAttachmentScope } from '@/store/composer'
+import { $notifications } from '@/store/notifications'
 
 import type { ScreenshotApi } from '../../../../../electron/command-screenshot-types'
 import { markActiveComposer } from '../focus'
@@ -13,7 +15,15 @@ import { useComposerScreenshot } from './use-composer-screenshot'
 
 const listeners = new Set<(id: string) => void>()
 const capture = vi.fn<ScreenshotApi['capture']>()
+const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(async (_blob: Blob, isCurrent?: () => boolean) => isCurrent?.() ?? true)
+
+const onAttachText = vi.fn(
+  async (_text: string, options?: { name?: string; label?: string; isCurrent?: () => boolean }) =>
+    options?.isCurrent?.() ?? true
+)
+
+const copy = en.settings.screenshot
 
 function mount(target: string, surfaceId: string, key = 'draft-a') {
   const scope = { ...MAIN_COMPOSER_SCOPE, target, attachments: createComposerAttachmentScope() }
@@ -30,21 +40,30 @@ function mount(target: string, surfaceId: string, key = 'draft-a') {
     </I18nProvider>
   )
 
-  return renderHook(({ sessionKey }) => useComposerScreenshot({ sessionKey, onAttachImageBlob: onAttach }), {
-    initialProps: { sessionKey: key },
-    wrapper: Wrapper
-  })
+  return renderHook(
+    ({ sessionKey }) =>
+      useComposerScreenshot({ sessionKey, onAttachImageBlob: onAttach, onAttachPastedText: onAttachText }),
+    {
+      initialProps: { sessionKey: key },
+      wrapper: Wrapper
+    }
+  )
 }
 
 function bridge() {
+  // Main answers `disabled` while window text is off (always on macOS).
+  captureText.mockResolvedValue({ ok: false, reason: 'disabled' })
   window.hermesDesktop = {
     ...window.hermesDesktop,
     screenshot: {
       getSettings: vi.fn(),
       setEnabled: vi.fn(),
+      setChord: vi.fn(),
+      setIncludeText: vi.fn(),
       openPermissionSettings: vi.fn(),
       onStatus: () => () => undefined,
       capture,
+      captureText,
       onRequest: callback => {
         listeners.add(callback)
 
@@ -57,10 +76,14 @@ function bridge() {
 afterEach(() => {
   cleanup()
   listeners.clear()
+  $notifications.set([])
+  captureText.mockReset()
   vi.clearAllMocks()
   delete window.hermesDesktop.screenshot
   markActiveComposer('main')
 })
+
+const fire = (requestId: string) => act(() => listeners.forEach(listener => listener(requestId)))
 
 describe('screenshot composer routing', () => {
   it('attaches once to the active split composer even without document focus, preserving its draft', async () => {
@@ -104,5 +127,91 @@ describe('screenshot composer routing', () => {
     expect(isCurrent()).toBe(true)
     hook.rerender({ sessionKey: 'draft-b' })
     expect(isCurrent()).toBe(false)
+  })
+})
+
+describe('screenshot window text', () => {
+  it('attaches the window text as a labelled file after the image', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockResolvedValue({ ok: true, text: 'meeting notes', app: 'Notepad', truncated: false })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(captureText).toHaveBeenCalledExactlyOnceWith('gesture')
+    expect(onAttach.mock.invocationCallOrder[0]).toBeLessThan(onAttachText.mock.invocationCallOrder[0]!)
+    const [text, options] = onAttachText.mock.calls[0]!
+    expect(text).toBe('meeting notes')
+    expect(options).toMatchObject({ name: 'Notepad', label: copy.textAttachmentLabel.replace('{app}', 'Notepad') })
+    expect(options?.isCurrent?.()).toBe(true)
+    expect($notifications.get()).toEqual([])
+  })
+
+  it('never holds the image or the next gesture for a slow text read', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockReturnValue(new Promise(() => undefined))
+    mount('main', 'primary')
+    fire('first')
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce())
+    await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
+
+    fire('second')
+    await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(2))
+    expect(capture).toHaveBeenLastCalledWith('second')
+    expect(onAttachText).not.toHaveBeenCalled()
+  })
+
+  it('reads no text when the image was not attached', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: false, reason: 'unavailable' })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect(captureText).not.toHaveBeenCalled()
+  })
+
+  it('says why no text was attached for a privacy-listed app or an unreadable window, and nothing otherwise', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    mount('main', 'primary')
+    const messages = () => $notifications.get().map(({ kind, message }) => ({ kind, message }))
+
+    captureText.mockResolvedValueOnce({ ok: false, reason: 'denied', app: 'KeePassXC' })
+    fire('denied')
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    expect(messages()[0]).toEqual({ kind: 'info', message: copy.textDenied.replace('{app}', 'KeePassXC') })
+
+    captureText.mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    fire('unavailable')
+    await waitFor(() => expect(messages()).toHaveLength(2))
+    expect(messages().map(({ message }) => message)).toContain(copy.textUnavailable)
+
+    for (const reason of ['empty', 'disabled'] as const) {
+      captureText.mockResolvedValueOnce({ ok: false, reason })
+      fire(reason)
+      await waitFor(() => expect(captureText).toHaveBeenLastCalledWith(reason))
+    }
+
+    await act(async () => undefined)
+    expect(messages()).toHaveLength(2)
+    expect(onAttachText).not.toHaveBeenCalled()
+  })
+
+  it('drops text that arrives after the draft changed', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+    let answer!: (value: Awaited<ReturnType<ScreenshotApi['captureText']>>) => void
+    captureText.mockImplementation(() => new Promise(resolve => (answer = resolve)))
+    const hook = mount('main', 'primary')
+    fire('gesture')
+    await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
+
+    hook.rerender({ sessionKey: 'draft-b' })
+    await act(async () => answer({ ok: true, text: 'meeting notes', app: 'Notepad', truncated: false }))
+    expect(onAttachText).not.toHaveBeenCalled()
+    expect($notifications.get()).toEqual([])
   })
 })

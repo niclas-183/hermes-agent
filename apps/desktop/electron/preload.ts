@@ -219,8 +219,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           getSettings: () => ipcRenderer.invoke('hermes:screenshot:settings:get'),
           setEnabled: enabled => ipcRenderer.invoke('hermes:screenshot:settings:set', enabled),
           setChord: chord => ipcRenderer.invoke('hermes:screenshot:settings:chord', chord),
+          setIncludeText: includeText => ipcRenderer.invoke('hermes:screenshot:settings:text', includeText),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
           capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),
+          captureText: requestId => ipcRenderer.invoke('hermes:screenshot:text', requestId),
           onStatus: callback => {
             const listener = (_event, status) => callback(status)
             ipcRenderer.on('hermes:screenshot:status', listener)
@@ -417,7 +419,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   saveImageBuffer: (data, ext, name) => ipcRenderer.invoke('hermes:saveImageBuffer', { data, ext, name }),
   capturePreview: payload => ipcRenderer.invoke('hermes:capturePreview', payload),
-  savePastedText: text => ipcRenderer.invoke('hermes:savePastedText', { text }),
+  savePastedText: (text, name) => ipcRenderer.invoke('hermes:savePastedText', { text, name }),
   saveClipboardImage: () => ipcRenderer.invoke('hermes:saveClipboardImage'),
   getPathForFile: file => {
     try {

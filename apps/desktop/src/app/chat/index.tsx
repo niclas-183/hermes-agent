@@ -75,7 +75,7 @@ import { useChatConnectionStatus } from './connection-status'
 import { whenWritable, writableActions } from './free-tier-composer'
 import { useFreeTierChatSurface } from './free-tier-surface'
 import { useHistoryWindow } from './history-window'
-import { type DroppedFile } from './hooks/use-composer-actions'
+import { type DroppedFile, type PastedTextOptions } from './hooks/use-composer-actions'
 import { useComposerScopeMigration } from './hooks/use-composer-scope-migration'
 import { useConversationFileDrop } from './hooks/use-conversation-file-drop'
 import { shouldShowIntro } from './intro-visibility'
@@ -114,7 +114,7 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
   onBranchInNewChat?: (messageId: string, historyRowId?: null | number) => void
   onAttachImageBlob: (blob: Blob, isCurrent?: () => boolean) => Promise<boolean | void> | boolean | void
   onAttachDroppedItems: (candidates: DroppedFile[], isCurrent?: () => boolean) => Promise<boolean | void> | boolean | void
-  onAttachPastedText?: (text: string) => Promise<boolean> | boolean
+  onAttachPastedText?: (text: string, options?: PastedTextOptions) => Promise<boolean> | boolean
   onPasteClipboardImage: (opts?: { silent?: boolean }) => Promise<boolean> | void
   onPickFiles: () => void
   onPickFilesOrPhotos?: () => void

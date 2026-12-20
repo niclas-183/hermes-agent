@@ -30,6 +30,7 @@ function installBridge() {
     getSettings: vi.fn<() => Promise<ScreenshotStatus>>(),
     setEnabled: vi.fn<(enabled: boolean) => Promise<ScreenshotStatus>>(),
     setChord: vi.fn<(chord: 'alt' | 'ctrl') => Promise<ScreenshotStatus>>(),
+    setIncludeText: vi.fn<(includeText: boolean) => Promise<ScreenshotStatus>>(),
     openPermissionSettings: vi.fn<(kind: 'input' | 'screen') => Promise<void>>().mockResolvedValue(undefined),
     onStatus: vi.fn((callback: (status: ScreenshotStatus) => void) => {
       onStatus = callback
@@ -201,6 +202,35 @@ describe('ScreenshotSettings', () => {
       expect(await screen.findByText(copy.enabledDesc)).toBeTruthy()
       expect(screen.queryByText(copy.enabledDescWindows)).toBeNull()
       expect(screen.queryByText(copy.chordTitle)).toBeNull()
+      expect(screen.queryByRole('switch', { name: copy.includeTextTitle })).toBeNull()
+    } finally {
+      platform.mockRestore()
+    }
+  })
+
+  it('offers window text only where main reports it, off until switched on', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+
+    try {
+      const { api } = installBridge()
+      api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'alt', includeText: false })
+      render(<ScreenshotSettings />)
+      const toggle = await screen.findByRole('switch', { name: copy.includeTextTitle })
+      expect(screen.getByText(copy.includeTextDesc)).toBeTruthy()
+      expect(toggle).toHaveProperty('ariaChecked', 'false')
+
+      api.setIncludeText.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'alt', includeText: true })
+      await click(toggle)
+      expect(api.setIncludeText).toHaveBeenCalledExactlyOnceWith(true)
+      expect(toggle).toHaveProperty('ariaChecked', 'true')
+      expect(api.setEnabled).not.toHaveBeenCalled()
+      expect(api.setChord).not.toHaveBeenCalled()
+
+      api.setIncludeText.mockRejectedValueOnce(new Error('Unconfirmed write'))
+      await click(toggle)
+      expect(api.setIncludeText).toHaveBeenLastCalledWith(false)
+      expect(screen.getByText(copy.saveFailed)).toBeTruthy()
+      expect(toggle).toHaveProperty('ariaChecked', 'true')
     } finally {
       platform.mockRestore()
     }

@@ -1149,6 +1149,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       permissionFailed: string
       captureFailed: string
       contextChanged: string
+      includeTextTitle: string
+      includeTextDesc: string
+      textAttachmentLabel: string
+      textDenied: string
+      textUnavailable: string
     }
     quickEntry: {
       enabledTitle: string

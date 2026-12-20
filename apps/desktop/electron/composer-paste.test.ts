@@ -24,4 +24,25 @@ describe('writeComposerPaste', () => {
     expect(path.dirname(filePath)).toBe(path.join(hermesHome, COMPOSER_PASTES_DIRNAME))
     expect(fs.readFileSync(filePath, 'utf8')).toBe('pasted body')
   })
+
+  it('names window text after its app as an ASCII slug, and a plain paste as pasted content', async () => {
+    const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    scratch.push(hermesHome)
+
+    const names = await Promise.all(
+      ['Microsoft Word', 'Grüße / ../Ärger!!', '日本語', 'A'.repeat(80), undefined].map(async name =>
+        path.basename(await writeComposerPaste(hermesHome, 'window body', name))
+      )
+    )
+
+    expect(names[0]).toMatch(/^microsoft-word_window_text_[\w-]+\.txt$/)
+    expect(names[1]).toMatch(/^gr-e-rger_window_text_[\w-]+\.txt$/)
+    expect(names[2]).toMatch(/^window_window_text_[\w-]+\.txt$/)
+    expect(names[3]).toMatch(new RegExp(`^${'a'.repeat(40)}_window_text_[\\w-]+\\.txt$`))
+    expect(names[4]).toMatch(/^pasted_content_[\w-]+\.txt$/)
+
+    for (const name of names) {
+      expect(fs.readFileSync(path.join(hermesHome, COMPOSER_PASTES_DIRNAME, name), 'utf8')).toBe('window body')
+    }
+  })
 })

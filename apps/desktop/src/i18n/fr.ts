@@ -1786,7 +1786,13 @@ export const frOverrides = {
       permissionFailed:
         "Impossible d'ouvrir les Réglages Système. Ouvrez manuellement Confidentialité et sécurité, puis réessayez.",
       captureFailed: "Impossible de capturer la fenêtre au premier plan. Rien n'a été joint ni envoyé.",
-      contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée."
+      contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée.",
+      includeTextTitle: 'Inclure le texte de la fenêtre',
+      includeTextDesc:
+        "Lit aussi le texte de la fenêtre capturée : le texte visible et celui que l'application expose hors de la zone visible, comme la suite d'un long document. Il est joint sous forme de fichier .txt que vous pouvez retirer avant l'envoi. Les champs de mot de passe et les gestionnaires de mots de passe sont ignorés. Rien n'est envoyé automatiquement. Désactivé par défaut.",
+      textAttachmentLabel: 'Texte de la fenêtre de {app}',
+      textDenied: "{app} figure sur la liste de confidentialité : le texte de sa fenêtre n'a pas été joint.",
+      textUnavailable: 'Impossible de lire le texte de cette fenêtre. La capture est jointe.'
     },
     quickEntry: {
       enabledTitle: 'Saisie rapide',

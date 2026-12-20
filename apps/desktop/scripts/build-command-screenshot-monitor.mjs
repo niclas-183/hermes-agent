@@ -2,7 +2,7 @@
 // Build-time only: the shipped app never needs clang, Xcode tools or a .NET SDK.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, renameSync, rmSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { retryHeld } from '../../../scripts/build/frontend-common.mjs'
 import { resolveWindowsFrameworkCompiler } from './build-hud-modifier-monitor.mjs'
@@ -47,28 +47,45 @@ export function buildCommandScreenshotMonitor({
   }
 }
 
+// The managed UI Automation client ships with WPF, in the WPF folder next to
+// the in-box csc, which does not search there by default.
+export function uiAutomationReferences(compiler) {
+  return ['UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll']
+    .map(name => `/reference:${win32.join(win32.dirname(compiler), 'WPF', name)}`)
+}
+
 // Windows' in-box .NET Framework compiler, the same flags as the HUD helper. A
 // cross-host Windows package is refused by the HUD builder, so skip it here.
 function buildWindows({ source, distDir }) {
   if (process.platform !== 'win32') return null
-  const output = resolve(distDir, 'native/command-screenshot-monitor.exe')
-  const stagingDir = `${output}.${process.pid}.tmp`
-  const staging = join(stagingDir, basename(output))
+  const compiler = resolveWindowsFrameworkCompiler()
   const nativeSource = name => resolve(source, 'apps/desktop/electron/native', name)
-  mkdirSync(stagingDir, { recursive: true })
-  try {
-    execFileSync(resolveWindowsFrameworkCompiler(), [
-      '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/warnaserror+',
-      '/reference:System.Windows.Forms.dll', `/out:${staging}`,
-      nativeSource('command-screenshot-monitor-win.cs'), nativeSource('command-screenshot-gesture.cs'),
-    ], { stdio: 'inherit', timeout: 120_000 })
-    // A scanner opens the exe the compiler just wrote; wait it out like publication does.
-    retryHeld(() => renameSync(staging, output))
-    console.log(`built ${output}`)
-    return output
-  } finally {
-    rmSync(stagingDir, { recursive: true, force: true })
+  const compile = (name, args) => {
+    const output = resolve(distDir, `native/${name}.exe`)
+    const stagingDir = `${output}.${process.pid}.tmp`
+    const staging = join(stagingDir, basename(output))
+    mkdirSync(stagingDir, { recursive: true })
+    try {
+      execFileSync(compiler, [
+        '/nologo', '/target:exe', '/platform:anycpu', '/optimize+', '/warnaserror+', `/out:${staging}`, ...args,
+      ], { stdio: 'inherit', timeout: 120_000 })
+      // A scanner opens the exe the compiler just wrote; wait it out like publication does.
+      retryHeld(() => renameSync(staging, output))
+      console.log(`built ${output}`)
+      return output
+    } finally {
+      rmSync(stagingDir, { recursive: true, force: true })
+    }
   }
+  const output = compile('command-screenshot-monitor', [
+    '/reference:System.Windows.Forms.dll',
+    nativeSource('command-screenshot-monitor-win.cs'), nativeSource('command-screenshot-gesture.cs'),
+  ])
+  // One short-lived process per gesture with window text on, killable by main.
+  compile('command-screenshot-text', [
+    ...uiAutomationReferences(compiler), nativeSource('command-screenshot-text-win.cs'),
+  ])
+  return output
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {

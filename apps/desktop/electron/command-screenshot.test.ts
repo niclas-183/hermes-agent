@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -7,6 +7,8 @@ import type { DisplayMediaRequestHandlerHandlerRequest, Streams } from 'electron
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CommandScreenshotCapture } from './command-screenshot-monitor'
+import type * as TextModule from './command-screenshot-text'
+import type { WindowTextResult } from './command-screenshot-text'
 
 const electron = vi.hoisted(() => ({
   userData: '',
@@ -15,6 +17,7 @@ const electron = vi.hoisted(() => ({
   window: null as unknown,
   onCapture: null as null | ((capture: CommandScreenshotCapture) => void),
   getSources: vi.fn(),
+  extractWindowText: vi.fn<(options: { windowId: number }) => Promise<WindowTextResult>>(),
   view: {
     mainFrame: {},
     session: { setDisplayMediaRequestHandler: vi.fn() },
@@ -62,21 +65,30 @@ vi.mock('./command-screenshot-monitor', () => ({
   }
 }))
 
+// The per-gesture text helper is a process boundary too; the test decides when it answers.
+vi.mock('./command-screenshot-text', async importOriginal => ({
+  ...(await importOriginal<typeof TextModule>()),
+  extractWindowText: electron.extractWindowText
+}))
+
 import { installCommandScreenshot } from './command-screenshot'
 
 const rendererUrl = 'http://127.0.0.1:5173/index.html'
 const png = new Uint8Array([137, 80, 78, 71])
+const log = vi.fn<(line: string) => void>()
 let cleanup: (() => void) | undefined
+let configDir = ''
 
-function installOnWindows() {
+function installOnWindows(saved: object = { enabled: true, chord: 'alt' }, platformName: NodeJS.Platform = 'win32') {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-screenshot-'))
-  writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify({ enabled: true, chord: 'alt' }))
+  writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
   electron.userData = dir
+  configDir = dir
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  Object.defineProperty(process, 'platform', { ...platform, value: platformName })
 
   try {
-    const dispose = installCommandScreenshot({ rendererUrl })
+    const dispose = installCommandScreenshot({ rendererUrl, log })
     cleanup = () => {
       dispose()
       rmSync(dir, { recursive: true, force: true })
@@ -91,8 +103,54 @@ afterEach(() => {
   cleanup = undefined
   electron.onCapture = null
   electron.window = null
+  electron.extractWindowText.mockReset()
   vi.clearAllMocks()
 })
+
+// A trusted renderer window subscribed for gestures.
+function subscribe(id = 7) {
+  const sender = Object.assign(new EventEmitter(), { id, mainFrame: { url: rendererUrl }, send: vi.fn() })
+  const event = { sender, senderFrame: sender.mainFrame }
+  electron.window = { webContents: sender, isDestroyed: () => false }
+  electron.listeners.get('hermes:screenshot:subscribe')!(event, true)
+
+  return { event, sender }
+}
+
+// The selected-window frame grab resolves with the PNG, as in the end-to-end test above.
+function primeImageCapture() {
+  electron.getSources.mockResolvedValue([{ id: 'window:42:0' }])
+  electron.view.executeJavaScript.mockImplementation(async () => {
+    const grant = electron.view.session.setDisplayMediaRequestHandler.mock.calls.at(-1)![0]
+    grant(
+      { frame: electron.view.mainFrame, userGesture: true, videoRequested: true, audioRequested: false },
+      () => undefined
+    )
+
+    return png
+  })
+}
+
+function gesture(sender: { send: ReturnType<typeof vi.fn> }): string {
+  electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1 })
+  const requestId = sender.send.mock.calls.at(-1)?.[1]
+  expect(typeof requestId).toBe('string')
+
+  return requestId
+}
+
+const invoke = (name: string, event: unknown, value?: unknown) =>
+  electron.handlers.get(`hermes:screenshot:${name}`)!(event, value)
+
+const notepad: WindowTextResult = {
+  status: 'ok',
+  process: 'notepad.exe',
+  app: 'Notepad',
+  text: 'meeting notes',
+  truncated: false,
+  partial: false,
+  source: 'text-pattern'
+}
 
 describe('Windows screenshot gesture', () => {
   it('captures only the gesture window, without rendering a thumbnail of any window', async () => {
@@ -136,5 +194,115 @@ describe('Windows screenshot gesture', () => {
     })
     expect(replies).toEqual([{ video: selected }])
     expect(electron.view.close).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Windows screenshot window text', () => {
+  it('spawns no text helper while window text is off', async () => {
+    primeImageCapture()
+    installOnWindows()
+    const { event, sender } = subscribe()
+
+    expect(await invoke('settings:get', event)).toMatchObject({ includeText: false })
+    const requestId = gesture(sender)
+
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+  })
+
+  it('reads the gesture window beside the image, which never waits for the text', async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
+    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    const { event, sender } = subscribe()
+    const requestId = gesture(sender)
+
+    expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42 }))
+    expect(electron.extractWindowText.mock.calls[0]![0]).toMatchObject({
+      helperPath: expect.stringMatching(/command-screenshot-text\.exe$/)
+    })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+  })
+
+  it("hands the text once, to the gesture's own window only, and logs a skip without the text", async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValueOnce(notepad)
+    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    const { event, sender } = subscribe(7)
+    const requestId = gesture(sender)
+    await invoke('capture', event, requestId)
+    const other = subscribe(8)
+
+    // Another trusted window can neither read nor burn it.
+    expect(await invoke('text', other.event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+    expect(await invoke('text', event, requestId)).toEqual({
+      ok: true,
+      text: 'meeting notes',
+      app: 'Notepad',
+      truncated: false
+    })
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+    expect(await invoke('text', event, 42)).toEqual({ ok: false, reason: 'disabled' })
+
+    electron.extractWindowText.mockResolvedValueOnce({ status: 'denied', process: 'keepassxc.exe', app: 'KeePassXC' })
+    await invoke('capture', other.event, gesture(other.sender))
+    const denied = other.sender.send.mock.calls.at(-1)![1]
+    expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('keepassxc.exe'))
+    expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
+  })
+
+  it('drops pending text when window text or the shortcut is turned off', async () => {
+    primeImageCapture()
+    let answer!: (result: WindowTextResult) => void
+    electron.extractWindowText.mockImplementation(() => new Promise(resolve => (answer = resolve)))
+    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    const { event, sender } = subscribe()
+
+    let requestId = gesture(sender)
+    await invoke('capture', event, requestId)
+    const reading = invoke('text', event, requestId)
+    expect(await invoke('settings:text', event, false)).toMatchObject({ includeText: false })
+    answer(notepad)
+    // Read already in flight when the setting went off: nothing is handed over.
+    expect(await reading).toEqual({ ok: false, reason: 'disabled' })
+
+    await invoke('settings:text', event, true)
+    requestId = gesture(sender)
+    await invoke('capture', event, requestId)
+    await invoke('settings:set', event, false)
+    answer(notepad)
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+  })
+
+  it('persists the choice and validates it', async () => {
+    installOnWindows()
+    const { event } = subscribe()
+
+    expect(await invoke('settings:text', event, true)).toEqual({
+      enabled: true,
+      state: 'disabled',
+      chord: 'alt',
+      includeText: true
+    })
+    expect(JSON.parse(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8'))).toEqual({
+      enabled: true,
+      chord: 'alt',
+      includeText: true
+    })
+    await expect(invoke('settings:text', event, 'yes')).rejects.toThrow()
+    cleanup?.()
+
+    installOnWindows({ enabled: true, chord: 'ctrl', includeText: 'yes' })
+    expect(await invoke('settings:get', subscribe().event)).toMatchObject({ chord: 'ctrl', includeText: false })
+  })
+
+  it('stays out of the macOS status and settings', async () => {
+    installOnWindows({ enabled: false, includeText: true }, 'darwin')
+    const { event } = subscribe()
+
+    expect(await invoke('settings:get', event)).toEqual({ enabled: false, state: 'disabled' })
+    await expect(invoke('settings:text', event, true)).rejects.toThrow()
   })
 })

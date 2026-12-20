@@ -112,6 +112,16 @@ export async function resolveImageAttachmentPreview(filePath: string, previewSou
   return attachmentPreviewDataUrl(filePath)
 }
 
+/** A text attachment that is not a typed paste (a screenshot's window text). */
+export interface PastedTextOptions {
+  /** App name: main names the file after it instead of `pasted_content_…`. */
+  name?: string
+  /** Chip label in place of "Pasted content"; the size suffix stays. */
+  label?: string
+  /** Checked after the save, before the chip is added: false drops it. */
+  isCurrent?: () => boolean
+}
+
 export interface DroppedFile {
   /** Browser-native File handle. Absent for in-app drags (e.g. project tree). */
   file?: File
@@ -821,7 +831,7 @@ export function useComposerActions({
    * could never be sent, while the same text sends as a message.
    */
   const attachPastedText = useCallback(
-    async (text: string) => {
+    async (text: string, { isCurrent, label, name }: PastedTextOptions = {}) => {
       const save = window.hermesDesktop?.savePastedText
 
       if (!text || !save) {
@@ -844,16 +854,16 @@ export function useComposerActions({
       }
 
       try {
-        const savedPath = await save(text)
+        const savedPath = await save(text, name)
 
-        if (!savedPath) {
+        if (!savedPath || (isCurrent && !isCurrent())) {
           return false
         }
 
         attachToMain({
           id: attachmentId('file', savedPath),
           kind: 'file',
-          label: `${copy.pastedContent} (${pasteSizeLabel(text)})`,
+          label: `${label ?? copy.pastedContent} (${pasteSizeLabel(text)})`,
           detail: contextPath(savedPath, currentCwd),
           refText: `@file:${formatRefValue(savedPath, 'file')}`,
           path: savedPath,

@@ -312,6 +312,7 @@ import {
   ATTACHMENT_UPLOAD_DEFAULT_MAX_BYTES,
   clampDataUrlReadMaxMb,
   composerImageBufferFromIpc,
+  composerPasteNameFromIpc,
   composerPasteTextFromIpc,
   DATA_URL_READ_DEFAULT_MAX_MB,
   dataUrlReadMaxBytesFromMb,
@@ -15521,7 +15522,11 @@ ipcMain.handle('hermes:saveImageBuffer', async (_event, payload) => {
 })
 
 ipcMain.handle('hermes:savePastedText', async (_event, payload) => {
-  return writeComposerPaste(HERMES_HOME, composerPasteTextFromIpc(payload?.text))
+  return writeComposerPaste(
+    HERMES_HOME,
+    composerPasteTextFromIpc(payload?.text),
+    composerPasteNameFromIpc(payload?.name)
+  )
 })
 
 ipcMain.handle('hermes:saveClipboardImage', async () => {
@@ -16960,7 +16965,7 @@ app.whenReady().then(async () => {
   applyQuickEntrySettings(readQuickEntrySettings())
   const bootRenderer = DEV_SERVER ? null : resolveRendererIndexWithMissing()
   const bootRendererUrl = DEV_SERVER || pathToFileURL(bootRenderer!.index).toString()
-  installCommandScreenshot({ rendererUrl: bootRendererUrl })
+  installCommandScreenshot({ rendererUrl: bootRendererUrl, log: rememberLog })
   installHudModifierTap({
     rendererUrl: bootRendererUrl,
     summon: () => {

@@ -8,7 +8,7 @@ vi.mock('node:child_process', () => ({
 }))
 
 const { execFileSync } = await import('node:child_process')
-const { buildCommandScreenshotMonitor } = await import('./build-command-screenshot-monitor.mjs')
+const { buildCommandScreenshotMonitor, uiAutomationReferences } = await import('./build-command-screenshot-monitor.mjs')
 
 afterEach(() => {
   vi.mocked(execFileSync).mockReset()
@@ -50,5 +50,16 @@ describe('buildCommandScreenshotMonitor argv', () => {
 
     expect(buildCommandScreenshotMonitor({ distDir, platform: 'win32' })).toBeNull()
     expect(execFileSync).not.toHaveBeenCalled()
+  })
+})
+
+// The in-box csc does not search its WPF folder, where the UIA client lives.
+describe('uiAutomationReferences', () => {
+  it('references the UIA client assemblies next to the chosen compiler', () => {
+    expect(uiAutomationReferences('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe')).toEqual([
+      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationClient.dll',
+      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationTypes.dll',
+      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\WindowsBase.dll',
+    ])
   })
 })

@@ -104,18 +104,15 @@ export function ScreenshotSettings() {
     }
   }
 
-  const chooseChord = async (chord: ScreenshotChord) => {
-    if (chord === status?.chord) {
-      return
-    }
-
+  // An unconfirmed write keeps the last confirmed status and says so.
+  const write = async (change: () => Promise<ScreenshotStatus>) => {
     const id = ++requestId.current
     const version = statusVersion.current
     setBusy(true)
     setError(null)
 
     try {
-      const next = await api.setChord(chord)
+      const next = await change()
 
       if (id === requestId.current && version === statusVersion.current) {
         setStatus(next)
@@ -128,6 +125,12 @@ export function ScreenshotSettings() {
       if (id === requestId.current) {
         setBusy(false)
       }
+    }
+  }
+
+  const chooseChord = async (chord: ScreenshotChord) => {
+    if (chord !== status?.chord) {
+      await write(() => api.setChord(chord))
     }
   }
 
@@ -172,6 +175,15 @@ export function ScreenshotSettings() {
           }
           description={s.chordDesc}
           title={s.chordTitle}
+        />
+      )}
+      {status?.includeText !== undefined && (
+        <ToggleRow
+          checked={status.includeText}
+          description={s.includeTextDesc}
+          disabled={busy}
+          label={s.includeTextTitle}
+          onChange={includeText => void write(() => api.setIncludeText(includeText))}
         />
       )}
       {showStatus && (

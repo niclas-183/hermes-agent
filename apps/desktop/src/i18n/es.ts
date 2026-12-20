@@ -1780,7 +1780,13 @@ export const esOverrides = {
       permissionFailed:
         'No se pudieron abrir los Ajustes del Sistema. Abre Privacidad y seguridad manualmente y reinténtalo.',
       captureFailed: 'No se pudo capturar la ventana frontal. No se adjuntó ni se envió nada.',
-      contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
+      contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.',
+      includeTextTitle: 'Incluir el texto de la ventana',
+      includeTextDesc:
+        'Lee también el texto de la ventana capturada: el visible y el que la app expone fuera del área visible, como el resto de un documento largo. Se adjunta como un archivo .txt que puedes quitar antes de enviar. Se omiten los campos de contraseña y los gestores de contraseñas. Nunca se envía automáticamente. Desactivado por defecto.',
+      textAttachmentLabel: 'Texto de la ventana de {app}',
+      textDenied: '{app} está en la lista de privacidad, así que no se adjuntó el texto de su ventana.',
+      textUnavailable: 'No se pudo leer el texto de esta ventana. La captura está adjunta.'
     },
     quickEntry: {
       enabledTitle: 'Entrada rápida',

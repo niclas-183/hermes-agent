@@ -1484,7 +1484,13 @@ export const zhOverrides = {
       saveFailed: '无法确认快捷键更改。请重试以检查当前设置。',
       permissionFailed: '无法打开系统设置。请手动打开“隐私与安全性”，然后重试。',
       captureFailed: '无法截取最前面的窗口。未附加或发送任何内容。',
-      contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
+      contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。',
+      includeTextTitle: '包含窗口文本',
+      includeTextDesc:
+        '同时读取所截取窗口的文本：包括可见部分，以及应用在可见区域之外提供的内容，例如长文档的其余部分。文本会作为 .txt 文件附加，发送前可以移除。会跳过密码字段和密码管理器。绝不会自动发送。默认关闭。',
+      textAttachmentLabel: '{app} 窗口文本',
+      textDenied: '{app} 在隐私列表中，因此未附加其窗口文本。',
+      textUnavailable: '无法读取此窗口的文本。截图已附加。'
     },
     quickEntry: {
       enabledTitle: '快速输入',

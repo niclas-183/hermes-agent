@@ -603,6 +603,74 @@ describe('useComposerActions generated paste title metadata', () => {
   })
 })
 
+describe('useComposerActions window text attachment', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'hermesDesktop')
+    vi.clearAllMocks()
+  })
+
+  const render = () => {
+    const savePastedText = vi.fn(
+      async (_text: string, _name?: string) => '/tmp/composer-pastes/notepad_window_text_1.txt'
+    )
+    const add = vi.fn<(attachment: ComposerAttachment) => void>()
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText } })
+
+    const { result } = renderHook(() =>
+      useComposerActions({
+        activeSessionId: null,
+        currentCwd: '/test',
+        requestGateway: vi.fn(),
+        scope: {
+          add,
+          remove: vi.fn(() => null),
+          target: 'main',
+          update: vi.fn(() => true),
+          updateIfCurrent: vi.fn(() => true)
+        }
+      })
+    )
+
+    return { add, result, savePastedText }
+  }
+
+  it('names the file after the app and labels the chip with the given label', async () => {
+    const { add, result, savePastedText } = render()
+
+    await expect(
+      result.current.attachPastedText('meeting notes', {
+        name: 'Notepad',
+        label: 'Notepad window text',
+        isCurrent: () => true
+      })
+    ).resolves.toBe(true)
+
+    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad')
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        kind: 'file',
+        label: 'Notepad window text (13 B)',
+        path: '/tmp/composer-pastes/notepad_window_text_1.txt'
+      })
+    )
+  })
+
+  it('adds no chip when the draft changed while the file was saved', async () => {
+    const { add, result, savePastedText } = render()
+    let current = true
+    savePastedText.mockImplementationOnce(async () => {
+      current = false
+
+      return '/tmp/composer-pastes/notepad_window_text_1.txt'
+    })
+
+    await expect(
+      result.current.attachPastedText('meeting notes', { name: 'Notepad', isCurrent: () => current })
+    ).resolves.toBe(false)
+    expect(add).not.toHaveBeenCalled()
+  })
+})
+
 describe('useComposerActions large paste in a messaging-platform chat', () => {
   afterEach(() => {
     $messagingSessions.set([])

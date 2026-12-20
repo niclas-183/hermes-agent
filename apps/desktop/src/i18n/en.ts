@@ -1355,7 +1355,13 @@ export const en: Translations = {
       saveFailed: 'Could not confirm the shortcut change. Retry to check its current setting.',
       permissionFailed: 'Could not open System Settings. Open Privacy & Security manually, then retry.',
       captureFailed: 'Could not capture the frontmost window. Nothing was attached or sent.',
-      contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
+      contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.',
+      includeTextTitle: 'Include window text',
+      includeTextDesc:
+        "Also reads the captured window's text: what is visible and what the app exposes beyond the visible area, such as the rest of a long document. It is attached as a .txt file you can remove before sending. Password fields and password managers are skipped. Never sends automatically. Off by default.",
+      textAttachmentLabel: '{app} window text',
+      textDenied: '{app} is on the privacy list, so no window text was attached.',
+      textUnavailable: "Could not read this window's text. The screenshot is attached."
     },
     quickEntry: {
       enabledTitle: 'Quick Entry',

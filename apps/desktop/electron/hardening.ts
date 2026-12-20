@@ -653,6 +653,19 @@ function composerPasteTextFromIpc(text: unknown, maxBytes = COMPOSER_PASTE_MAX_B
   return text
 }
 
+/** Validate savePastedText's optional name: an app name the main process turns into a file-name slug. */
+function composerPasteNameFromIpc(name: unknown): string | undefined {
+  if (name === undefined || name === null) {
+    return undefined
+  }
+
+  if (typeof name !== 'string' || !name || name.length > 256) {
+    throw ipcPathError('invalid-name', 'savePastedText: invalid name')
+  }
+
+  return name
+}
+
 function rejectUnsafePathSyntax(filePath, purpose = 'File read') {
   if (typeof filePath !== 'string') {
     throw ipcPathError('invalid-path', `${purpose} failed: file path is required.`)
@@ -985,6 +998,7 @@ export {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteNameFromIpc,
   composerPasteTextFromIpc,
   DATA_URL_READ_DEFAULT_MAX_MB,
   DATA_URL_READ_MAX_MAX_MB,

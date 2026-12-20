@@ -6,6 +6,7 @@ import {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteNameFromIpc,
   composerPasteTextFromIpc
 } from './hardening'
 
@@ -40,4 +41,14 @@ test('composerPasteTextFromIpc caps the pasted text by its UTF-8 size', () => {
   assert.throws(() => composerPasteTextFromIpc(42), codeOf('invalid-text'))
   assert.throws(() => composerPasteTextFromIpc('é'.repeat(3), 5), codeOf('EFBIG'))
   assert.throws(() => composerPasteTextFromIpc('a'.repeat(COMPOSER_PASTE_MAX_BYTES + 1)), codeOf('EFBIG'))
+})
+
+test('composerPasteNameFromIpc accepts an optional, bounded string name', () => {
+  assert.equal(composerPasteNameFromIpc(undefined), undefined)
+  assert.equal(composerPasteNameFromIpc(null), undefined)
+  assert.equal(composerPasteNameFromIpc('Notepad'), 'Notepad')
+
+  for (const name of ['', 42, {}, 'x'.repeat(257)]) {
+    assert.throws(() => composerPasteNameFromIpc(name), codeOf('invalid-name'))
+  }
 })
