@@ -86,6 +86,7 @@ import { useSkinCommand } from '@/themes/use-skin-command'
 import type { SessionInfo } from '@/types/hermes'
 
 import { closeWorkspaceTab } from '../chat/close-tab'
+import { registerAppshotDraftCreator } from '../chat/composer/appshot-destination'
 import { requestComposerInsert } from '../chat/composer/focus'
 import { useComposerActions } from '../chat/hooks/use-composer-actions'
 import { openNewSessionTab as openNewSessionTabAction, openNewSessionTabFor } from '../chat/new-session-tab'
@@ -790,6 +791,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   useWakeWordAutoArm(gatewayState)
 
   useNewProjectSessionRequest(openNewSessionTile)
+  useEffect(() => registerAppshotDraftCreator(openNewSessionTile), [openNewSessionTile])
 
   const composer = useComposerActions({ activeSessionId, currentCwd, requestGateway })
 

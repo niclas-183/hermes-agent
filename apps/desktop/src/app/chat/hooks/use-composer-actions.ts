@@ -17,6 +17,7 @@ import {
   addComposerAttachment,
   type ComposerAttachment,
   type ComposerAttachmentPatch,
+  type ComposerAttachmentScope,
   createComposerAttachmentOccurrenceId,
   mainDraftGeneration,
   patchMainComposerAttachmentOccurrence,
@@ -115,6 +116,8 @@ export async function resolveImageAttachmentPreview(filePath: string, previewSou
 
 /** A text attachment that is not a typed paste (a screenshot's window text). */
 export interface PastedTextOptions {
+  destination?: { stored: string; attachments: () => ComposerAttachmentScope }
+  silent?: boolean
   /** App name: with `appshot`, main names the file after it instead of `pasted_content_…`. */
   name?: string
   /** The appshot this text belongs to: tags the chip and puts the id into the file name. */
@@ -132,6 +135,8 @@ export interface PastedTextOptions {
 
 /** An image attachment that is one half of an appshot. */
 export interface ImageBlobOptions {
+  destination?: { attachments: () => ComposerAttachmentScope }
+  silent?: boolean
   appshotId?: string
 }
 
@@ -545,7 +550,7 @@ export function useComposerActions({
   /** Add to this scope's composer and focus it. All sidebar/picker/drop
    *  attach paths funnel through here. */
   const attachToMain = useCallback(
-    (attachment: ComposerAttachment) => {
+    (attachment: ComposerAttachment, silent = false, target: Pick<ComposerAttachmentScope, 'add'> = scope) => {
       const stagedUpload =
         attachment.kind === 'file' && attachment.path
           ? window.hermesDesktop?.getStagedFileForAttach?.(attachment.path)
@@ -558,12 +563,12 @@ export function useComposerActions({
           ? window.hermesDesktop?.getStagedFileDisplayName?.(attachment.path)
           : undefined
 
-      scope.add({
+      target.add({
         ...attachment,
         ...(stagedUpload ? { stagedUpload } : {}),
         ...(displayName ? { label: displayName } : {})
       })
-      requestComposerFocus(scope.target)
+      if (!silent) {requestComposerFocus(scope.target)}
     },
     [scope]
   )
@@ -647,7 +652,7 @@ export function useComposerActions({
   )
 
   const attachImagePath = useCallback(
-    async (filePath: string, previewSource?: Blob | null, { appshotId }: ImageBlobOptions = {}) => {
+    async (filePath: string, previewSource?: Blob | null, { appshotId, destination, silent }: ImageBlobOptions = {}) => {
       if (!filePath) {
         return false
       }
@@ -662,7 +667,8 @@ export function useComposerActions({
         ...(appshotId ? { appshot: { id: appshotId, part: 'image' as const } } : {})
       }
 
-      attachToMain(baseAttachment)
+      const target = destination?.attachments() ?? scope
+      attachToMain(baseAttachment, silent, target)
 
       try {
         // OS drops / clipboard blobs pass their File/Blob so preview never
@@ -672,7 +678,7 @@ export function useComposerActions({
         if (previewSource && previewSource.size > 0) {
           const previewUrl = URL.createObjectURL(previewSource)
 
-          scope.updateIfCurrent(baseAttachment, { previewUrl })
+          target.updateIfCurrent(baseAttachment, { previewUrl })
 
           return true
         }
@@ -687,7 +693,7 @@ export function useComposerActions({
           // Object identity is insufficient because a session draft round-trip
           // clones attachments; id alone is insufficient because remove +
           // reattach of the same path reuses it.
-          scope.updateIfCurrent(baseAttachment, thumbnailUrl ? { thumbnailUrl } : { previewUrl })
+          target.updateIfCurrent(baseAttachment, thumbnailUrl ? { thumbnailUrl } : { previewUrl })
         }
 
         return true
@@ -846,7 +852,7 @@ export function useComposerActions({
    * is not a paste (`onMessagingChat`) is not attached there at all.
    */
   const attachPastedText = useCallback(
-    async (text: string, { appshot, isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
+    async (text: string, { appshot, destination, silent, isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
       const save = window.hermesDesktop?.savePastedText
 
       if (!text || !save) {
@@ -854,7 +860,7 @@ export function useComposerActions({
       }
 
       // Read at paste time: the list can load after this composer mounts.
-      const storedId = storedSessionId === undefined ? $selectedStoredSessionId.get() : storedSessionId
+      const storedId = destination?.stored ?? (storedSessionId === undefined ? $selectedStoredSessionId.get() : storedSessionId)
       const messagingRow = storedId && $messagingSessions.get().find(row => sessionMatchesStoredId(row, storedId))
 
       if (messagingRow && isMessagingSource(messagingRow.source)) {
@@ -899,7 +905,7 @@ export function useComposerActions({
           ...(appshot
             ? { appshot: { id: appshot.id, part: 'text' as const, read: appshot.read, removed: [], owned: true as const } }
             : {})
-        })
+        }, silent, destination?.attachments())
 
         return true
       } catch (err) {

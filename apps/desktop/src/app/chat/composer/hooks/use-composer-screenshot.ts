@@ -8,7 +8,10 @@ import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
 import type { ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
-import { getActiveComposer, getVisibleComposerSurfaceId } from '../focus'
+import { appshotCopy } from '../../../settings/appshot-copy'
+import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
+import { animateAppshot } from '../appshot-motion'
+import { getActiveComposer, getVisibleComposerSurfaceId, requestComposerFocus } from '../focus'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
 
@@ -42,7 +45,11 @@ export function useComposerScreenshot({
   const scope = useComposerScope()
   const surfaceId = useComposerSurfaceId()
   const visible = usePaneVisible()
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const origin = JSON.stringify([scope.target, sessionKey, focusKey])
+  useLayoutEffect(() => {
+    if (surfaceId && window.hermesDesktop?.screenshot) {return trackAppshotChat(scope, surfaceId, origin, visible)}
+  }, [scope, surfaceId, origin, visible])
   const latest = useRef({ onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot })
   latest.current = { onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot }
 
@@ -67,7 +74,7 @@ export function useComposerScreenshot({
       }
     })
 
-    const offRequest = api.onRequest(requestId => {
+    const offRequest = api.onRequest((requestId, route) => {
       if (busy || getActiveComposer('screenshot') !== scope.target || getVisibleComposerSurfaceId(scope.target) !== surfaceId) {
         return
       }
@@ -79,7 +86,9 @@ export function useComposerScreenshot({
       }
 
       const capturedGeneration = generation
-      const isCurrent = () => mounted && capturedGeneration === generation
+      const plan = route && planAppshot(route, scope, origin)
+      let destination: AppshotDraft | undefined
+      const isCurrent = () => mounted && capturedGeneration === generation && (!plan || plan.current()) && (!destination || destination.current())
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
       // One id per gesture tags both halves from the start; the chip is found by it (`data-appshot-id`).
       const appshotId = newAppshotId()
@@ -87,7 +96,7 @@ export function useComposerScreenshot({
       // The text joins its screenshot only while that is still in this draft: removing the
       // screenshot removed the appshot, so text arriving after it is dropped (and its file deleted).
       const imageInDraft = () =>
-        scope.attachments.$attachments
+        (destination?.attachments() ?? scope.attachments).$attachments
           .get()
           .some(attachment => attachment?.appshot?.id === appshotId && attachment.appshot.part === 'image')
 
@@ -115,18 +124,26 @@ export function useComposerScreenshot({
           // Main already redacted it; the tag keeps the count for the detail and for rewrites.
           const read = {
             context: result.context,
+            links: result.links,
+            infoOnly: result.infoOnly,
             text: result.text,
             truncated: result.truncated,
             redactions: result.redactions
           }
 
-          await attachPastedText?.(formatAppshotText(read), {
+          const saved = await attachPastedText?.(formatAppshotText(read), {
+            destination,
+            silent: Boolean(route),
             appshot: { id: appshotId, read },
             name: result.context.app,
             label: withApp(copy.textAttachmentLabel, result.context.app),
             isCurrent: () => isCurrent() && imageInDraft(),
             onMessagingChat: () => notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
           })
+
+          if (isCurrent() && imageInDraft() && (!saved || result.notice)) {
+            notify({ kind: 'info', title: copy.enabledTitle, message: result.notice === 'elevated' ? appshotCopy(locale).elevated : copy.textUnavailable })
+          }
 
           return
         }
@@ -138,14 +155,16 @@ export function useComposerScreenshot({
         }
       }
 
-      // The one place an appshot reaches the draft: its screenshot, then its window text
-      // (outside busy, so a slow read never holds the image or the next gesture). A later
-      // destination setting routes here.
+      // Create a draft only after approval and successful image capture. Never front
+      // any window until both reads have finished or the text helper timed out.
       const attachAppshot = async (png: Uint8Array) => {
         let attached = false
 
         try {
-          attached = (await attachAppshotImage(attach, png, appshotId, isCurrent)) && isCurrent()
+          if (plan) {destination = await plan.resolve()}
+          if (isCurrent()) {
+            attached = (await attachAppshotImage(attach, png, appshotId, isCurrent, destination, Boolean(route))) && isCurrent()
+          }
 
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
@@ -157,7 +176,17 @@ export function useComposerScreenshot({
         }
 
         if (attached) {
+          plan?.remember(destination)
           await attachText()
+          if (!route || !isCurrent() || !imageInDraft() || !(await api.present(requestId)) || !isCurrent()) {return}
+          const reveal = destination?.reveal ?? (() => { if (isCurrent()) {requestComposerFocus(scope.target)} })
+          if (route.after === 'background') {
+            const copy = appshotCopy(locale)
+            notify({ title: latest.current.copy.enabledTitle, kind: 'info', message: copy.attached, action: { label: copy.open, onClick: reveal } })
+          } else {
+            reveal()
+            animateAppshot(appshotId)
+          }
         }
       }
 
@@ -170,7 +199,7 @@ export function useComposerScreenshot({
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
           } else if (!result.ok) {
-            report(latest.current.copy.captureFailed)
+            if (result.reason !== 'cancelled') {report(latest.current.copy.captureFailed)}
           } else {
             png = result.png
           }
@@ -179,7 +208,7 @@ export function useComposerScreenshot({
         }
 
         if (png) {
-          await attachAppshot(png)
+          await attachAppshot(png).catch(() => report(latest.current.copy.textUnavailable))
         } else {
           busy = false
         }
@@ -192,7 +221,7 @@ export function useComposerScreenshot({
       offStatus()
       offRequest()
     }
-  }, [sessionKey, focusKey, visible, scope.target, scope.attachments, surfaceId])
+  }, [origin, locale, visible, scope, surfaceId])
 }
 
 /**
@@ -204,9 +233,11 @@ async function attachAppshotImage(
   attach: NonNullable<ChatBarProps['onAttachImageBlob']>,
   png: Uint8Array,
   appshotId: string,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  destination: AppshotDraft | undefined,
+  silent: boolean
 ): Promise<boolean> {
   const file = new File([new Uint8Array(png)], appshotImageFileName(appshotId), { type: 'image/png' })
 
-  return (await attach(file, isCurrent, { appshotId })) !== false
+  return (await attach(file, isCurrent, { appshotId, ...(silent ? { destination, silent } : {}) })) !== false
 }

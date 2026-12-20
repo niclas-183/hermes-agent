@@ -852,6 +852,8 @@ export function useSessionActions({
         /** Bind the create to the armed project New chat (`$pendingPortalProjectForNewChat`). */
         claimPendingProject?: boolean
         listed?: boolean
+        /** Adopt silently. Only the caller's explicit reveal may front this draft. */
+        onBackgroundDraft?: (stored: string, runtime: string) => void
         profile?: string
         route?: AgentProfileRoute | null
         workspaceScope?: SessionTileWorkspaceScope
@@ -929,7 +931,7 @@ export function useSessionActions({
 
         // #52589 provenance for the tile path: an explicitly-passed cwd is a
         // deliberate workspace pick; a resolved default is inherited.
-        setCurrentCwdExplicit(typeof options?.cwd === 'string')
+        if (!options?.onBackgroundDraft) {setCurrentCwdExplicit(typeof options?.cwd === 'string')}
 
         // Bot-workspace tabs target an agent profile without switching the
         // window's ambient composer. Do not leak that unrelated session's
@@ -1039,6 +1041,11 @@ export function useSessionActions({
 
         openSessionTile(stored, dir, options?.anchor, options?.before, workspaceScope)
         patchSessionTile(stored, { runtimeId: created.session_id })
+
+        if (options?.onBackgroundDraft) {
+          options.onBackgroundDraft(stored, created.session_id)
+          return
+        }
 
         if (dir === 'center' && runtimeInfo?.cwd) {
           setCurrentCwdTransient(runtimeInfo.cwd)

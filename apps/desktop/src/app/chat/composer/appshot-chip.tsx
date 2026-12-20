@@ -2,13 +2,15 @@ import { useStore } from '@nanostores/react'
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
+import { SETTINGS_ROUTE } from '@/app/routes'
+import { appshotCopy } from '@/app/settings/appshot-copy'
 import { useDirectiveImageSource, useSessionFilePath } from '@/components/assistant-ui/directive-content'
 import { useOpenMediaFile } from '@/components/chat/media-attachment'
 import { ImageLightbox } from '@/components/chat/zoomable-image'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DisclosureCaret } from '@/components/ui/disclosure-caret'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { type Translations, useI18n } from '@/i18n'
 import {
@@ -22,11 +24,14 @@ import {
 } from '@/lib/appshot'
 import { type AppshotText, parseAppshotText } from '@/lib/appshot-context'
 import { isReadFileErrorResult, readDesktopFileText } from '@/lib/desktop-fs'
-import { AppWindow, ExternalLink, ImageIcon, X } from '@/lib/icons'
+import { ExternalLink, ImageIcon, Plus, X } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
+import { readKey, writeKey } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import type { ComposerAttachment } from '@/store/composer'
 import { notifyError } from '@/store/notifications'
+import { $portalDensity } from '@/store/portal-density'
+import { requestRoute } from '@/store/recovery-requests'
 
 import { removeAppshotTextPart } from './appshot-actions'
 import { PILL_LABEL_CLASS, pillButtonClass, PillRemoveButton, PillThumb, useAttachmentImageLightbox } from './attachment-pill'
@@ -46,6 +51,7 @@ type AppshotCopy = Translations['composer']['appshot']
 interface AppshotModel {
   id: string
   app: string
+  process?: string
   parts: AppshotIncludedParts
   /** The chip's square. */
   thumbnail?: string
@@ -86,6 +92,7 @@ function listParts(copy: AppshotCopy, parts: AppshotIncludedParts, locale: strin
   const names = [
     parts.text && copy.includesText,
     parts.url && copy.includesUrl,
+    parts.links && appshotCopy(locale).links,
     parts.title && copy.includesTitle
   ].filter((name): name is string => Boolean(name))
 
@@ -97,6 +104,31 @@ export function appshotChipLabel(copy: AppshotCopy, model: Pick<AppshotModel, 'a
   const parts = listParts(copy, model.parts, locale)
 
   return parts ? copy.chipLabel(model.app, parts) : copy.title(model.app)
+}
+
+const HINT_KEY = 'hermes.desktop.appshots.hint.dismissed'
+
+function AppshotHint() {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const [shown, setShown] = useState(() => !readKey(HINT_KEY))
+  const dismiss = () => {
+    writeKey(HINT_KEY, '1')
+    setShown(false)
+  }
+  if (!shown) {return null}
+  return (
+    <Popover onOpenChange={open => { if (!open) {dismiss()} }} open>
+      <PopoverAnchor className="pointer-events-none absolute inset-0" />
+      <PopoverContent align="start" aria-label="Appshots" className="max-w-[calc(100vw-2rem)] text-xs" onCloseAutoFocus={event => event.preventDefault()} onOpenAutoFocus={event => event.preventDefault()} side="top">
+        <p>{c.hint}</p>
+        <div className="mt-2 flex flex-wrap justify-between gap-1">
+          <Button onClick={() => { dismiss(); requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`) }} size="sm" variant="ghost">{c.settings}</Button>
+          <Button onClick={dismiss} size="sm" variant="secondary">{c.dismiss}</Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 function AppshotChip({
@@ -113,47 +145,45 @@ function AppshotChip({
   const copy = t.composer.appshot
   const [open, setOpen] = useState(false)
   const { app, detail } = appshotLabel(model.app, model.parts)
-  const markers = [model.parts.text && copy.markerText, model.parts.url && copy.markerUrl].filter(Boolean) as string[]
+  const compact = useStore($portalDensity) === 'compact'
+  const c = appshotCopy(locale)
+  const { text, url, links } = model.parts
+  const format = new Intl.NumberFormat(locale).format
+  const markers = [text && copy.markerText, url && copy.markerUrl, links && c.links].filter(Boolean).join(' · ')
+  const description = [text && copy.windowText, text && copy.characters(text.length, format(text.length)),
+    links && `${c.links}: ${format(links.length)}`].filter(Boolean).join(' · ')
+  const extra = Boolean(model.process)
+  const label = appshotChipLabel(copy, model, locale)
   const hasUploadError = model.uploadState === 'error'
 
   return (
     <>
-      <div className="group/attachment relative min-w-0 shrink-0" data-appshot-id={model.id}>
+      <div className="group/attachment relative min-w-0 max-w-full shrink-0" data-appshot-id={model.id}>
         <Popover onOpenChange={setOpen} open={open}>
           <PopoverTrigger asChild>
             <button
               aria-busy={model.uploadState === 'uploading' || undefined}
-              aria-label={appshotChipLabel(copy, model, locale)}
+              aria-label={label}
               className={cn(
                 pillButtonClass(hasUploadError),
-                // One line, so it stands as tall as an image chip; the markers need the extra width.
-                'max-w-72',
+                'w-full max-w-80',
                 surface === 'transcript' && 'rounded-lg border-(--ui-stroke-tertiary) bg-transparent shadow-none'
               )}
               data-kind="image"
               data-slot="composer-attachment"
               data-upload-error={hasUploadError ? '' : undefined}
               ref={triggerRef}
+              title={label}
               type="button"
             >
-              <PillThumb alt="" icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className={cn(PILL_LABEL_CLASS, 'flex min-w-0 items-center gap-1')}>
-                  <AppWindow aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate">
-                    {app}
-                    {detail && <span className="text-muted-foreground"> · {detail}</span>}
-                  </span>
-                </span>
-                {markers.length > 0 && (
-                  <span className="flex shrink-0 gap-1">
-                    {markers.map(marker => (
-                      <Badge key={marker} size="xs" variant="outline">
-                        {marker}
-                      </Badge>
-                    ))}
-                  </span>
-                )}
+              <span className={cn('relative shrink-0', compact ? '[&>span]:h-4 [&>span]:w-7' : '[&>span]:w-14')}>
+                <PillThumb alt="" icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
+                {extra && <Plus aria-hidden className="absolute -end-1 -bottom-1 size-3.5 rounded-full border border-background bg-primary text-primary-foreground" />}
+              </span>
+              <span className={cn('min-w-0', compact && 'flex items-center gap-2')}>
+                <span className={cn(PILL_LABEL_CLASS, 'min-w-0 font-semibold')}>{app}{detail && ` · ${detail}`}</span>
+                {compact ? extra && <Badge size="xs" variant="outline">{markers || copy.windowTitle}</Badge> :
+                  <span className="block truncate text-xs leading-4 text-muted-foreground">{extra ? description || markers || copy.windowTitle : c.image}</span>}
               </span>
             </button>
           </PopoverTrigger>
@@ -171,6 +201,7 @@ function AppshotChip({
             textFallback={textFallback}
           />
         </Popover>
+        {surface === 'composer' && extra && !open && <AppshotHint />}
         {onRemove && <PillRemoveButton label={copy.removeAppshot(model.app)} onClick={onRemove} />}
       </div>
       {lightbox}
@@ -227,6 +258,7 @@ function AppshotDetail({
   const textId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
   const { parts } = model
+  const c = appshotCopy(locale)
 
   // The row's X goes with its row: focus stays in the detail rather than dropping to the page.
   const removePart = (part: AppshotTextPart) =>
@@ -269,6 +301,7 @@ function AppshotDetail({
           />
         </button>
       )}
+      {model.process && <p className="wrap-anywhere text-xs text-muted-foreground"><bdi>{model.process}</bdi></p>}
       <ul className="flex flex-col">
         <PartRow
           label={copy.screenshot}
@@ -301,6 +334,11 @@ function AppshotDetail({
         )}
         {parts.url && (
           <PartRow label={copy.url} onRemove={removePart('url')} removeLabel={copy.removeUrl} value={parts.url} />
+        )}
+        {parts.links && (
+          <PartRow label={c.links} onRemove={removePart('links')} removeLabel={`${c.remove}: ${c.links}`} value={
+            <>{format(parts.links.length)}{parts.links.map(link => <bdi className="block wrap-anywhere" key={link.url}>{link.name && `${link.name} → `}{link.url}</bdi>)}</>
+          } />
         )}
         {parts.title && (
           <PartRow
@@ -358,6 +396,7 @@ export function ComposerAppshotChip({
     id,
     app,
     parts: textTag ? appshotIncludedParts(textTag.read, textTag.removed) : NO_PARTS,
+    process: textTag?.read.context.process,
     thumbnail: image.thumbnailUrl || image.previewUrl,
     image: image.previewUrl || image.thumbnailUrl,
     imageIsFull: Boolean(image.previewUrl),
@@ -458,6 +497,7 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
     id: group.id,
     app: read?.context.app ?? appshotAppFromSlug(group.slug),
     parts: read ? appshotIncludedParts(read) : NO_PARTS,
+    process: read?.context.process,
     thumbnail: src ?? undefined,
     image: zoomSrc ?? src ?? undefined,
     imageIsFull: Boolean(zoomSrc),

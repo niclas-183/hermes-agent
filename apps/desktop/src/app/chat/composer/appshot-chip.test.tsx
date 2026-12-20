@@ -92,8 +92,8 @@ describe('composer appshot chip', () => {
     expect(screen.getByRole('button', { name: 'Preview notes.md' })).toBeDefined()
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
     expect(chip().textContent).toContain('Helium · youtube.com')
-    expect(within(chip()).getByText('Text')).toBeDefined()
-    expect(within(chip()).getByText('URL')).toBeDefined()
+    expect(chip().textContent).toContain('12,400 characters')
+    expect(chip().title).toContain('URL')
     expect(screen.queryByText(/window text \(/)).toBeNull()
   })
 
@@ -248,7 +248,7 @@ describe('composer appshot chip upload state', () => {
   const uploadStateShown = (pill: HTMLElement) => ({
     busy: pill.getAttribute('aria-busy'),
     error: pill.hasAttribute('data-upload-error'),
-    overlay: pill.querySelector('span')!.querySelector(':scope > span')?.outerHTML ?? null
+    overlay: pill.querySelector('[data-slot="attachment-thumb"] > span')?.outerHTML ?? null
   })
 
   // What an ordinary image chip shows for a state: the contract the appshot chip follows.

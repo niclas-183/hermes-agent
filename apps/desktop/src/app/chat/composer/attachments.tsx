@@ -142,7 +142,7 @@ function AttachmentPill({
   return (
     <>
       <Tip label={attachment.path || attachment.detail || attachment.label}>
-        <div className="group/attachment relative min-w-0 shrink-0">
+        <div className="group/attachment relative min-w-0 shrink-0" data-appshot-id={attachment.appshot?.id}>
           <button
             aria-busy={isUploading || undefined}
             aria-label={canPreview ? c.previewLabel(attachment.label) : attachment.label}

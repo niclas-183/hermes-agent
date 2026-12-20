@@ -15,7 +15,8 @@ import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } f
 
 import { useComposerScreenshot } from './use-composer-screenshot'
 
-const listeners = new Set<(id: string) => void>()
+const listeners = new Set<Parameters<ScreenshotApi['onRequest']>[0]>()
+const present = vi.fn().mockResolvedValue(true)
 const capture = vi.fn<ScreenshotApi['capture']>()
 const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(
@@ -84,7 +85,10 @@ function bridge() {
       getSettings: vi.fn(),
       setEnabled: vi.fn(),
       setChord: vi.fn(),
-      setIncludeText: vi.fn(),
+      changeOptions: vi.fn(),
+      decide: vi.fn(),
+      prompt: vi.fn(),
+      present,
       openPermissionSettings: vi.fn(),
       onStatus: () => () => undefined,
       capture,
@@ -111,6 +115,31 @@ afterEach(() => {
 const fire = (requestId: string) => act(() => listeners.forEach(listener => listener(requestId)))
 
 describe('screenshot composer routing', () => {
+  it('cancels silently and never presents or attaches a cancelled gesture', async () => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: false, reason: 'cancelled' })
+    await act(async () => listeners.forEach(listener => listener('cancel', { destination: 'new', after: 'forward' })))
+    expect(capture).toHaveBeenCalledOnce()
+    expect(onAttach).not.toHaveBeenCalled()
+    expect(present).not.toHaveBeenCalled()
+    expect($notifications.get()).toEqual([])
+  })
+
+  it('attaches the image before a slow read; waits to present and keeps links with the draft', async () => {
+    bridge()
+    mount('main', 'primary')
+    const pending = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['captureText']>>>()
+    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    captureText.mockReturnValueOnce(pending.promise)
+    await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'background' })))
+    expect(onAttach).toHaveBeenCalledOnce()
+    expect(present).not.toHaveBeenCalled()
+    const links = [{ name: 'Docs', url: 'https://example.test/' }]
+    await act(async () => pending.resolve({ ok: true, context: notepad, text: 'Notes', redactions: 0, truncated: false, links }))
+    expect(parseAppshotText(onAttachText.mock.calls[0]![0])?.links).toEqual(links)
+    expect(present).toHaveBeenCalledWith('request')
+  })
   it('attaches once to the active split composer even without document focus, preserving its draft', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1, 2, 3]) })

@@ -41,7 +41,10 @@ export function PillThumb({
   uploadState?: ComposerAttachment['uploadState']
 }) {
   return (
-    <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground">
+    <span
+      className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground"
+      data-slot="attachment-thumb"
+    >
       {image ? (
         <img alt={alt} className="size-full object-cover" draggable={false} src={image} />
       ) : (
