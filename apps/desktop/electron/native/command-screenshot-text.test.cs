@@ -1,7 +1,7 @@
 // Checks command-screenshot-text-win.cs's JSON escaper, window-handle parser,
 // address-bar URL check, result line and deny checks. Built with /main:CommandScreenshotTextTest and run on
 // Windows by command-screenshot-text-native.test.ts with the in-box csc, which passes the shared
-// denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAMES as its two arguments.
+// denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAME_RULES as its two arguments.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -62,6 +62,8 @@ internal static class CommandScreenshotTextTest
         Expect("browser tab by title", Verdict(chrome, "Vaults | Bitwarden Web vault - Google Chrome", NoProcesses, names),
             "{\"status\":\"denied\",\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"}");
         Expect("browser tab, plain title", Verdict(chrome, "Zookeeper - Google Chrome", NoProcesses, names), "allowed");
+        Expect("browser tab, credentials in context", Verdict(chrome,
+            "Managing credentials - GitHub - Google Chrome", NoProcesses, names), "allowed");
         WindowOwner packaged = new WindowOwner(10, "app.exe", "App", false, "AgileBits.1Password_8wekyb3d8bbwe!1Password");
         Expect("package id", Verdict(packaged, "Main", NoProcesses, names),
             "{\"status\":\"denied\",\"process\":\"app.exe\",\"app\":\"App\"}");

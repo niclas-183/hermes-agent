@@ -252,9 +252,12 @@ internal sealed class WindowTextWalker
 // command-screenshot-text.ts against the same samples: a value splits into
 // words (runs of letters and digits; anything else separates), ASCII letters
 // fold to lower case, and a name matches when one or more consecutive words
-// joined spell the name's own words joined, alone or with a plural "s". So
+// joined spell the name's own words joined, alone or with a plural "s". A
+// name marked "=" matches only when ALL the value's words joined spell it. So
 // "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton Pass,
-// "Credentials" matches Credential, and "Zookeeper" does not match Keeper.
+// "Credentials" matches =Credential but "Managing credentials - GitHub" does
+// not, and "Zookeeper" and "The Keeper" do not match =Keeper. Linear: no run
+// grows past the longest name.
 internal static class DeniedNames
 {
     internal static List<string> Words(string value)
@@ -277,16 +280,23 @@ internal static class DeniedNames
         return words;
     }
 
-    // --deny-names: comma-separated names, each in the form it is matched in.
+    // --deny-names: comma-separated names, each in the form it is matched in. A
+    // whole-value name keeps its "=", which no run of words can spell.
     internal static HashSet<string> Keys(string names)
     {
         HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (string name in names.Split(','))
         {
             string key = string.Concat(Words(name));
-            if (key.Length > 0) keys.Add(key);
+            if (key.Length > 0) keys.Add(name[0] == '=' ? "=" + key : key);
         }
         return keys;
+    }
+
+    private static bool IsKey(HashSet<string> keys, string key)
+    {
+        return keys.Contains(key) ||
+            (key[key.Length - 1] == 's' && keys.Contains(key.Substring(0, key.Length - 1)));
     }
 
     internal static bool Matches(HashSet<string> keys, string value)
@@ -294,14 +304,14 @@ internal static class DeniedNames
         int longest = 0;
         foreach (string key in keys) longest = Math.Max(longest, key.Length);
         List<string> words = Words(value);
+        if (IsKey(keys, "=" + string.Concat(words))) return true;
         for (int i = 0; i < words.Count; i++)
         {
             string joined = "";
             for (int j = i; j < words.Count && joined.Length <= longest; j++)
             {
                 joined += words[j];
-                if (keys.Contains(joined)) return true;
-                if (joined[joined.Length - 1] == 's' && keys.Contains(joined.Substring(0, joined.Length - 1))) return true;
+                if (IsKey(keys, joined)) return true;
             }
         }
         return false;

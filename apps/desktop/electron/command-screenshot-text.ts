@@ -40,8 +40,8 @@ export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
 /**
  * Names that deny a window whatever its process: matched by `isWindowNameDenied` against its title
  * and app name (and, in the helper, its package id; here, its URL's host). That catches a password
- * manager's web vault in a browser tab and a UWP app whose frame host could not be resolved. Passed
- * to the helper as `--deny-names`, so this list is the single authority for both checks.
+ * manager's web vault in a browser tab and a UWP app whose frame host could not be resolved.
+ * Settings lists these as the blocked apps.
  */
 export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
   '1Password',
@@ -51,7 +51,7 @@ export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
   'KeeWeb',
   'Dashlane',
   'LastPass',
-  'Keeper',
+  'Keeper Password Manager',
   'Enpass',
   'NordPass',
   'Proton Pass',
@@ -61,10 +61,27 @@ export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
   'Credential Manager',
   'Anmeldeinformationsverwaltung',
   'Anmeldeinformationen',
-  'Credential',
   'Windows Security',
   'Windows-Sicherheit'
 ]
+
+/**
+ * "Keeper" and "Credential" alone are ordinary words ("Managing credentials – GitHub", "The Keeper"):
+ * they deny only in context, as a phrase, or, marked "=", as the whole value ("Credentials", "Keeper").
+ * Matched like the names, but not shown in Settings.
+ */
+export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
+  '=Keeper',
+  'Keeper Security',
+  'Keeper Vault',
+  'Keeper Web Vault',
+  '=Credential',
+  'Enter credential',
+  'Enter your credential'
+]
+
+/** Every name rule, passed to the helper as `--deny-names`: the single authority for both checks. */
+export const WINDOW_TEXT_DENIED_NAME_RULES: readonly string[] = [...WINDOW_TEXT_DENIED_NAMES, ...WINDOW_TEXT_DENIED_PHRASES]
 
 export function isWindowTextDenied(process: string): boolean {
   return WINDOW_TEXT_DENIED_PROCESSES.includes(process.toLowerCase())
@@ -90,21 +107,35 @@ function nameWords(value: string): string[] {
   return word ? [...words, word] : words
 }
 
-const DENIED_NAME_KEYS: ReadonlySet<string> = new Set(
-  WINDOW_TEXT_DENIED_NAMES.map(name => nameWords(name).join('')).filter(Boolean)
-)
+// A name's words joined; a whole-value name keeps its "=", which no run of words can spell.
+const nameKey = (name: string) => {
+  const key = nameWords(name).join('')
+
+  return key && name.startsWith('=') ? `=${key}` : key
+}
+
+const DENIED_NAME_KEYS: ReadonlySet<string> = new Set(WINDOW_TEXT_DENIED_NAME_RULES.map(nameKey).filter(Boolean))
 
 const LONGEST_NAME_KEY = Math.max(...[...DENIED_NAME_KEYS].map(key => key.length))
+
+const isDeniedKey = (key: string) =>
+  DENIED_NAME_KEYS.has(key) || (key.endsWith('s') && DENIED_NAME_KEYS.has(key.slice(0, -1)))
 
 /**
  * The name deny-list's one rule, mirrored by `DeniedNames.Matches` in the helper (the same samples
  * test both): a value splits into words (runs of letters and digits), ASCII letters fold to lower
  * case, and a name matches when one or more consecutive words joined spell the name's own words
- * joined, alone or with a plural "s". "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton
- * Pass, "Credentials" matches Credential, and "Zookeeper" does not match Keeper.
+ * joined, alone or with a plural "s". A name marked "=" matches only when ALL the value's words
+ * joined spell it. So "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton Pass,
+ * "Credentials" matches =Credential but "Managing credentials – GitHub" does not, and "Zookeeper"
+ * and "The Keeper" do not match =Keeper. Linear: no run grows past the longest name.
  */
 export function isWindowNameDenied(value: string): boolean {
   const words = nameWords(value)
+
+  if (isDeniedKey(`=${words.join('')}`)) {
+    return true
+  }
 
   for (let i = 0; i < words.length; i++) {
     let joined = ''
@@ -112,7 +143,7 @@ export function isWindowNameDenied(value: string): boolean {
     for (let j = i; j < words.length && joined.length <= LONGEST_NAME_KEY; j++) {
       joined += words[j]
 
-      if (DENIED_NAME_KEYS.has(joined) || (joined.endsWith('s') && DENIED_NAME_KEYS.has(joined.slice(0, -1)))) {
+      if (isDeniedKey(joined)) {
         return true
       }
     }
@@ -377,7 +408,7 @@ export function extractWindowText({
       '--deny',
       WINDOW_TEXT_DENIED_PROCESSES.join(','),
       '--deny-names',
-      WINDOW_TEXT_DENIED_NAMES.join(',')
+      WINDOW_TEXT_DENIED_NAME_RULES.join(',')
     ]
 
     try {

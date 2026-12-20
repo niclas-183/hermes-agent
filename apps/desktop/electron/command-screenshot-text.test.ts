@@ -13,7 +13,7 @@ import {
   parseWindowTextResult,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
-  WINDOW_TEXT_DENIED_NAMES,
+  WINDOW_TEXT_DENIED_NAME_RULES,
   WINDOW_TEXT_DENIED_PROCESSES,
   windowTextSkipLog
 } from './command-screenshot-text'
@@ -253,10 +253,16 @@ describe('parseWindowTextResult', () => {
       )
     ).toEqual({ status: 'denied', process: 'applicationframehost.exe', app: 'Application Frame Host' })
 
-    // A denied name only in the URL's path or query, or a word that merely contains one, is no match.
+    // A denied name only in the URL's path or query, a word that merely contains one, or a word
+    // denied only alone or in context, is no match.
     for (const fields of [
       { title: 'Search - GitHub', url: 'github.com/bitwarden/clients?q=keeper' },
-      { title: 'Zookeeper Admin - Google Chrome', url: 'zookeeper.apache.org' }
+      { title: 'Zookeeper Admin - Google Chrome', url: 'zookeeper.apache.org' },
+      {
+        title: 'Managing credentials – GitHub - Google Chrome',
+        url: 'docs.github.com/en/organizations/managing-credentials'
+      },
+      { title: 'The Keeper (film) - Wikipedia - Google Chrome', url: 'en.wikipedia.org/wiki/The_Keeper' }
     ]) {
       expect(parseWindowTextResult(line({ ...chrome, ...fields })).status).toBe('ok')
     }
@@ -324,12 +330,12 @@ describe('extractWindowText', () => {
         '--deny',
         WINDOW_TEXT_DENIED_PROCESSES.join(','),
         '--deny-names',
-        WINDOW_TEXT_DENIED_NAMES.join(',')
+        WINDOW_TEXT_DENIED_NAME_RULES.join(',')
       ],
       { stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true }
     )
     // No name holds the separator, so the helper gets each one whole.
-    expect(spawn.mock.calls[0]![1].at(-1)!.split(',')).toEqual(WINDOW_TEXT_DENIED_NAMES)
+    expect(spawn.mock.calls[0]![1].at(-1)!.split(',')).toEqual(WINDOW_TEXT_DENIED_NAME_RULES)
     const deny = spawn.mock.calls[0]![1].at(-3)!.split(',')
     expect(deny).toEqual(
       expect.arrayContaining([

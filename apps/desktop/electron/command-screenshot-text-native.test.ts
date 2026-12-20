@@ -9,7 +9,7 @@ import { test } from 'vitest'
 import { uiAutomationReferences, WINDOWS_HELPER_SOURCES } from '../scripts/build-command-screenshot-monitor.mjs'
 import { resolveWindowsFrameworkCompiler } from '../scripts/build-hud-modifier-monitor.mjs'
 
-import { parseWindowTextResult, WINDOW_TEXT_DENIED_NAMES } from './command-screenshot-text'
+import { parseWindowTextResult, WINDOW_TEXT_DENIED_NAME_RULES } from './command-screenshot-text'
 
 // command-screenshot-text-win.cs is the per-gesture UI Automation reader. Build
 // it from the build's own sources, flags and references, plus a driver for its
@@ -47,7 +47,7 @@ test.skipIf(process.platform !== 'win32')(
         source('command-screenshot-text.test.cs')
       ])
 
-      const checks = spawnSync(driver, [source('denied-names.samples.tsv'), WINDOW_TEXT_DENIED_NAMES.join(',')], {
+      const checks = spawnSync(driver, [source('denied-names.samples.tsv'), WINDOW_TEXT_DENIED_NAME_RULES.join(',')], {
         encoding: 'utf8',
         timeout: 5_000
       })
@@ -70,7 +70,7 @@ test.skipIf(process.platform !== 'win32')(
       // Handle 1 is never a window.
       const run = spawnSync(
         helper,
-        ['--dump-text', '0x1', '--deny', 'keepassxc.exe', '--deny-names', WINDOW_TEXT_DENIED_NAMES.join(',')],
+        ['--dump-text', '0x1', '--deny', 'keepassxc.exe', '--deny-names', WINDOW_TEXT_DENIED_NAME_RULES.join(',')],
         { encoding: 'utf8', timeout: 5_000 }
       )
       assert.equal(run.status, 0, run.stderr)

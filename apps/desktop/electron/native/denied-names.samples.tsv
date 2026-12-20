@@ -1,7 +1,7 @@
 # The name deny-list rule's shared samples: "deny" or "allow", a tab, then a
 # window title, app name, package id or URL host. command-screenshot-text.test.ts
 # checks isWindowNameDenied against them and command-screenshot-text.test.cs
-# checks the helper's DeniedNames.Matches, both with WINDOW_TEXT_DENIED_NAMES.
+# checks the helper's DeniedNames.Matches, both with WINDOW_TEXT_DENIED_NAME_RULES.
 deny	1Password
 deny	Login – 1Password
 deny	AgileBits.1Password_8wekyb3d8bbwe!1Password
@@ -15,7 +15,14 @@ deny	Dashlane
 deny	LastPass: Free Password Manager
 deny	Keeper
 deny	Keepers
+deny	keeper
 deny	KEEPER Security — Sign in
+deny	Keeper Password Manager
+deny	Keeper® Password Manager & Digital Vault
+deny	Keeper Vault
+deny	Keeper® Web Vault
+deny	keepersecurity.com
+deny	KeeperSecurityInc.KeeperPasswordManager_8wekyb3d8bbwe!App
 deny	Enpass
 deny	NordPass
 deny	Proton Pass
@@ -27,7 +34,10 @@ deny	Sticky Password
 deny	StickyPassword
 deny	Zoho Vault
 deny	Credential Manager
+deny	Git Credential Manager
 deny	Enter credentials
+deny	Enter your credentials
+deny	Credentials
 deny	CREDENTIAL
 deny	Windows Security
 deny	Windows-Sicherheit
@@ -38,7 +48,17 @@ deny	Grüße «Bitwarden»
 allow	notes.txt - Notepad
 allow	Zookeeper
 allow	Zookeeper Admin - Notepad
+allow	Zookeeper docs
 allow	Goalkeeper training.docx
+allow	Goalkeeper training
+allow	The Keeper (film)
+allow	Finders Keepers
+allow	Keeper of the Lost Cities
+allow	Managing credentials – GitHub
+allow	Managing credentials – GitHub - Google Chrome
+allow	docs.github.com
+allow	Credentials management
+allow	Rotate your credentials
 allow	KeePassword
 allow	Credentialing process.pdf
 allow	Password reset instructions - Word
