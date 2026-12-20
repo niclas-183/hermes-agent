@@ -368,13 +368,16 @@ const SENSITIVE_PARAMS: ReadonlySet<string> = new Set([
 const QUERY_RUN_RE = /[?#][^\s"'<>]+/g
 const PARAM_RE = /(^|[?#&;])([^=&;#?\s]{1,128})=([^&;#?\s"'<>]{0,8192})/g
 
-function paramName(raw: string): string {
+/** A URL component percent-decoded, or as written when it is no valid encoding. */
+function decoded(raw: string): string {
   try {
-    return decodeURIComponent(raw).toLowerCase()
+    return decodeURIComponent(raw)
   } catch {
-    return raw.toLowerCase()
+    return raw
   }
 }
+
+const paramName = (raw: string) => decoded(raw).toLowerCase()
 
 const queryParams: Rule = (text, mark) =>
   text.replace(QUERY_RUN_RE, run =>
@@ -657,11 +660,69 @@ export function redactSecrets(text: string): Redacted {
 
 /**
  * A URL as an address bar shows it (it may lack a scheme), redacted: the fragment is dropped
- * (OAuth implicit flows put tokens there, and it never changes what the page is), then the
- * userinfo, credential parameters and any token in the path are redacted.
+ * (OAuth implicit flows put tokens there, and it never changes what the page is), then
+ * `redactSecrets` hides a userinfo password or token, each credential-named query parameter,
+ * and any value with a credential's own shape (a vendor-prefixed key, a JWT) wherever it
+ * stands, the path included. Any other path segment stays as shown.
  */
 export function redactUrl(url: string): Redacted {
   const hash = url.indexOf('#')
 
   return redactSecrets(hash < 0 ? url : url.slice(0, hash))
+}
+
+// One word of a path segment people read: a CamelCase or lowercase word of up to four humps
+// (`NousResearch`, `XMLHttpRequest`), a word with a short number (`amd64`), or a number.
+// A random token switches case and digits too often inside one run to match.
+const READABLE_WORD = /^(?:\p{Lu}{0,8}\p{Ll}*(?:\p{Lu}\p{Ll}{2,}){0,3}|\p{Ll}{1,12}\d{1,4}|\d{1,8})$/u
+
+/**
+ * Readable words joined by `-`, `_`, `.` or `~` (`release-2024`, `report-2024.pdf`). looksOpaque
+ * alone would hide these, since a CamelCase name or a word beside a year has a credential's shape.
+ */
+function readablePathSegment(segment: string): boolean {
+  return segment.split(/[-_.~]/).every(word => word.length <= 32 && READABLE_WORD.test(word))
+}
+
+/**
+ * A hyperlink target read from a page (an absolute http(s) URL) as the model may see it. Unlike
+ * the address bar, which the user sees as typed, a page holds dozens of these, built by the
+ * site, so they lose more:
+ * - the query and the fragment, whole: any parameter can carry a token (`state`, `ticket`,
+ *   `otp`, `#access_token`), and the path alone says which page a link opens;
+ * - each path segment that looks opaque (a 16+ hex run, or 12+ characters with a credential's
+ *   shape: `/reset/9f86d0…`, `/invite/Xk3pQ9vLmN2r`), which becomes `«redacted:path-token»`,
+ *   the path counterpart of `url-token`;
+ * - and whatever `redactSecrets` finds in the rest (userinfo, vendor keys, JWTs).
+ * A segment made only of readable words stays (`readablePathSegment`).
+ * The count is the sentinels written. A dropped query or fragment is not counted: it goes
+ * whether or not it held a secret, so counting it would report secrets on every `?page=2`.
+ */
+export function redactLinkTarget(url: string): Redacted {
+  const cut = url.search(/[?#]/)
+  const { text, count } = redactSecrets(cut < 0 ? url : url.slice(0, cut))
+  const pathStart = text.indexOf('/', text.indexOf('//') + 2)
+
+  if (pathStart < 0) {
+    return { text, count }
+  }
+
+  let hidden = 0
+
+  const path = text
+    .slice(pathStart)
+    .split('/')
+    .map(segment => {
+      const plain = decoded(segment)
+
+      if (held(segment) || !looksOpaque(plain) || readablePathSegment(plain)) {
+        return segment
+      }
+
+      hidden += 1
+
+      return `${SENTINEL_PREFIX}:path-token»`
+    })
+
+  return { text: text.slice(0, pathStart) + path.join('/'), count: count + hidden }
 }

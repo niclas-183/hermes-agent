@@ -12,7 +12,7 @@ import {
   type ScreenshotWindow,
   type ScreenshotWindowContext
 } from './command-screenshot-types'
-import { redactSecrets, redactUrl } from './redact-secrets'
+import { redactLinkTarget, redactSecrets, redactUrl } from './redact-secrets'
 
 /**
  * Apps whose window text is never read: password managers and the Windows
@@ -413,7 +413,8 @@ export function extractWindowText({
 
 /**
  * A known window's read as the renderer gets it: title, URL and text redacted here, the one
- * choke point, so no credential the window showed crosses IPC. The URL also loses its fragment.
+ * choke point, so no credential the window showed crosses IPC. The URL also loses its fragment;
+ * a link target loses its query, its fragment and every opaque path segment (`redactLinkTarget`).
  */
 function redactedRead(context: ScreenshotWindowContext, text: string, truncated: boolean, targets: AppshotLink[] = []) {
   const app = redactSecrets(context.app)
@@ -425,7 +426,7 @@ function redactedRead(context: ScreenshotWindowContext, text: string, truncated:
   const seen = new Set<string>()
   let count = 0
   for (const target of targets) {
-    const link = redactUrl(target.url)
+    const link = redactLinkTarget(target.url)
     if (!link.text || seen.has(link.text)) {continue}
     seen.add(link.text)
     const name = redactSecrets(target.name)

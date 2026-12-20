@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { countRedactionSentinels, redactSecrets, redactUrl } from './redact-secrets'
+import { countRedactionSentinels, redactLinkTarget, redactSecrets, redactUrl } from './redact-secrets'
 
 // Token-shaped literals are built by concatenation, as the Python tests do: a whole one trips push protection.
 const GITHUB = 'ghp_' + 'abcdef1234567890ABCDEF1234567890abcdef'
@@ -265,6 +265,81 @@ describe('redactUrl', () => {
     ]) {
       expect(redactUrl(url)).toEqual({ text: url, count: 0 })
     }
+  })
+})
+
+describe('redactLinkTarget', () => {
+  const RESET_TOKEN = '9f86d081884c7d659a2feaa0c55ad015' + 'a3bf4f1b2b0b822cd15d6c15b0f00a08'
+  const INVITE_ID = 'Xk3pQ9vLmN2r' + 'T7wB'
+
+  it('leaves no token in a path segment, a query or a fragment', () => {
+    for (const [url, text, count] of [
+      [`https://example.com/reset/${RESET_TOKEN}`, `https://example.com/reset/${s('path-token')}`, 1],
+      [
+        `https://chat.example.com/invite/${INVITE_ID}/accept`,
+        `https://chat.example.com/invite/${s('path-token')}/accept`,
+        1
+      ],
+      [
+        'https://sso.example.com/callback?state=af0ifjsldkj&ticket=ST-1856339-aA5Yuvrxzpv8Tau1cYQ7&t=9b1c&otp=493021',
+        'https://sso.example.com/callback',
+        0
+      ],
+      ['https://app.example.com/cb#access_token=ya29.a0AfH6SMBx&token_type=Bearer', 'https://app.example.com/cb', 0],
+      [
+        `https://deploy:Hunter22@ci.example.com/job/${RESET_TOKEN}?x=1`,
+        `https://deploy:${s('url-password')}@ci.example.com/job/${s('path-token')}`,
+        2
+      ],
+      [`https://api.telegram.org/${TELEGRAM}/getMe`, `https://api.telegram.org/${s('telegram-token')}/getMe`, 1],
+      ['https://share.example.com/s/kQzRmPwTxYvBnHjL', `https://share.example.com/s/${s('path-token')}`, 1]
+    ] as const) {
+      const result = redactLinkTarget(url)
+
+      expect(result).toEqual({ text, count })
+      expect(countRedactionSentinels(result.text)).toBe(count)
+      expect(redactLinkTarget(result.text)).toEqual({ text, count: 0 })
+
+      for (const secret of [
+        RESET_TOKEN,
+        INVITE_ID,
+        'af0ifjsldkj',
+        'ST-1856339',
+        '9b1c',
+        '493021',
+        'ya29',
+        'Hunter22'
+      ]) {
+        expect(result.text).not.toContain(secret)
+      }
+    }
+  })
+
+  it('keeps a readable path as the page links it', () => {
+    for (const url of [
+      'https://example.com/docs/getting-started',
+      'https://shop.example.com/en-US/products/42',
+      'https://example.com/',
+      'https://example.com',
+      'https://de.wikipedia.org/wiki/Gr%C3%BC%C3%9Fe_aus_Berlin',
+      'https://github.com/NousResearch/hermes-agent/releases/tag/release-2024',
+      'https://example.com/files/quarterly-report-2024.pdf',
+      'https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest',
+      'https://releases.example.com/ubuntu-22.04-desktop-amd64.iso'
+    ]) {
+      expect(redactLinkTarget(url)).toEqual({ text: url, count: 0 })
+    }
+  })
+
+  it('leaves the address bar to redactUrl, which keeps the query readable', () => {
+    expect(redactUrl('https://example.com/search?q=hermes&page=2')).toEqual({
+      text: 'https://example.com/search?q=hermes&page=2',
+      count: 0
+    })
+    expect(redactLinkTarget('https://example.com/search?q=hermes&page=2')).toEqual({
+      text: 'https://example.com/search',
+      count: 0
+    })
   })
 })
 

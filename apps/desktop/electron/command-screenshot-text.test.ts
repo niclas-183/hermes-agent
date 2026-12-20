@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 describe('parseWindowTextResult', () => {
-  it('caps unique HTTP targets, removes fragments and masks names and URLs before IPC; info strips all body content', () => {
+  it('caps unique HTTP targets, removes queries and fragments and masks names and URLs before IPC; info strips all body content', () => {
     const links = [
       { name: 'TOKEN=supersecret123456789', url: 'https://example.test/a?token=opaque123#foo' },
       { name: 'again', url: 'https://example.test/a?token=opaque123#bar' },
@@ -71,11 +71,37 @@ describe('parseWindowTextResult', () => {
     const read = parseWindowTextResult(line({ ...ok, links }))
     const result = toScreenshotTextResult(read, 'full')
     expect(result.ok && result.links).toHaveLength(32)
-    expect(result).toMatchObject({ redactions: 2 })
+    // The name's token; the dropped query is cut, not counted.
+    expect(result).toMatchObject({ redactions: 1 })
     expect(JSON.stringify(result)).not.toMatch(/opaque123|supersecret|private|again|#foo/)
     const info = toScreenshotTextResult(read, 'info')
     expect(info).toMatchObject({ text: '', redactions: 0 })
     expect(info).not.toHaveProperty('links')
+  })
+  it('hands over link targets with no path token, query or fragment, and readable paths as linked', () => {
+    const reset = '9f86d081884c7d659a2feaa0c55ad015' + 'a3bf4f1b2b0b822cd15d6c15b0f00a08'
+    const links = [
+      { name: 'Reset password', url: `https://example.test/reset/${reset}` },
+      { name: 'Join', url: 'https://chat.example.test/invite/Xk3pQ9vLmN2r' },
+      { name: 'Continue', url: 'https://sso.example.test/cb?state=af0ifjsldkj&ticket=ST-1856339-aA5Y&t=9b1c&otp=493021' },
+      { name: 'Signed in', url: 'https://app.example.test/cb#access_token=ya29.a0AfH6SMBx' },
+      { name: 'Docs', url: 'https://example.test/docs/getting-started' },
+      { name: 'Product', url: 'https://shop.example.test/en-US/products/42' }
+    ]
+    const result = toScreenshotTextResult(parseWindowTextResult(line({ ...ok, links })), 'full')
+
+    expect(result).toMatchObject({
+      links: [
+        { name: 'Reset password', url: 'https://example.test/reset/«redacted:path-token»' },
+        { name: 'Join', url: 'https://chat.example.test/invite/«redacted:path-token»' },
+        { name: 'Continue', url: 'https://sso.example.test/cb' },
+        { name: 'Signed in', url: 'https://app.example.test/cb' },
+        { name: 'Docs', url: 'https://example.test/docs/getting-started' },
+        { name: 'Product', url: 'https://shop.example.test/en-US/products/42' }
+      ],
+      redactions: 2
+    })
+    expect(JSON.stringify(result)).not.toMatch(/9f86d0|Xk3pQ9|af0ifj|ST-1856339|9b1c|493021|ya29/)
   })
   it('reads every helper shape', () => {
     expect(parseWindowTextResult(line(ok))).toEqual(parsedOk)
