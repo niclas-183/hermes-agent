@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type ConsentDependencies, createAppshotConsent } from './appshot-consent'
+import { APPSHOT_ARM_MS, type ConsentDependencies, createAppshotConsent } from './appshot-consent'
 import type { AppshotDecision, ScreenshotWindow } from './command-screenshot-types'
 
 const PROMPT = 'hermes:screenshot:prompt'
@@ -186,6 +186,7 @@ describe('appshot consent window', () => {
     const prompt = open()
     prompt.show()
     prompt.window.focused = true
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
 
     prompt.send(DECIDE, 'once', { ...prompt.own, sender: new FakeContents() })
     prompt.send(DECIDE, 'cancel', { ...prompt.own, senderFrame: { name: 'child' } })
@@ -196,19 +197,52 @@ describe('appshot consent window', () => {
     expectTornDown(prompt)
   })
 
-  it('turns an unfocused allow into cancel, and an unknown answer too', async () => {
+  it.each(['once', 'always'] as const)(
+    'ignores %s for 500 ms after the show, keeps the prompt, then accepts it',
+    async choice => {
+      const prompt = open()
+      prompt.send(DECIDE, choice)
+      prompt.show()
+      prompt.window.focused = true
+      prompt.send(DECIDE, choice)
+      await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS - 1)
+      prompt.send(DECIDE, choice)
+
+      expect(await prompt.settled()).toBeUndefined()
+      expect(prompt.window.visible).toBe(true)
+      expect(prompt.window.destroyed).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      prompt.send(DECIDE, choice)
+      expect(await prompt.settled()).toBe(choice)
+    }
+  )
+
+  it('cancels at once, before the guard and before the show, and on an unknown answer', async () => {
+    const early = open()
+    early.send(DECIDE, 'cancel')
+    expect(await early.settled()).toBe('cancel')
+    expectTornDown(early)
+
+    const shown = open()
+    shown.show()
+    shown.send(DECIDE, 'cancel')
+    expect(await shown.settled()).toBe('cancel')
+
+    const odd = open()
+    odd.show()
+    odd.send(DECIDE, 'twice')
+    expect(await odd.settled()).toBe('cancel')
+  })
+
+  it('turns an unfocused allow into cancel', async () => {
     const prompt = open()
     prompt.show()
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
     prompt.send(DECIDE, 'always')
 
     expect(await prompt.settled()).toBe('cancel')
     expectTornDown(prompt)
-
-    const odd = open()
-    odd.show()
-    odd.window.focused = true
-    odd.send(DECIDE, 'twice')
-    expect(await odd.settled()).toBe('cancel')
   })
 
   const ENDINGS: [string, (prompt: ReturnType<typeof open>) => void][] = [
@@ -247,6 +281,7 @@ describe('appshot consent window', () => {
     const prompt = open()
     prompt.show()
     prompt.window.focused = true
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
 
     end(prompt)
 

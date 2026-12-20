@@ -40,6 +40,8 @@ export type AppshotConfirm = (
 const WIDTH = 420
 const HEIGHT = 264
 const TIMEOUT_MS = 30_000
+/** Allow once / Always allow ignore clicks and Enter this long after the show, as browser permission prompts do. */
+export const APPSHOT_ARM_MS = 500
 
 const PROMPT_CHANNEL = 'hermes:screenshot:prompt'
 const DECIDE_CHANNEL = 'hermes:screenshot:decide'
@@ -96,6 +98,8 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
 
     return new Promise<AppshotDecision>(resolve => {
       let answered = false
+      let armed = false
+      let armTimer: ReturnType<typeof setTimeout> | undefined
       const cancel = () => finish('cancel')
       const timer = setTimeout(cancel, TIMEOUT_MS)
 
@@ -109,6 +113,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
 
         answered = true
         clearTimeout(timer)
+        clearTimeout(armTimer)
         signal.removeEventListener('abort', cancel)
         ipc.removeListener(DECIDE_CHANNEL, decide)
         ipc.removeHandler(PROMPT_CHANNEL)
@@ -124,9 +129,20 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       }
 
       function decide(event: IpcMainEvent, choice: unknown) {
-        if (fromPrompt(event)) {
-          finish(window.isFocused() && (choice === 'once' || choice === 'always') ? choice : 'cancel')
+        if (!fromPrompt(event)) {
+          return
         }
+
+        if (choice !== 'once' && choice !== 'always') {
+          return cancel()
+        }
+
+        // Too soon after the show: ignored, not cancelled, and the prompt stays.
+        if (!armed) {
+          return
+        }
+
+        finish(window.isFocused() ? choice : 'cancel')
       }
 
       ipc.handle(PROMPT_CHANNEL, event => (fromPrompt(event) ? prompt : null))
@@ -147,6 +163,9 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       window.once('ready-to-show', () => {
         if (!answered) {
           window.show()
+          armTimer = setTimeout(() => {
+            armed = true
+          }, APPSHOT_ARM_MS)
         }
       })
       void window.loadURL(url.href).catch(cancel)

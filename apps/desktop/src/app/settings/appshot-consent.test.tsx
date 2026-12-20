@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 
@@ -9,7 +9,14 @@ import type { AppshotDecision } from '../../../electron/command-screenshot-types
 import { AppshotConsent } from './appshot-consent'
 import { appshotCopy } from './appshot-copy'
 
-afterEach(cleanup)
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const c = appshotCopy('en')
 const LEVELS = ['image', 'info', 'full'] as const
@@ -48,12 +55,38 @@ describe('AppshotConsent', () => {
     [c.cancel, 'cancel'],
     [c.alwaysFor('Signal'), 'always'],
     [c.once, 'once']
-  ] as const)('answers %s with %s', (name, decision) => {
+  ] as const)('answers %s with %s once the prompt has been up for 500 ms', (name, decision) => {
     const decide = renderPrompt('full')
 
+    act(() => void vi.advanceTimersByTime(500))
     fireEvent.click(screen.getByRole('button', { name }))
 
     expect(decide).toHaveBeenCalledExactlyOnceWith(decision)
+  })
+
+  it.each([c.alwaysFor('Signal'), c.once])('ignores %s for the first 500 ms, but Cancel works at once', name => {
+    const decide = renderPrompt('full')
+    const allow = screen.getByRole('button', { name })
+    const before = allow.outerHTML
+
+    expect(allow.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(allow)
+    act(() => void vi.advanceTimersByTime(499))
+    fireEvent.click(allow)
+    expect(decide).not.toHaveBeenCalled()
+
+    act(() => void vi.advanceTimersByTime(1))
+    // Same button and label: nothing moves when it arms; only its disabled state is gone.
+    expect(allow.isConnected).toBe(true)
+    expect(allow.getAttribute('aria-disabled')).toBeNull()
+    expect(allow.outerHTML).toBe(before.replace(' aria-disabled="true"', ''))
+    fireEvent.click(allow)
+    expect(decide).toHaveBeenCalledOnce()
+
+    cleanup()
+    const early = renderPrompt('full')
+    fireEvent.click(screen.getByRole('button', { name: c.cancel }))
+    expect(early).toHaveBeenCalledExactlyOnceWith('cancel')
   })
 
   it('shows an app without a known name by its file name', () => {
