@@ -36,6 +36,7 @@ interface MonitorOptions<T> extends NativeGestureOptions {
 /** Bounded JSON-lines lifecycle shared by the passive screenshot and HUD helpers. */
 export class NativeGestureMonitor<T> {
   private cleanup: (() => void) | undefined
+  private writer: ((line: string) => boolean) | undefined
 
   constructor(private readonly options: MonitorOptions<T>) {}
 
@@ -76,6 +77,21 @@ export class NativeGestureMonitor<T> {
       if (this.cleanup === stop) {
         this.cleanup = undefined
       }
+
+      if (this.writer === write) {
+        this.writer = undefined
+      }
+    }
+
+    // Only a ready, live helper takes a line; the caller learns whether it went out.
+    const write = (line: string) => {
+      if (!active || !ready || !child.stdin || child.stdin.writableEnded) {
+        return false
+      }
+
+      child.stdin.write(`${line}\n`)
+
+      return true
     }
 
     const terminate = (status: NativeGestureStatus) => {
@@ -177,6 +193,7 @@ export class NativeGestureMonitor<T> {
 
     const stop = () => terminate({ type: 'stopped' })
     this.cleanup = stop
+    this.writer = write
     child.stdout?.on('data', onData)
     child.stdout?.on('error', fail)
     child.stdin?.on('error', fail)
@@ -191,5 +208,10 @@ export class NativeGestureMonitor<T> {
 
   stop(): void {
     this.cleanup?.()
+  }
+
+  /** One line to the running helper's stdin; false when no ready helper took it. */
+  send(line: string): boolean {
+    return this.writer?.(line) ?? false
   }
 }

@@ -2,12 +2,102 @@
 // raw-input-win.cs (the passive Raw Input plumbing), window-identity-win.cs and
 // command-screenshot-gesture.cs. It reports which window is in front when the
 // chord fires and never captures pixels; Electron's desktopCapturer does that
-// in the main process.
+// in the main process. While main shows the sensitive-app prompt it also reports,
+// content-free, whether the person moved on (ConsentWatch).
 using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
+
+// What the sensitive-app prompt's watch reports while the prompt is up but not in
+// front (Hermes runs in the background when the chord fires, so the prompt often
+// cannot take focus): the person went back to typing, clicked somewhere else, or
+// another window came to the front. Consent defaults to no, so main cancels. The
+// events carry no key, window or title; each kind is sent at most once per watch.
+internal sealed class ConsentWatch
+{
+    internal const string KeyEvent = "key", OutsideEvent = "outside", AwayEvent = "away";
+    // Raw Input button 1-5 down. A release, a wheel or a move is not a click.
+    private const int ButtonDownFlags = 0x155;
+    private long prompt, target;
+    private bool keySent, outsideSent, awaySent;
+
+    internal bool Active
+    {
+        get { return prompt != 0; }
+    }
+
+    // "watch <prompt hwnd> <target hwnd>" (decimal) starts a watch, "unwatch" ends it.
+    // False, and nothing changes, for any other line.
+    internal bool Command(string line)
+    {
+        string[] parts = line.Split(' ');
+        if (parts.Length == 1 && parts[0] == "unwatch")
+        {
+            prompt = target = 0;
+            return true;
+        }
+        long promptId, targetId;
+        if (parts.Length != 3 || parts[0] != "watch" || !Handle(parts[1], out promptId) ||
+            !Handle(parts[2], out targetId) || promptId == targetId)
+            return false;
+        prompt = promptId;
+        target = targetId;
+        keySent = outsideSent = awaySent = false;
+        return true;
+    }
+
+    private static bool Handle(string text, out long value)
+    {
+        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value > 0 &&
+            value <= 0xffffffffL;
+    }
+
+    // Ctrl, Alt, Shift and Win never cancel: the chord's own releases, a held Ctrl's
+    // auto-repeat and AltGr's synthetic Ctrl all arrive while the prompt is up.
+    internal static bool Modifier(int key)
+    {
+        return (key >= 0x10 && key <= 0x12) || (key >= RawInput.LeftShift && key <= RawInput.RightAlt) ||
+            key == 0x5B || key == 0x5C;
+    }
+
+    internal static bool ButtonDown(int buttonFlags)
+    {
+        return (buttonFlags & ButtonDownFlags) != 0;
+    }
+
+    // foreground: the root of the window in front when the key arrived.
+    internal string Key(int key, bool down, long foreground)
+    {
+        if (!Active || !down || Modifier(key) || foreground == prompt || keySent) return null;
+        keySent = true;
+        return KeyEvent;
+    }
+
+    // underCursor: the root window under the cursor, 0 if none. A click on the prompt
+    // (even its few pixels of shadow room, which take the click too) is not outside.
+    internal string Mouse(int buttonFlags, long foreground, long underCursor)
+    {
+        if (!Active || !ButtonDown(buttonFlags) || foreground == prompt || underCursor == prompt || outsideSent)
+            return null;
+        outsideSent = true;
+        return OutsideEvent;
+    }
+
+    // A null foreground is a switch in progress, not a window.
+    internal string Foreground(long foreground)
+    {
+        if (!Active || foreground == 0 || foreground == prompt || foreground == target || awaySent) return null;
+        awaySent = true;
+        return AwayEvent;
+    }
+
+    internal static string Line(string consentEvent)
+    {
+        return "{\"type\":\"consent\",\"event\":\"" + consentEvent + "\"}";
+    }
+}
 
 // --verify: after "Allow", the prompt hides and Windows hands the foreground back,
 // which can take a moment. Poll for the exact target until the deadline; never
@@ -28,7 +118,7 @@ internal static class ForegroundWait
     }
 }
 
-internal sealed class CommandScreenshotInput : IRawInputListener
+internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputCommands
 {
     // Filled only by P/Invoke out parameters, which CS0649 cannot see under /warnaserror+.
 #pragma warning disable 0649
@@ -37,7 +127,16 @@ internal sealed class CommandScreenshotInput : IRawInputListener
     {
         internal int Left, Top, Right, Bottom;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint
+    {
+        internal int X, Y;
+    }
 #pragma warning restore 0649
+
+    private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
+        uint thread, uint time);
 
     [DllImport("user32.dll")]
     private static extern int GetMessageTime();
@@ -65,6 +164,20 @@ internal sealed class CommandScreenshotInput : IRawInputListener
     private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(CursorPoint point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc proc,
+        uint process, uint thread, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hook);
+
+    // GA_ROOT; EVENT_SYSTEM_FOREGROUND; WINEVENT_OUTOFCONTEXT (delivered through this thread's message loop).
+    private const uint RootAncestor = 2, ForegroundEvent = 3, OutOfContext = 0;
 
     private const int MaxProcessChars = 260;
     private static readonly string[] ShellClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd" };
@@ -76,6 +189,10 @@ internal sealed class CommandScreenshotInput : IRawInputListener
     // Its 49.7-day wraparound is folded into a clock that never runs backwards.
     private int lastTick = Environment.TickCount;
     private long clock;
+    private readonly ConsentWatch consent = new ConsentWatch();
+    // Held while hooked: the hook calls back through this delegate, so it must not be collected.
+    private WinEventProc foregroundProc;
+    private IntPtr foregroundHook;
 
     public void Key(int key, bool down, bool synthetic)
     {
@@ -87,12 +204,59 @@ internal sealed class CommandScreenshotInput : IRawInputListener
         if (down) gesture.Prune(KeyDown, now);
         int chord = gesture.Update(key, down, synthetic, now);
         if (chord != 0) Capture(chord == 1 ? "alt" : "ctrl");
+        if (consent.Active) Report(consent.Key(key, down, Root(GetForegroundWindow())));
     }
 
     // Ctrl+click multi-select and Ctrl+wheel zoom are not the chord.
     public void Mouse(int buttonFlags)
     {
         if (RawInput.PressOrWheel(buttonFlags)) gesture.Block();
+        if (consent.Active && ConsentWatch.ButtonDown(buttonFlags))
+            Report(consent.Mouse(buttonFlags, Root(GetForegroundWindow()), RootUnderCursor()));
+    }
+
+    // Main's watch/unwatch lines for the sensitive-app prompt. The foreground hook
+    // lives only while a watch does; out of context, it calls back on this thread.
+    public void Command(string line)
+    {
+        if (!consent.Command(line)) return;
+        if (!consent.Active)
+        {
+            if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
+            foregroundHook = IntPtr.Zero;
+            foregroundProc = null;
+            return;
+        }
+        if (foregroundHook == IntPtr.Zero)
+        {
+            foregroundProc = OnForeground;
+            foregroundHook = SetWinEventHook(ForegroundEvent, ForegroundEvent, IntPtr.Zero, foregroundProc, 0, 0,
+                OutOfContext);
+        }
+        // Something else may already have come to the front before the prompt showed.
+        Report(consent.Foreground(Root(GetForegroundWindow())));
+    }
+
+    private void OnForeground(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint thread,
+        uint time)
+    {
+        Report(consent.Foreground(Root(window)));
+    }
+
+    private static void Report(string consentEvent)
+    {
+        if (consentEvent != null) RawInputMonitor.Emit(ConsentWatch.Line(consentEvent));
+    }
+
+    private static long Root(IntPtr window)
+    {
+        return window == IntPtr.Zero ? 0 : GetAncestor(window, RootAncestor).ToInt64();
+    }
+
+    private static long RootUnderCursor()
+    {
+        CursorPoint point;
+        return GetCursorPos(out point) ? Root(WindowFromPoint(point)) : 0;
     }
 
     public void Resync()

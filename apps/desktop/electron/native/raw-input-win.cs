@@ -2,12 +2,14 @@
 // and the HUD modifier tap), each still its own process so either can stop
 // without the other. Raw Input is passive: no hooks, event suppression, input
 // injection, or recorded characters. This file owns the message-only window,
-// key normalisation and the bounded stdout protocol; each helper keeps its own
-// gesture, clock and output lines behind IRawInputListener.
+// key normalisation, the bounded stdout protocol and bounded stdin lines (EOF
+// still ends the helper); each helper keeps its own gesture, clock and output
+// lines behind IRawInputListener, and reads stdin only via IRawInputCommands.
 using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -21,6 +23,13 @@ internal interface IRawInputListener
     void Mouse(int buttonFlags);
     // At start and after a device change: re-read which keys are down.
     void Resync();
+}
+
+// Optional, for a listener main also talks to: one stdin line per call, on the
+// window's thread like every other call. A listener without it ignores stdin.
+internal interface IRawInputCommands
+{
+    void Command(string line);
 }
 
 internal static class RawInput
@@ -105,7 +114,10 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
         internal IntPtr Device, WParam;
     }
 
-    private const int WmClose = 0x0010, WmInputDeviceChange = 0x00FE, WmInput = 0x00FF;
+    // WmCommand (WM_APP + 1): stdin lines are waiting in `commands`.
+    private const int WmClose = 0x0010, WmInputDeviceChange = 0x00FE, WmInput = 0x00FF, WmCommand = 0x8001;
+    // Main sends a line per prompt; more than this queued means a stalled window, not a real backlog.
+    private const int MaxQueuedCommands = 8;
     // RIDEV_INPUTSINK: input while another app is in front. RIDEV_DEVNOTIFY: WM_INPUT_DEVICE_CHANGE.
     private const uint InputSink = 0x100, DevNotify = 0x2000;
     private const uint RidInput = 0x10000003;
@@ -121,14 +133,19 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     private readonly IRawInputListener listener;
+    private readonly IRawInputCommands commandListener;
+    private readonly ConcurrentQueue<string> commands = new ConcurrentQueue<string>();
     private readonly IntPtr buffer = Marshal.AllocHGlobal(64);
     private readonly int headerSize = Marshal.SizeOf(typeof(RawHeader));
+    private readonly IntPtr handle;
 
     internal RawInputWindow(string caption, IRawInputListener listener)
     {
         this.listener = listener;
+        commandListener = listener as IRawInputCommands;
         // HWND_MESSAGE: never shown, never focused.
         CreateHandle(new CreateParams { Caption = caption, Parent = new IntPtr(-3) });
+        handle = Handle;
         RawDevice[] devices = {
             new RawDevice { Page = 1, Usage = 6, Flags = InputSink | DevNotify, Target = Handle },
             new RawDevice { Page = 1, Usage = 2, Flags = InputSink | DevNotify, Target = Handle }
@@ -142,6 +159,20 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     internal static void Close(IntPtr window)
     {
         PostMessage(window, WmClose, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    // Safe from any thread: hands one stdin line to the listener on the window's thread.
+    internal void Post(string line)
+    {
+        if (commandListener == null || commands.Count >= MaxQueuedCommands) return;
+        commands.Enqueue(line);
+        PostMessage(handle, WmCommand, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void RunCommands()
+    {
+        string line;
+        while (commands.TryDequeue(out line)) commandListener.Command(line);
     }
 
     private void ReadInput(IntPtr input)
@@ -174,6 +205,7 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     {
         if (message.Msg == WmInput) ReadInput(message.LParam);
         else if (message.Msg == WmInputDeviceChange) listener.Resync();
+        else if (message.Msg == WmCommand) RunCommands();
         else if (message.Msg == WmClose)
         {
             Application.ExitThread();
@@ -197,9 +229,33 @@ internal static class RawInputMonitor
     // an unbounded queue. Stdin EOF tears down Raw Input registration on exit.
     private static readonly BlockingCollection<string> Output = new BlockingCollection<string>(16);
 
+    // Longer stdin lines are dropped whole: main's commands are a few short words.
+    private const int MaxLineChars = 128;
+
     internal static void Emit(string message)
     {
         if (!Output.TryAdd(message)) Environment.Exit(3);
+    }
+
+    // Reads until EOF, handing each "\n"-terminated line (without "\r") to onLine. An
+    // overlong line is dropped whole, never split into commands; an unterminated last
+    // line is dropped too.
+    internal static void ReadLines(Stream input, Action<string> onLine)
+    {
+        StringBuilder line = new StringBuilder();
+        bool overlong = false;
+        int value;
+        while ((value = input.ReadByte()) >= 0)
+        {
+            if (value == '\n')
+            {
+                if (!overlong) onLine(line.ToString().TrimEnd('\r'));
+                line.Length = 0;
+                overlong = false;
+            }
+            else if (line.Length >= MaxLineChars) overlong = true;
+            else line.Append((char)value);
+        }
     }
 
     // Prints "ready" once input is registered, then serves until stdin closes.
@@ -237,7 +293,7 @@ internal static class RawInputMonitor
                         try
                         {
                             using (Stream input = Console.OpenStandardInput())
-                                while (input.ReadByte() >= 0) { }
+                                ReadLines(input, window.Post);
                         }
                         catch (IOException) { }
                         RawInputWindow.Close(handle);

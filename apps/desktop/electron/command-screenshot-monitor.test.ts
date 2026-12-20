@@ -175,3 +175,72 @@ test('reports the gesture unavailable on platforms without a helper', () => {
   assert.equal(spawn.mock.calls.length, 0)
   assert.deepEqual(statuses, [{ type: 'error', code: 'unavailable' }])
 })
+
+test('Windows: watches an unfocused consent prompt over stdin and routes only its content-free events', () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const written = () => write.mock.calls.map(call => String(call[0]))
+  const captures: CommandScreenshotCapture[] = []
+  const events: string[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+
+  // Nothing goes to a helper that is not ready yet.
+  const early = monitor.watchConsent(0x1234, 0x5678, event => events.push(`early:${event}`))
+  early()
+  child.stdout.write('{"type":"ready"}\n')
+  assert.deepEqual(written(), [])
+
+  for (const [prompt, target] of [[0, 1], [1, 1], [1.5, 2], [0x100000000, 2]]) {
+    monitor.watchConsent(prompt, target, () => assert.fail('an invalid handle was watched'))()
+  }
+  assert.deepEqual(written(), [])
+
+  child.stdout.write('{"type":"consent","event":"key"}\n')
+  assert.equal(events.length, 0)
+
+  const stop = monitor.watchConsent(0x1234, 0x5678, event => events.push(event))
+  assert.deepEqual(written(), ['watch 4660 22136\n'])
+  child.stdout.write('{"type":"consent","event":"key"}\n{"type":"consent","event":"outside"}\n')
+  child.stdout.write('{"type":"consent","event":"away"}\n{"type":"consent","event":"other"}\n')
+  child.stdout.write('{"type":"consent","key":"q"}\n')
+  assert.deepEqual(events, ['key', 'outside', 'away'])
+  assert.deepEqual(captures, [])
+
+  // A newer watch replaces this one; the older stop no longer unwatches it.
+  const next = monitor.watchConsent(0x1234, 0x9abc, event => events.push(`next:${event}`))
+  stop()
+  child.stdout.write('{"type":"consent","event":"away"}\n')
+  next()
+  next()
+  child.stdout.write('{"type":"consent","event":"key"}\n')
+  assert.deepEqual(written(), ['watch 4660 22136\n', 'watch 4660 39612\n', 'unwatch\n'])
+  assert.deepEqual(events, ['key', 'outside', 'away', 'next:away'])
+
+  monitor.stop()
+  monitor.watchConsent(0x1234, 0x5678, () => assert.fail('a stopped helper was watched'))()
+  assert.equal(written().length, 3)
+  child.emit('close', 0, null)
+})
+
+test('macOS: the helper never gets a consent watch line', () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const written = () => write.mock.calls.map(call => String(call[0]))
+  const monitor = new CommandScreenshotMonitor({ platform: 'darwin', spawn: () => child })
+  monitor.start(
+    () => undefined,
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+
+  monitor.watchConsent(0x1234, 0x5678, () => assert.fail('macOS reported a consent event'))()
+  child.stdout.write('{"type":"consent","event":"key"}\n')
+
+  assert.deepEqual(written(), [])
+  monitor.stop()
+  child.emit('close', 0, null)
+})

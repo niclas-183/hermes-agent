@@ -30,13 +30,14 @@ const TEXT_JOBS_MAX = 4
 export function installCommandScreenshot({
   rendererUrl,
   preload = '',
-  confirm = createAppshotConsent(),
+  confirm,
   verify = verifyForeground,
   log,
   platform = process.platform
 }: {
   rendererUrl: string
   preload?: string
+  /** Defaults to the consent window, watched on Windows by the resident helper. */
   confirm?: AppshotConfirm
   verify?: typeof verifyForeground
   /** desktop.log: window-text skips, never the text. */
@@ -54,6 +55,12 @@ export function installCommandScreenshot({
   const configPath = path.join(app.getPath('userData'), 'screenshot.json')
   const expectedUrl = new URL(rendererUrl)
   const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath() })
+  // Windows watches an unfocused prompt through the resident helper; the macOS helper never gets a line.
+  const ask =
+    confirm ??
+    createAppshotConsent(
+      windows ? { watch: (prompt, target, onEvent) => monitor.watchConsent(prompt, target, onEvent) } : {}
+    )
   const textHelperPath = resolveCommandScreenshotTextPath(app.getAppPath())
   // Windows has no screen-capture consent gate for desktopCapturer.
   const hasScreenPermission = () => !mac || systemPreferences.getMediaAccessStatus('screen') === 'granted'
@@ -113,7 +120,7 @@ export function installCommandScreenshot({
   async function prepare(target: ScreenshotWindow, owner: number, request: string) {
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
-    const { decision, entry } = await approveAppshot(target, options, app => confirm(rendererUrl, preload,
+    const { decision, entry } = await approveAppshot(target, options, app => ask(rendererUrl, preload,
       target, { app, level: options.level }, signal), checkTarget, probeSite)
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
     if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}

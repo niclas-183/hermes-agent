@@ -10,7 +10,10 @@ import {
   type Screen
 } from 'electron'
 
-import type { AppshotDecision, AppshotPrompt, ScreenshotWindow } from './command-screenshot-types'
+import type { AppshotDecision, AppshotPrompt, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
+
+/** Starts the helper's watch for an unfocused prompt (prompt and target HWNDs); returns the stop. */
+export type ConsentWatch = (prompt: number, target: number, onEvent: (event: ConsentEvent) => void) => () => void
 
 interface ConsentWindow {
   readonly webContents: BrowserWindow['webContents']
@@ -20,6 +23,7 @@ interface ConsentWindow {
   hide(): void
   destroy(): void
   setBounds(bounds: Partial<Rectangle>): void
+  getNativeWindowHandle(): Buffer
   loadURL(url: string): Promise<void>
   once(event: 'blur' | 'closed', listener: () => void): unknown
 }
@@ -28,6 +32,8 @@ export interface ConsentDependencies {
   BrowserWindow: new (options: BrowserWindowConstructorOptions) => ConsentWindow
   ipcMain: Pick<IpcMain, 'handle' | 'on' | 'removeHandler' | 'removeListener'>
   screen: Pick<Screen, 'screenToDipRect' | 'getDisplayMatching'>
+  /** Windows only: the resident helper's watch. Without it an unfocused prompt ends by its timeout. */
+  watch?: ConsentWatch
 }
 
 export type AppshotConfirm = (
@@ -52,17 +58,31 @@ const FIT_CHANNEL = 'hermes:screenshot:fit'
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
+// HWNDs are 32-bit values, even in 64-bit processes; anything else is not a handle the helper takes.
+function windowHandle(buffer: Buffer): number | null {
+  const value = buffer.length >= 8 ? buffer.readBigUInt64LE(0) : buffer.length >= 4 ? BigInt(buffer.readUInt32LE(0)) : 0n
+
+  return value > 0n && value <= 0xffffffffn ? Number(value) : null
+}
+
 /**
  * The sensitive-app question in its own frameless window, anchored over the target. Only that
  * window's main frame may answer its one-shot question. Never put a process name, title or
- * captured content in a URL or notification. Every end hides the window before destroying it, so
- * Windows hands the foreground back to the target before main verifies it is in front.
+ * captured content in a URL or notification.
+ *
+ * Hermes is in the background when the chord fires, so the prompt often cannot take focus. It then
+ * stays visible and clickable (a click focuses it and works normally), and the Windows helper's
+ * watch cancels it, while it is shown and not focused, on a non-modifier key (the person went back
+ * to typing), a click outside it, or another window than the target coming to the front. Focused,
+ * Esc and blur cancel instead. Every end hides the window before destroying it, so Windows hands the
+ * foreground back to the target before main verifies it is in front.
  */
 export function createAppshotConsent(dependencies: Partial<ConsentDependencies> = {}): AppshotConfirm {
   const {
     BrowserWindow: Window = BrowserWindow,
     ipcMain: ipc = ipcMain,
-    screen: displays = screen
+    screen: displays = screen,
+    watch
   } = dependencies
 
   return (rendererUrl, preload, target, prompt, signal) => {
@@ -109,6 +129,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       let shown = false
       let armed = false
       let armTimer: ReturnType<typeof setTimeout> | undefined
+      let stopWatch: () => void = () => undefined
       const cancel = () => finish('cancel')
       const timer = setTimeout(cancel, TIMEOUT_MS)
 
@@ -127,6 +148,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         ipc.removeListener(DECIDE_CHANNEL, decide)
         ipc.removeListener(FIT_CHANNEL, fit)
         ipc.removeHandler(PROMPT_CHANNEL)
+        stopWatch()
 
         if (!window.isDestroyed()) {
           // Hidden first, the foreground goes back to the window that had it before (the target);
@@ -178,6 +200,18 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         armTimer = setTimeout(() => {
           armed = true
         }, APPSHOT_ARM_MS)
+        const handle = watch ? windowHandle(window.getNativeWindowHandle()) : null
+
+        if (watch && handle !== null) {
+          stopWatch = watch(handle, target.windowId, onWatch)
+        }
+      }
+
+      // Focused, the prompt owns its keys and its blur covers a click elsewhere.
+      function onWatch() {
+        if (!answered && !window.isDestroyed() && !window.isFocused()) {
+          cancel()
+        }
       }
 
       ipc.handle(PROMPT_CHANNEL, event => (fromPrompt(event) ? prompt : null))

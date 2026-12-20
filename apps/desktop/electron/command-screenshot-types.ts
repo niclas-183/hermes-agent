@@ -15,6 +15,8 @@ export interface AppshotPrompt {
   level: AppshotOptions['level']
 }
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
+/** What the Windows helper saw while the sensitive-app prompt was up but not focused: a key, a click outside it, or another window in front. */
+export type ConsentEvent = 'key' | 'outside' | 'away'
 /** The consent card's measured size (CSS px, shadow room included), so the window fits it. */
 export interface AppshotPromptSize {
   width: number

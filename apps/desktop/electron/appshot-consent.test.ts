@@ -2,13 +2,14 @@ import { EventEmitter } from 'node:events'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { APPSHOT_ARM_MS, type ConsentDependencies, createAppshotConsent } from './appshot-consent'
-import type { AppshotDecision, ScreenshotWindow } from './command-screenshot-types'
+import { APPSHOT_ARM_MS, type ConsentDependencies, type ConsentWatch, createAppshotConsent } from './appshot-consent'
+import type { AppshotDecision, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
 
 const PROMPT = 'hermes:screenshot:prompt'
 const DECIDE = 'hermes:screenshot:decide'
 const FIT = 'hermes:screenshot:fit'
 const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 }
+const HWND = 0x1234
 const rendererUrl = 'http://127.0.0.1:5173/index.html'
 const question = { app: 'signal.exe', level: 'full' } as const
 const target: ScreenshotWindow = {
@@ -78,6 +79,13 @@ class FakeWindow extends EventEmitter {
     this.log.push('fit')
   }
 
+  getNativeWindowHandle() {
+    const buffer = Buffer.alloc(8)
+    buffer.writeBigUInt64LE(BigInt(HWND))
+
+    return buffer
+  }
+
   loadURL = vi.fn(() => this.load.promise)
 }
 
@@ -110,14 +118,15 @@ const fakeScreen = {
   getDisplayMatching: () => ({ workArea: WORK_AREA })
 }
 
-function open({ bounds = target.bounds }: { bounds?: ScreenshotWindow['bounds'] } = {}) {
+function open({ watch, bounds = target.bounds }: { watch?: ConsentWatch; bounds?: ScreenshotWindow['bounds'] } = {}) {
   const ipc = fakeIpc()
   const controller = new AbortController()
 
   const confirm = createAppshotConsent({
     BrowserWindow: FakeWindow as unknown as ConsentDependencies['BrowserWindow'],
     ipcMain: ipc as unknown as ConsentDependencies['ipcMain'],
-    screen: fakeScreen as unknown as ConsentDependencies['screen']
+    screen: fakeScreen as unknown as ConsentDependencies['screen'],
+    watch
   })
 
   let settled: AppshotDecision | undefined
@@ -143,6 +152,14 @@ function open({ bounds = target.bounds }: { bounds?: ScreenshotWindow['bounds'] 
       return settled
     }
   }
+}
+
+function watcher() {
+  const stop = vi.fn()
+  const watch = vi.fn<ConsentWatch>(() => stop)
+  const emit = (event: ConsentEvent) => watch.mock.calls.at(-1)![2](event)
+
+  return { watch, stop, emit }
 }
 
 function expectTornDown(prompt: ReturnType<typeof open>) {
@@ -305,21 +322,25 @@ describe('appshot consent window', () => {
     ['an allowed answer', prompt => prompt.send(DECIDE, 'once')]
   ]
 
-  it.each(ENDINGS)('%s ends it: hidden, then destroyed, and every IPC handler removed', async (name, end) => {
-    const prompt = open()
+  it.each(ENDINGS)('%s ends it: hidden, then destroyed, IPC removed and the watch stopped', async (name, end) => {
+    const { watch, stop } = watcher()
+    const prompt = open({ watch })
     prompt.fit()
     prompt.window.focused = true
     await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    expect(stop).not.toHaveBeenCalled()
 
     end(prompt)
 
     expect(await prompt.settled()).toBe(name === 'an allowed answer' ? 'once' : 'cancel')
     expectTornDown(prompt)
+    expect(stop).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('a closed window cancels without touching it again', async () => {
-    const prompt = open()
+    const { watch, stop } = watcher()
+    const prompt = open({ watch })
     prompt.fit()
     prompt.window.destroyed = true
     prompt.window.emit('closed')
@@ -327,6 +348,7 @@ describe('appshot consent window', () => {
     expect(await prompt.settled()).toBe('cancel')
     expect(prompt.window.log).toEqual(['fit', 'show'])
     expect(prompt.ipc.handlers.size).toBe(0)
+    expect(stop).toHaveBeenCalledOnce()
   })
 
   it('never opens a window for an already aborted gesture', async () => {
@@ -340,5 +362,67 @@ describe('appshot consent window', () => {
 
     expect(await confirm(rendererUrl, '', target, question, controller.signal)).toBe('cancel')
     expect(FakeWindow.instances).toEqual([])
+  })
+})
+
+describe('the unfocused prompt', () => {
+  it('starts the helper watch with both window handles only once shown', async () => {
+    const { watch } = watcher()
+    const prompt = open({ watch })
+    expect(watch).not.toHaveBeenCalled()
+
+    prompt.fit()
+    expect(watch).toHaveBeenCalledExactlyOnceWith(HWND, target.windowId, expect.any(Function))
+    expect(await prompt.settled()).toBeUndefined()
+  })
+
+  it.each(['key', 'outside', 'away'] as const)('cancels on %s while not focused, even inside the guard', async event => {
+    const { watch, emit, stop } = watcher()
+    const prompt = open({ watch })
+    prompt.fit()
+
+    emit(event)
+
+    expect(await prompt.settled()).toBe('cancel')
+    expectTornDown(prompt)
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it.each(['key', 'outside', 'away'] as const)('ignores %s while focused: the prompt owns its keys', async event => {
+    const { watch, emit } = watcher()
+    const prompt = open({ watch })
+    prompt.fit()
+    prompt.window.focused = true
+
+    emit(event)
+    expect(await prompt.settled()).toBeUndefined()
+
+    // A click focused it: it works as normal.
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, 'once')
+    expect(await prompt.settled()).toBe('once')
+  })
+
+  it('ignores a late helper event after the answer', async () => {
+    const { watch, emit } = watcher()
+    const prompt = open({ watch })
+    prompt.fit()
+    prompt.window.focused = true
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, 'always')
+
+    emit('away')
+    expect(await prompt.settled()).toBe('always')
+  })
+
+  it('works without a watch (macOS): the prompt still answers and still ends', async () => {
+    const prompt = open()
+    prompt.fit()
+    prompt.window.focused = true
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, 'once')
+
+    expect(await prompt.settled()).toBe('once')
+    expectTornDown(prompt)
   })
 })

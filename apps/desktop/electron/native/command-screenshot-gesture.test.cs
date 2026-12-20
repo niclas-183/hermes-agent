@@ -5,6 +5,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Text;
 
 internal static class CommandScreenshotGestureTest
 {
@@ -108,6 +110,84 @@ internal static class CommandScreenshotGestureTest
         if (expected != actual) Failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
     }
 
+    private const long Prompt = 0x100, Target = 0x200, Other = 0x300;
+    private const int LeftButtonDown = 0x1, LeftButtonUp = 0x2, Wheel = 0x400, X2Down = 0x100;
+
+    private static ConsentWatch Watching()
+    {
+        ConsentWatch watch = new ConsentWatch();
+        watch.Command("watch 256 512");
+        return watch;
+    }
+
+    private static string Show(string consentEvent)
+    {
+        return consentEvent ?? "none";
+    }
+
+    private static void ConsentWatchCases()
+    {
+        ConsentWatch idle = new ConsentWatch();
+        Expect("no watch, no key event", "none", Show(idle.Key(Q, true, Target)));
+        Expect("no watch, no click event", "none", Show(idle.Mouse(LeftButtonDown, Target, Other)));
+        Expect("no watch, no foreground event", "none", Show(idle.Foreground(Other)));
+
+        foreach (string bad in new[] { "watch 256", "watch 256 256", "watch 0 512", "watch -1 512", "watch 256 4294967296",
+            "watch 256 0x200", "watch  256 512", "WATCH 256 512", "unwatch now", "" })
+        {
+            ConsentWatch watch = new ConsentWatch();
+            Expect("rejects \"" + bad + "\"", "False", watch.Command(bad).ToString());
+            Expect("\"" + bad + "\" starts no watch", "False", watch.Active.ToString());
+        }
+        Expect("the largest HWND is accepted", "True", new ConsentWatch().Command("watch 4294967295 1").ToString());
+
+        ConsentWatch keys = Watching();
+        foreach (int modifier in new[] { LShift, 0xA1, LCtrl, RCtrl, LAlt, RAlt, 0x5B, 0x5C })
+        {
+            Expect("modifier " + modifier.ToString("X2", CultureInfo.InvariantCulture) + " down never cancels", "none",
+                Show(keys.Key(modifier, true, Target)));
+        }
+        Expect("a key release never cancels", "none", Show(keys.Key(Q, false, Target)));
+        Expect("a key while the prompt is in front belongs to the prompt", "none", Show(keys.Key(Q, true, Prompt)));
+        Expect("Esc (or any other key) while the prompt is not in front", "key", Show(keys.Key(0x1B, true, Target)));
+        Expect("the key event is sent once per watch", "none", Show(keys.Key(Q, true, Target)));
+        keys.Command("watch 256 512");
+        Expect("a new watch reports keys again", "key", Show(keys.Key(Q, true, Other)));
+
+        int key;
+        bool down, synthetic;
+        RawInput.NormalizeKey(AltGrCtrlMarked[0], AltGrCtrlMarked[1], AltGrCtrlMarked[2], out key, out down, out synthetic);
+        Expect("AltGr's synthetic Ctrl never cancels", "none", Show(Watching().Key(key, down, Target)));
+
+        ConsentWatch clicks = Watching();
+        Expect("a move is not a click", "none", Show(clicks.Mouse(0, Target, Other)));
+        Expect("a release is not a click", "none", Show(clicks.Mouse(LeftButtonUp, Target, Other)));
+        Expect("a wheel is not a click", "none", Show(clicks.Mouse(Wheel, Target, Other)));
+        Expect("a click on the prompt is not outside", "none", Show(clicks.Mouse(LeftButtonDown, Target, Prompt)));
+        Expect("a click outside while the prompt is in front is left to its blur", "none",
+            Show(clicks.Mouse(LeftButtonDown, Prompt, Target)));
+        Expect("a click on the target is outside", "outside", Show(clicks.Mouse(X2Down, Target, Target)));
+        Expect("the outside event is sent once per watch", "none", Show(clicks.Mouse(LeftButtonDown, Target, Other)));
+        Expect("a click with no window under the cursor is outside", "outside",
+            Show(Watching().Mouse(LeftButtonDown, Target, 0)));
+
+        ConsentWatch front = Watching();
+        Expect("the target in front is not away", "none", Show(front.Foreground(Target)));
+        Expect("the prompt in front is not away", "none", Show(front.Foreground(Prompt)));
+        Expect("no window in front (a switch in progress) is not away", "none", Show(front.Foreground(0)));
+        Expect("another window in front is away", "away", Show(front.Foreground(Other)));
+        Expect("the away event is sent once per watch", "none", Show(front.Foreground(Other)));
+
+        ConsentWatch ended = Watching();
+        Expect("unwatch is accepted", "True", ended.Command("unwatch").ToString());
+        Expect("after unwatch nothing is reported", "none|none|none",
+            Show(ended.Key(Q, true, Target)) + "|" + Show(ended.Mouse(LeftButtonDown, Target, Other)) + "|" +
+            Show(ended.Foreground(Other)));
+
+        Expect("the event line carries only the kind", "{\"type\":\"consent\",\"event\":\"away\"}",
+            ConsentWatch.Line(ConsentWatch.AwayEvent));
+    }
+
     // Replays --verify's poll against a fake clock: polls (where the check passes), sleeps, result.
     private static string Wait(int passAt, int clockStepMs)
     {
@@ -128,6 +208,22 @@ internal static class CommandScreenshotGestureTest
             new[] { "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25", "25" }) +
             ", False", Wait(-1, 0));
         Expect("a slow sleep still ends at the deadline", "3 polls, slept 25+25, False", Wait(-1, 300));
+    }
+
+    private static string Lines(string input)
+    {
+        List<string> lines = new List<string>();
+        RawInputMonitor.ReadLines(new MemoryStream(Encoding.UTF8.GetBytes(input)), lines.Add);
+        return string.Join("|", lines);
+    }
+
+    private static void ReadLinesCases()
+    {
+        Expect("stdin lines, CRLF or LF", "watch 1 2|unwatch", Lines("watch 1 2\r\nunwatch\n"));
+        Expect("an unterminated last line is dropped", "unwatch", Lines("unwatch\nwatch 1"));
+        Expect("an overlong line is dropped whole", "|unwatch", Lines("\n" + new string('x', 129) + "\nunwatch\n"));
+        Expect("128 characters are kept", new string('x', 128), Lines(new string('x', 128) + "\n"));
+        Expect("EOF without input reads nothing", "", Lines(""));
     }
 
     private static int Main()
@@ -288,7 +384,9 @@ internal static class CommandScreenshotGestureTest
             CommandScreenshotInput.PlainProcessName(new string('a', 261)).ToString());
         Expect("an empty name is left out", "False", CommandScreenshotInput.PlainProcessName("").ToString());
 
+        ConsentWatchCases();
         ForegroundWaitCases();
+        ReadLinesCases();
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);
         if (Failures.Count > 0) return 1;

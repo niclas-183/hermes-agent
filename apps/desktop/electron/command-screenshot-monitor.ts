@@ -1,7 +1,7 @@
 import { dirname, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { ScreenshotWindow } from './command-screenshot-types'
+import type { ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
 import { NativeGestureMonitor, type NativeGestureOptions, type NativeGestureStatus } from './native-gesture-monitor'
 
 export interface CommandScreenshotCapture extends ScreenshotWindow {
@@ -9,6 +9,10 @@ export interface CommandScreenshotCapture extends ScreenshotWindow {
 }
 
 export type CommandScreenshotStatus = NativeGestureStatus
+
+type HelperMessage = CommandScreenshotCapture | { type: 'consent'; event: ConsentEvent }
+
+const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outside', 'away'])
 
 interface MonitorOptions extends NativeGestureOptions {
   appPath?: string
@@ -23,6 +27,14 @@ export function resolveCommandScreenshotMonitorPath(
 
   // Executables cannot run inside ASAR. dist/** is already explicitly unpacked.
   return (platform === 'win32' ? win32.resolve : resolve)(appPath, file).replace(/\.asar(?=[/\\])/g, '.asar.unpacked')
+}
+
+function parseMessage(message: Record<string, unknown>): HelperMessage | null {
+  if (message.type === 'consent') {
+    return CONSENT_EVENTS.has(message.event) ? { type: 'consent', event: message.event as ConsentEvent } : null
+  }
+
+  return parseCapture(message)
 }
 
 function parseCapture(message: Record<string, unknown>): CommandScreenshotCapture | null {
@@ -68,6 +80,8 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
 
 const PROCESS_NAME = /^[\w .-]{1,260}$/
 
+const isWindowHandle = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff
+
 function isInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value)
 }
@@ -88,13 +102,14 @@ function windowsFieldsValid({ chord, pid, ownerPid, process, x, y, width, height
 
 /** Own one passive native monitor. Call stop() before app quit or disabling the gesture. */
 export class CommandScreenshotMonitor {
-  private readonly monitor: NativeGestureMonitor<CommandScreenshotCapture>
+  private readonly monitor: NativeGestureMonitor<HelperMessage>
+  private consent: { onEvent: (event: ConsentEvent) => void } | undefined
 
   constructor(private readonly options: MonitorOptions = {}) {
     this.monitor = new NativeGestureMonitor({
       ...options,
       path: resolveCommandScreenshotMonitorPath(options.appPath, options.platform),
-      parseGesture: parseCapture
+      parseGesture: parseMessage
     })
   }
 
@@ -114,10 +129,44 @@ export class CommandScreenshotMonitor {
       return
     }
 
-    this.monitor.start(onCapture, onStatus, requestPermission)
+    this.monitor.start(
+      message => (message.type === 'consent' ? this.consent?.onEvent(message.event) : onCapture(message)),
+      onStatus,
+      requestPermission
+    )
   }
 
   stop(): void {
     this.monitor.stop()
+  }
+
+  /**
+   * Windows: while the sensitive-app prompt (`prompt`, its HWND) is up over `target`, the
+   * helper reports content-free events for an unfocused prompt (see ConsentWatch in
+   * command-screenshot-monitor-win.cs). One watch at a time; a new one replaces the last.
+   * Returns the stop. Nothing is sent to the macOS helper, or when no helper is ready.
+   */
+  watchConsent(prompt: number, target: number, onEvent: (event: ConsentEvent) => void): () => void {
+    const platform = this.options.platform ?? process.platform
+
+    if (platform !== 'win32' || !isWindowHandle(prompt) || !isWindowHandle(target) || prompt === target) {
+      return () => undefined
+    }
+
+    if (!this.monitor.send(`watch ${prompt} ${target}`)) {
+      return () => undefined
+    }
+
+    const watch = { onEvent }
+    this.consent = watch
+
+    return () => {
+      if (this.consent !== watch) {
+        return
+      }
+
+      this.consent = undefined
+      this.monitor.send('unwatch')
+    }
   }
 }
