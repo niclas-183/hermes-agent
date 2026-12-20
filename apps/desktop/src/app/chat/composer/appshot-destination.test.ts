@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { createComposerAttachmentScope, takeSessionDraft } from '@/store/composer'
+import { createComposerAttachmentScope, stashSessionDraft, takeSessionDraft } from '@/store/composer'
 import { $sessionTiles } from '@/store/session-states'
 
 import { planAppshot, registerAppshotDraftCreator, trackAppshotChat } from './appshot-destination'
@@ -66,6 +66,38 @@ it('automatic replaces a reused draft whose tab closed before the capture resolv
   expect(create).toHaveBeenCalledTimes(2)
   expect(next).not.toBe(used)
   expect(next?.current()).toBe(true)
+  off()
+})
+
+it('a background draft keeps one handoff until its composer mounts, then follows what that composer stashed', async () => {
+  const scope = { ...MAIN_COMPOSER_SCOPE, connectionId: 'local', profile: 'fixture' }
+  const create = vi.fn<Parameters<typeof registerAppshotDraftCreator>[0]>(async (_, options) => {
+    $sessionTiles.set([{ storedSessionId: 'handoff', runtimeId: 'runtime', dir: 'center' }])
+    options?.onBackgroundDraft?.('handoff', 'runtime')
+  })
+  const off = registerAppshotDraftCreator(create)
+  const draft = (await planAppshot({ after: 'background', destination: 'new' }, scope, 'handoff').resolve())!
+  const held = draft.attachments()
+  expect(draft.attachments()).toBe(held)
+  // A write through a reference held across an await must not drop one made meanwhile.
+  draft.attachments().add({ kind: 'image', id: 'shot', label: 'shot' })
+  held.add({ kind: 'file', id: 'words', label: 'words' })
+  expect(takeSessionDraft('handoff').attachments.map(item => item.id)).toEqual(['shot', 'words'])
+  // The tab mounts, the user edits, the tab unmounts and stashes its newer state.
+  const untrack = trackAppshotChat(
+    { ...MAIN_COMPOSER_SCOPE, target: draft.target, attachments: createComposerAttachmentScope() },
+    'tab',
+    'tab',
+    false
+  )
+  stashSessionDraft('handoff', 'typed', [])
+  untrack()
+  const next = draft.attachments()
+  next.add({ kind: 'image', id: 'later', label: 'later' })
+  expect(takeSessionDraft('handoff')).toMatchObject({ text: 'typed', attachments: [{ id: 'later' }] })
+  // The replaced handoff no longer writes the stash.
+  held.add({ kind: 'image', id: 'stale', label: 'stale' })
+  expect(takeSessionDraft('handoff').attachments.map(item => item.id)).toEqual(['later'])
   off()
 })
 

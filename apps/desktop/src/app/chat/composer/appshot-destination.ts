@@ -17,6 +17,7 @@ import type { ComposerScope } from './scope'
 type CreateTab = ReturnType<typeof useSessionActions>['openNewSessionTile']
 let createTab: CreateTab | undefined
 const mounted = new Map<string, ComposerAttachmentScope>()
+let mountEpoch = 0
 
 export function registerAppshotDraftCreator(create: CreateTab) {
   createTab = create
@@ -35,16 +36,22 @@ export interface AppshotDraft {
 
 // A background tab may not mount until selected. Use the existing draft handoff until
 // it mounts, then always test the live occurrence (especially after remove or send).
+// One handoff scope per draft, rebuilt after any composer mounts: a composer that mounted and
+// unmounted again stashed newer text, which a cached handoff would overwrite.
 function draftFor(stored: string, runtime: string): AppshotDraft {
   const target = `tile:${stored}`
   const tile = () => $sessionTiles.get().find(item => item.storedSessionId === stored && item.runtimeId === runtime)
+  let handoff: { epoch: number; scope: ComposerAttachmentScope; stop: () => void } | undefined
   const attachments = () => {
     const live = mounted.get(target)
     if (live) {return live}
+    if (handoff?.epoch === mountEpoch) {return handoff.scope}
+    handoff?.stop()
     const draft = takeSessionDraft(stored)
     const scope = createComposerAttachmentScope()
     scope.$attachments.set(draft.attachments)
-    scope.$attachments.listen(items => stashSessionDraft(stored, draft.text, [...items]))
+    const stop = scope.$attachments.listen(items => stashSessionDraft(stored, draft.text, [...items]))
+    handoff = { epoch: mountEpoch, scope, stop }
     return scope
   }
   return {
@@ -77,6 +84,7 @@ export function trackAppshotChat(scope: ComposerScope, surface: string, key: str
     }
   }
   mounted.set(scope.target, scope.attachments)
+  mountEpoch += 1
   const events = ['pointerdown', 'keydown', 'wheel']
   for (const name of events) {document.addEventListener(name, interact, { capture: true, passive: true })}
   return () => {
