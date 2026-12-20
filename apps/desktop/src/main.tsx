@@ -78,10 +78,9 @@ installShellAttribute()
 // Paint the last sidebar page for this (machine, profile) as soon as the
 // window's descriptor lands, so a cold launch shows rows instead of a skeleton
 // while the first session list RPC is still in flight. Auxiliary renderers
-// (session pop-outs, HUD, Browser) have no sidebar and their own boot flow;
-// hydrating a shared cache there would paint another window's rows.
-const winParam = new URLSearchParams(window.location.search).get('win')
-if (!isAuxiliaryWindow() && winParam !== 'appshot') {
+// (session pop-outs, HUD, Browser, appshot consent) have no sidebar and their
+// own boot flow; hydrating a shared cache there would paint another window's rows.
+if (!isAuxiliaryWindow()) {
   installSidebarSnapshotBoot()
 }
 // The redesign's boot installers (accent, density, artwork, scale, sheets, browser chrome) follow
@@ -101,6 +100,8 @@ installTitlebarBandProperty()
 if (import.meta.env.MODE !== 'production' || import.meta.env.VITE_PERF_PROBE === '1') {
   import('./app/chat/perf-probe')
 }
+
+const winParam = new URLSearchParams(window.location.search).get('win')
 
 if (winParam === 'hud') {
   document.title = 'Hermes HUD'

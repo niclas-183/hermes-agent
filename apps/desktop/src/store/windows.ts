@@ -112,11 +112,17 @@ export function windowBrowserTabId(): null | string {
   }
 }
 
+// The appshot consent prompt: a transparent card over another app, with no shell of its own.
+const isAppshotWindow = (search = typeof window === 'undefined' ? '' : window.location.search): boolean =>
+  new URLSearchParams(search).get('win') === 'appshot'
+
 // True for any window that is NOT the primary app instance — a secondary
-// session window, the HUD, or a popped-out Browser. Single-claim channels
-// (the quick-entry capture bridge, the pet overlay control bridge) and the
-// install/onboarding overlays belong to the primary alone.
-export const isAuxiliaryWindow = (): boolean => isSecondaryWindow() || isHudWindow() || isBrowserWindow()
+// session window, the HUD, a popped-out Browser, or the appshot consent prompt.
+// Single-claim channels (the quick-entry capture bridge, the pet overlay control
+// bridge, a queued Nous sign-in) and the install/onboarding overlays belong to
+// the primary alone.
+export const isAuxiliaryWindow = (): boolean =>
+  isSecondaryWindow() || isHudWindow() || isBrowserWindow() || isAppshotWindow()
 
 // A full peer window renders the ordinary app shell against the backend that
 // Electron already has running. It is not an auxiliary/specialized renderer,
