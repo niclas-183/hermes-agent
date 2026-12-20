@@ -20,6 +20,9 @@ internal static class HudModifierGestureTest
     // AltGr's synthetic Ctrl half: marked 0x21D, or (de-DE) Right Alt's scan code with E0.
     private static readonly int[] AltGrCtrlMarked = { 0x21D, 0, VkCtrl };
     private static readonly int[] AltGrCtrlScan38 = { 0x38, E0, VkCtrl };
+    // Ctrl injected without a scan code (on-screen keyboards, remote-desktop tools); E0 for Right Ctrl.
+    private static readonly int[] InjectedLCtrl = { 0, 0, VkCtrl };
+    private static readonly int[] InjectedRCtrl = { 0, E0, VkCtrl };
 
     private static readonly List<string> Failures = new List<string>();
 
@@ -90,6 +93,18 @@ internal static class HudModifierGestureTest
             Run(Down(LCtrl, 0), Down(LAlt, 30), Down(LAlt, 60), Up(LAlt, 100), Up(LCtrl, 120)));
         Expect("a blocked attempt does not stop the next tap", "summon@7",
             Run(Down(LAlt, 0), Down(RAlt, 30), Up(LAlt, 100), Up(RAlt, 120),
+                Down(LCtrl, 200), Down(LAlt, 230), Up(LAlt, 300), Up(LCtrl, 320)));
+
+        // Ctrl injected without a scan code reads as Left Ctrl: it still makes the tap with Left Alt,
+        // and next to another Ctrl it never summons or leaves a key held.
+        Expect("injected Ctrl without a scan code + Left Alt tap summons", "summon@3",
+            Run(Down(InjectedLCtrl, 0), Down(LAlt, 30), Up(LAlt, 100), Up(InjectedLCtrl, 120)));
+        Expect("injected Right Ctrl (E0) without a scan code + Left Alt tap summons", "summon@3",
+            Run(Down(InjectedRCtrl, 0), Down(LAlt, 30), Up(InjectedRCtrl, 100), Up(LAlt, 120)));
+        Expect("Left Ctrl + injected Right Ctrl does not summon", "",
+            Run(Down(LCtrl, 0), Down(InjectedRCtrl, 30), Up(InjectedRCtrl, 100), Up(LCtrl, 120)));
+        Expect("injected Left + Right Ctrl does not summon, and the next tap still does", "summon@7",
+            Run(Down(InjectedLCtrl, 0), Down(InjectedRCtrl, 30), Up(InjectedRCtrl, 100), Up(InjectedLCtrl, 120),
                 Down(LCtrl, 200), Down(LAlt, 230), Up(LAlt, 300), Up(LCtrl, 320)));
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);

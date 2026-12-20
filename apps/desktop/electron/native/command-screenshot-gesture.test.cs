@@ -24,6 +24,9 @@ internal static class CommandScreenshotGestureTest
     // AltGr's synthetic Ctrl half: marked 0x21D, or (de-DE) Right Alt's scan code with E0.
     private static readonly int[] AltGrCtrlMarked = { 0x21D, 0, VkCtrl };
     private static readonly int[] AltGrCtrlScan38 = { 0x38, E0, VkCtrl };
+    // Ctrl injected without a scan code (on-screen keyboards, remote-desktop tools); E0 for Right Ctrl.
+    private static readonly int[] InjectedLeftCtrl = { 0, 0, VkCtrl };
+    private static readonly int[] InjectedRightCtrl = { 0, E0, VkCtrl };
 
     private static readonly List<string> Failures = new List<string>();
 
@@ -188,6 +191,10 @@ internal static class CommandScreenshotGestureTest
             Normalized(Release(AltGrCtrlMarked, 0)));
         Expect("normalise AltGr's Ctrl as 0x38 + E0 (not Right Ctrl)", "A2 down synthetic",
             Normalized(Press(AltGrCtrlScan38, 0)));
+        Expect("normalise Ctrl injected without a scan code as a synthetic Left Ctrl", "A2 down synthetic",
+            Normalized(Press(InjectedLeftCtrl, 0)));
+        Expect("normalise Right Ctrl injected without a scan code as a synthetic Left Ctrl", "A2 up synthetic",
+            Normalized(Release(InjectedRightCtrl, 0)));
         Expect("normalise Left Alt", "A4 down", Normalized(Press(LeftAltKey, 0)));
         Expect("normalise Right Alt", "A5 up", Normalized(Release(RightAltKey, 0)));
         Expect("normalise Left Shift", "A0 down", Normalized(Press(LeftShiftKey, 0)));
@@ -227,6 +234,19 @@ internal static class CommandScreenshotGestureTest
         Expect("Left Alt + AltGr (marked 0x21D) with Right Alt 80 ms later is the Alt chord", "1@2",
             RunRaw(Press(LeftAltKey, 0), Press(AltGrCtrlMarked, 40), Press(RightAltKey, 120), Release(LeftAltKey, 200),
                 Release(AltGrCtrlMarked, 220), Release(RightAltKey, 220)));
+
+        // Ctrl injected without a scan code reads as AltGr's synthetic Ctrl, which the chord ignores:
+        // it can never complete the both-Ctrl chord, and leaves nothing held behind.
+        Expect("injected Left + Right Ctrl without a scan code captures nothing", "",
+            RunRaw(Press(InjectedLeftCtrl, 0), Press(InjectedRightCtrl, 30), Release(InjectedRightCtrl, 100),
+                Release(InjectedLeftCtrl, 120)));
+        Expect("physical Left Ctrl + injected Right Ctrl captures nothing, then a real Ctrl chord fires", "2@7",
+            RunRaw(Press(LeftCtrlKey, 0), Press(InjectedRightCtrl, 30), Release(LeftCtrlKey, 100),
+                Release(InjectedRightCtrl, 120), Press(LeftCtrlKey, 300), Press(RightCtrlKey, 330),
+                Release(RightCtrlKey, 400), Release(LeftCtrlKey, 420)));
+        Expect("an injected Ctrl tap leaves no key held: the next both-Ctrl chord fires", "2@5",
+            RunRaw(Press(InjectedLeftCtrl, 0), Release(InjectedLeftCtrl, 50), Press(LeftCtrlKey, 200),
+                Press(RightCtrlKey, 230), Release(RightCtrlKey, 300), Release(LeftCtrlKey, 320)));
 
         string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43);
         Expect("the capture line carries the rect and the resolved process",
