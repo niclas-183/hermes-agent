@@ -68,7 +68,7 @@ export const zhHantSettings = {
       gatewayManagedUpdatesEmpty: '請在已儲存的連線中新增 SSH 連線，即可在此管理更新。',
       keyboardShortcuts: '按鍵繫結',
       hudGesture: 'HUD 手勢',
-      screenCapture: '螢幕擷取',
+      screenCapture: 'Appshots',
       notificationAlerts: '桌面通知',
       notificationSounds: '聲音',
       archivedSessions: '封存與保留',

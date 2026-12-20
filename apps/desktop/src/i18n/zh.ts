@@ -600,7 +600,7 @@ export const zhOverrides = {
       gatewayManagedUpdatesEmpty: '请在已保存的连接中添加 SSH 连接，即可在此管理更新。',
       keyboardShortcuts: '按键绑定',
       hudGesture: 'HUD 手势',
-      screenCapture: '屏幕捕获',
+      screenCapture: 'Appshots',
       notificationAlerts: '桌面通知',
       notificationSounds: '声音',
       archivedSessions: '归档与保留',

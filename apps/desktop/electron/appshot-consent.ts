@@ -13,14 +13,17 @@ export function confirmAppshot(
 ) {
   const target = screen.screenToDipRect(null, bounds)
   const area = screen.getDisplayMatching(target).workArea
-  const width = Math.min(412, area.width)
-  const height = Math.min(248, area.height)
+  // The renderer's card sits in transparent padding (room for its own shadow), Quick Entry style.
+  const width = Math.min(420, area.width)
+  const height = Math.min(264, area.height)
   const window = new BrowserWindow({
     width,
     height,
     x: Math.round(Math.max(area.x, Math.min(target.x + (target.width - width) / 2, area.x + area.width - width))),
     y: Math.round(Math.max(area.y, Math.min(target.y + 32, area.y + area.height - height))),
     frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
     show: false,
     alwaysOnTop: true,
     skipTaskbar: true,

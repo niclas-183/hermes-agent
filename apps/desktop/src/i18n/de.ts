@@ -825,7 +825,7 @@ export const deOverrides = {
         'Fügen Sie unter „Gespeicherte Verbindungen“ eine SSH-Verbindung hinzu, um deren Updates hier zu verwalten.',
       keyboardShortcuts: 'Tastenbelegung',
       hudGesture: 'HUD-Geste',
-      screenCapture: 'Bildschirmaufnahme',
+      screenCapture: 'Appshots',
       notificationAlerts: 'Desktop-Hinweise',
       notificationSounds: 'Töne',
       archivedSessions: 'Archiv & Aufbewahrung',

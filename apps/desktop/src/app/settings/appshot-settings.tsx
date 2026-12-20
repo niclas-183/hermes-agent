@@ -1,104 +1,238 @@
 import './appshot.css'
 
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/i18n'
-import { AppWindow, ImageIcon, Link, Pause, Play, X } from '@/lib/icons'
+import { appshotAppName, parseAppshotExe } from '@/lib/appshot-apps'
+import {
+  AppWindow,
+  EyeOff,
+  FileText,
+  type IconComponent,
+  ImageIcon,
+  Info,
+  Link,
+  Lock,
+  Pause,
+  Play,
+  ShieldLock,
+  X
+} from '@/lib/icons'
+import { usePortalShell } from '@/store/shell-variant'
 
 import type { AppshotChange, AppshotOptions, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
+import { ListRow, Pill, SectionHeading } from './primitives'
+import { SettingsAddRow, SettingsCard, SettingsDisclosure, SettingsEmptyRow, SettingsGroup } from './settings-card'
 
-export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
-  const { locale, t } = useI18n()
+const CAPTION =
+  'text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)'
+// Long localized option labels wrap inside their segment instead of overflowing a narrow pane.
+const WRAPPING_SEGMENTS =
+  'w-full [&_button]:min-h-7 [&_button]:min-w-0 [&_button]:whitespace-normal [&_button]:wrap-anywhere'
+
+type Level = AppshotOptions['level']
+type Part = 'image' | 'info' | 'text' | 'links'
+
+const LEVEL_PARTS: Record<Level, readonly Part[]> = {
+  image: ['image'],
+  info: ['image', 'info'],
+  full: ['image', 'info', 'text', 'links']
+}
+
+const PART_ICONS: Record<Part, IconComponent> = { image: ImageIcon, info: AppWindow, text: FileText, links: Link }
+
+const CHOICES = {
+  level: ['image', 'info', 'full'],
+  after: ['forward', 'background'],
+  destination: ['auto', 'current', 'new']
+} as const
+
+interface AppshotGroupProps {
+  title: string
+  /** Classic draws its section headings with an icon. */
+  icon: IconComponent
+  description?: ReactNode
+  action?: ReactNode
+  children: ReactNode
+}
+
+/** A titled group of rows. Classic's SettingsGroup draws no heading, so classic gets its own. */
+export function AppshotGroup({ action, children, description, icon, title }: AppshotGroupProps) {
+  const redesign = usePortalShell()
+
+  if (redesign) {
+    return (
+      <SettingsGroup action={action} description={description} title={title}>
+        <SettingsCard>{children}</SettingsCard>
+      </SettingsGroup>
+    )
+  }
+
+  return (
+    <section aria-label={title} className="mb-6">
+      <SectionHeading aside={action} icon={icon} title={title} />
+      {description && <p className={CAPTION}>{description}</p>}
+      {children}
+    </section>
+  )
+}
+
+/** Without the desktop bridge there is nothing to set; say why instead of drawing an empty page. */
+export function AppshotsUnavailable({ title }: { title: string }) {
+  const { locale } = useI18n()
+
+  return (
+    <AppshotGroup icon={AppWindow} title={title}>
+      <SettingsEmptyRow title={appshotCopy(locale).unavailable} />
+    </AppshotGroup>
+  )
+}
+
+function PartList({ level, className }: { level: Level; className?: string }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+
+  return (
+    <ul aria-label={c.includes} className={className}>
+      {LEVEL_PARTS[level].map(part => {
+        const Icon = PART_ICONS[part]
+
+        return (
+          <li className="flex items-start gap-2" key={part}>
+            <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+            {c.parts[part]}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** The prototype's loop (keys press, the window flashes into an appshot holding the chosen level's
+ *  parts), drawn in appshot.css. Paused or under reduced motion it rests on its last frame. */
+function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
+  const { locale } = useI18n()
   const c = appshotCopy(locale)
   const [paused, setPaused] = useState(false)
-  const key = status.chord === 'ctrl' ? (locale === 'de' ? 'Strg' : 'Ctrl') : status.chord ? 'Alt' : '⌘'
-  const level = status.appshots?.level ?? 'image'
-  const rows = [
-    { icon: ImageIcon, label: t.composer.appshot.screenshot, text: c.pixels },
-    ...(level !== 'image' ? [{ icon: AppWindow, label: c.info, text: c.metadata }] : []),
-    ...(level === 'full'
-      ? [{ icon: Link, label: `${t.composer.appshot.windowText} · ${c.links}`, text: c.content }]
-      : [])
-  ]
+
   return (
-    <div className="flex flex-wrap items-center gap-4 p-4">
-      <div
-        className="relative h-56 min-w-0 flex-1 basis-56 overflow-hidden rounded-xl bg-muted/40"
-        data-appshot-demo={paused ? 'paused' : 'playing'}
-      >
-        <div aria-hidden className="absolute inset-0 flex items-end justify-center gap-3 pb-5">
-          {[0, 1].map(side => (
-            <kbd className="w-14 rounded-lg border bg-background py-2 text-center font-semibold shadow-md" key={side}>
-              {key}
-            </kbd>
-          ))}
-          <div
-            className="absolute top-6 w-44 overflow-hidden rounded-lg border bg-background shadow-sm"
-            data-demo-window=""
-          >
-            <div className="flex h-5 items-center gap-1 bg-muted px-2">
-              {[1, 2, 3].map(n => (
-                <i className="size-1.5 rounded-full bg-muted-foreground/40" key={n} />
-              ))}
-            </div>
-            <div className="grid gap-2 p-4">
-              {['w-full', 'w-4/5', 'w-3/5', 'w-2/3'].map(w => (
-                <i className={`h-1.5 rounded bg-muted-foreground/30 ${w}`} key={w} />
-              ))}
-            </div>
-            <div className="absolute inset-0 bg-white opacity-0" />
-          </div>
-          <div
-            className="absolute top-10 grid w-48 max-w-full gap-2 rounded-xl border bg-background p-3 text-xs shadow-sm"
-            data-demo-chip=""
-          >
-            <strong>Appshot</strong>
-            {rows.map(({ icon: Icon, label }) => (
-              <span className="flex items-center gap-2 text-muted-foreground" key={label}>
-                <Icon className="size-3.5 shrink-0" />
-                {label}
-              </span>
+    <div className="relative h-52 min-w-0 flex-1 basis-56 overflow-hidden rounded-lg bg-(--ui-bg-tertiary)">
+      {/* Keyed by level so a new choice replays from the key press. */}
+      <div aria-hidden className="absolute inset-0" data-appshot-demo={paused ? 'paused' : 'playing'} key={level}>
+        <div
+          className="absolute inset-x-0 top-4 mx-auto w-40 overflow-hidden rounded-md border bg-background shadow-sm"
+          data-demo-window=""
+        >
+          <div className="flex h-4 items-center gap-1 bg-muted px-2">
+            {[1, 2, 3].map(dot => (
+              <i className="size-1.5 rounded-full bg-muted-foreground/40" key={dot} />
             ))}
           </div>
+          <div className="grid gap-1.5 p-3">
+            {['w-full', 'w-4/5', 'w-3/5', 'w-2/3'].map(width => (
+              <i className={`h-1.5 rounded-full bg-muted-foreground/30 ${width}`} key={width} />
+            ))}
+          </div>
+          <div className="absolute inset-0 bg-primary opacity-0" data-demo-flash="" />
         </div>
-        <Button
-          aria-label={paused ? c.play : c.pause}
-          className="absolute end-1 top-1 motion-reduce:hidden"
-          onClick={() => setPaused(!paused)}
-          size="icon-xs"
-          variant="ghost"
+        <div
+          className="absolute inset-x-2 top-4 mx-auto grid max-w-48 gap-1.5 rounded-lg border border-(--stroke-nous) bg-background p-2.5 text-xs shadow-nous"
+          data-demo-card=""
         >
-          {paused ? <Play /> : <Pause />}
-        </Button>
-      </div>
-      <div className="min-w-0 flex-1 basis-60 space-y-3 text-xs leading-relaxed text-muted-foreground">
-        <p className="text-sm font-medium text-foreground">{c.intro}</p>
-        <ul className="grid gap-2">
-          {rows.map(({ icon: Icon, text }) => (
-            <li className="flex gap-2" key={text}>
-              <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-foreground" />
-              {text}
-            </li>
+          <span className="flex items-center gap-2">
+            <i className="h-4 w-6 shrink-0 rounded-sm border bg-muted" />
+            <i className="h-1.5 w-16 rounded-full bg-muted-foreground/30" />
+          </span>
+          {LEVEL_PARTS[level].map(part => {
+            const Icon = PART_ICONS[part]
+
+            return (
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" data-demo-part="" key={part}>
+                <Icon className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate">{c.partsShort[part]}</span>
+              </span>
+            )
+          })}
+        </div>
+        <div className="absolute inset-x-0 bottom-3 flex justify-center gap-3">
+          {[0, 1].map(side => (
+            <Kbd className="h-8 min-w-12 px-3 text-sm" data-demo-key="" key={side}>
+              {keyLabel}
+            </Kbd>
           ))}
-        </ul>
-        <p className="border-t pt-2">{status.appshots ? c.privacy : c.mac}</p>
+        </div>
+      </div>
+      {/* WCAG 2.2.2: the loop runs past five seconds, so it can be stopped. */}
+      <Button
+        aria-label={paused ? c.play : c.pause}
+        className="absolute end-1.5 top-1.5 motion-reduce:hidden"
+        onClick={() => setPaused(!paused)}
+        size="icon-xs"
+        variant="ghost"
+      >
+        {paused ? <Play /> : <Pause />}
+      </Button>
+    </div>
+  )
+}
+
+/** What an appshot is, for the level main has confirmed. Without `appshots` (macOS) it is the picture. */
+export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const keyLabel = status.chord ? c.keys[status.chord] : c.keys.command
+  const level = status.appshots?.level ?? 'image'
+
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-4 py-4">
+      <AppshotDemo keyLabel={keyLabel} level={level} />
+      <div className="min-w-0 flex-1 basis-64 space-y-3">
+        <p className="text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
+          {c.explainerTitle}
+        </p>
+        <p className={CAPTION}>{c.explainerLead(keyLabel)}</p>
+        <PartList
+          className="grid gap-2 text-[length:var(--conversation-caption-font-size)] text-foreground"
+          level={level}
+        />
+        <p className={CAPTION}>{status.appshots ? c.summary[level] : c.mac}</p>
       </div>
     </div>
   )
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+/** The promises that hold at every level, under the explainer. */
+export function AppshotLimits() {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+
   return (
-    <section aria-label={title} className="grid min-w-0 gap-2 p-4 text-xs text-muted-foreground">
-      <h3 className="text-sm font-medium text-foreground">{title}</h3>
-      {children}
-    </section>
+    <>
+      <ListRow
+        below={
+          <ul aria-label={c.neverTitle} className="mt-2 flex flex-wrap gap-1.5">
+            {c.never.map(item => (
+              <li key={item}>
+                <Pill>
+                  <EyeOff aria-hidden />
+                  {item}
+                </Pill>
+              </li>
+            ))}
+          </ul>
+        }
+        title={c.neverTitle}
+        wide
+      />
+      <ListRow description={c.askFirstText} title={c.askFirst} />
+    </>
   )
 }
 
@@ -106,101 +240,266 @@ interface OptionsProps {
   options: AppshotOptions
   blocked?: readonly string[]
   disabled: boolean
-  change: (value: AppshotChange) => void
+  /** Resolves true once main confirmed the change. */
+  change: (value: AppshotChange) => Promise<boolean>
 }
 
-export function AppshotSettings({ options, blocked, disabled, change }: OptionsProps) {
+function LevelRow({ options, disabled, change }: OptionsProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const [name, setName] = useState('')
-  const choices = {
-    level: ['image', 'info', 'full'],
-    after: ['forward', 'background'],
-    destination: ['auto', 'current', 'new']
-  } as const
+  const lines: Record<Level, string> = { image: c.pictureOnly, info: c.metadata, full: c.content }
+
   return (
-    <>
-      {(['level', 'after', 'destination'] as const).map(field => (
-        <Group key={field} title={c[field]}>
+    <ListRow
+      below={
+        <div className="mt-3 grid gap-2">
+          <div aria-label={c.level} role="group">
+            <SegmentedControl
+              className={WRAPPING_SEGMENTS}
+              disabled={disabled}
+              onChange={level => void change({ level })}
+              options={CHOICES.level.map(id => ({ id, label: c[id] }))}
+              value={options.level}
+            />
+          </div>
+          <p aria-live="polite" className={CAPTION}>
+            {lines[options.level]}
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={CAPTION}>{c.includes}</span>
+            <ul aria-label={c.includes} className="flex flex-wrap gap-1.5">
+              {LEVEL_PARTS[options.level].map(part => {
+                const Icon = PART_ICONS[part]
+
+                return (
+                  <li key={part}>
+                    <Pill>
+                      <Icon aria-hidden />
+                      {c.partsShort[part]}
+                    </Pill>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
+      }
+      description={c.levelDesc}
+      title={c.level}
+      wide
+    />
+  )
+}
+
+function ChoiceRow({
+  field,
+  description,
+  options,
+  disabled,
+  change
+}: OptionsProps & { field: 'after' | 'destination'; description: string }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+
+  return (
+    <ListRow
+      action={
+        <div aria-label={c[field]} className="w-full" role="group">
           <SegmentedControl
-            className="w-full [&_button]:min-h-8 [&_button]:min-w-0 [&_button]:whitespace-normal [&_button]:wrap-anywhere"
+            className={WRAPPING_SEGMENTS}
             disabled={disabled}
-            onChange={value => change({ [field]: value })}
-            options={choices[field].map(id => ({ id, label: c[id] }))}
+            onChange={value => void change({ [field]: value })}
+            options={CHOICES[field].map(id => ({ id, label: c[id] }))}
             value={options[field]}
           />
-          {field === 'destination' && <p>{c.timing}</p>}
-          {field === 'level' && (
-            <p aria-live="polite">
-              {options.level === 'image'
-                ? c.image
-                : options.level === 'info'
-                  ? c.metadata
-                  : `${c.metadata} ${c.content}`}
-            </p>
-          )}
-        </Group>
-      ))}
-      <Group title={c.sensitive}>
-        <p>{c.ask}</p>
-        <details>
-          <summary className="cursor-pointer py-1 font-medium text-foreground">
-            {c.sensitive} ({options.sensitive.length})
-          </summary>
-          <ul className="divide-y">
-            {options.sensitive.map(app => (
-              <li className="flex flex-wrap items-center gap-2 py-1" key={app}>
-                <bdi className="min-w-0 flex-1 wrap-anywhere">{app}</bdi>
-                <label className="flex items-center gap-2">
-                  {c.allow}
-                  <Switch
-                    aria-label={`${c.allow}: ${app}`}
-                    checked={options.allowed.includes(app)}
-                    disabled={disabled}
-                    onCheckedChange={allow => change(allow ? { allow: app } : { ask: app })}
-                    size="xs"
-                  />
-                </label>
-                <Button
-                  aria-label={`${c.remove}: ${app}`}
-                  disabled={disabled}
-                  onClick={() => change({ remove: app })}
-                  size="icon-xs"
-                  variant="ghost"
-                >
-                  <X />
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <form
-            className="my-2 flex items-center gap-2"
-            onSubmit={event => {
-              event.preventDefault()
-              if (!disabled && name.trim()) {change({ add: name.trim() })}
-            }}
-          >
-            <Input
-              aria-label={`${c.add} (.exe)`}
+        </div>
+      }
+      description={description}
+      title={c[field]}
+    />
+  )
+}
+
+function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { exe: string }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const name = appshotAppName(exe)
+
+  return (
+    <ListRow
+      action={
+        <>
+          <label className={`flex items-center gap-2 ${CAPTION}`}>
+            {c.allow}
+            <Switch
+              aria-label={c.alwaysFor(name)}
+              checked={options.allowed.includes(exe)}
               disabled={disabled}
-              onChange={event => setName(event.target.value)}
-              placeholder="example.exe"
-              required
-              value={name}
+              onCheckedChange={allow => void change(allow ? { allow: exe } : { ask: exe })}
+              size="xs"
             />
-            <Button disabled={disabled || !name.trim()} size="sm" type="submit" variant="secondary">
-              {c.add}
-            </Button>
-          </form>
-          <Button disabled={disabled} onClick={() => change({ reset: true })} size="sm" variant="ghost">
+          </label>
+          <Button
+            aria-label={c.removeFor(name)}
+            disabled={disabled}
+            onClick={() => void change({ remove: exe })}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <X />
+          </Button>
+        </>
+      }
+      description={<bdi className="wrap-anywhere">{exe}</bdi>}
+      title={<bdi className="wrap-anywhere">{name}</bdi>}
+    />
+  )
+}
+
+/** "+ Add an app" opens an inline field; main's own name rule is checked here so a typo is explained. */
+function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const [open, setOpen] = useState(false)
+  const [returned, setReturned] = useState(false)
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const inputId = useId()
+  const noteId = useId()
+
+  if (!open) {
+    return (
+      <SettingsAddRow autoFocus={returned} disabled={disabled} onClick={() => setOpen(true)}>
+        {c.addApp}
+      </SettingsAddRow>
+    )
+  }
+
+  const close = () => {
+    setOpen(false)
+    setReturned(true)
+    setName('')
+    setError(null)
+  }
+
+  const submit = async () => {
+    const exe = parseAppshotExe(name)
+
+    if (!exe) {
+      setError(c.invalid)
+    } else if (options.sensitive.includes(exe)) {
+      setError(c.duplicate(appshotAppName(exe)))
+    } else if (await change({ add: exe })) {
+      setName('')
+    }
+  }
+
+  return (
+    <ListRow
+      action={
+        <form
+          className="flex w-full items-center gap-2"
+          onSubmit={event => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
+          <Input
+            aria-describedby={noteId}
+            aria-invalid={error ? true : undefined}
+            autoFocus
+            disabled={disabled}
+            id={inputId}
+            onChange={event => {
+              setName(event.target.value)
+              setError(null)
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                close()
+              }
+            }}
+            placeholder="example.exe"
+            spellCheck={false}
+            value={name}
+          />
+          <Button disabled={disabled || !name.trim()} size="sm" type="submit" variant="secondary">
+            {c.add}
+          </Button>
+          <Button aria-label={c.cancel} onClick={close} size="icon-xs" type="button" variant="ghost">
+            <X />
+          </Button>
+        </form>
+      }
+      description={
+        <span className={error ? 'text-destructive' : undefined} id={noteId} role={error ? 'alert' : undefined}>
+          {error ?? c.addHint}
+        </span>
+      }
+      title={<label htmlFor={inputId}>{c.addLabel}</label>}
+    />
+  )
+}
+
+/** The Windows-only groups: what is read, where it goes, who asks first, who is never read. */
+export function AppshotSettings(props: OptionsProps) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const { blocked, change, disabled, options } = props
+
+  return (
+    <>
+      <AppshotGroup icon={ImageIcon} title={c.capture}>
+        <LevelRow {...props} />
+        <ChoiceRow {...props} description={c.afterDesc} field="after" />
+        <ChoiceRow {...props} description={c.timing} field="destination" />
+      </AppshotGroup>
+      <AppshotGroup
+        action={
+          <Button disabled={disabled} onClick={() => void change({ reset: true })} size="inline" variant="text">
             {c.reset}
           </Button>
-        </details>
-        <details>
-          <summary className="cursor-pointer py-1 font-medium text-foreground">{c.blocked}</summary>
-          <p className="wrap-anywhere leading-relaxed">{blocked?.join(' · ')}</p>
-        </details>
-      </Group>
+        }
+        description={c.ask}
+        icon={ShieldLock}
+        title={c.sensitive}
+      >
+        {options.sensitive.length === 0 && <SettingsEmptyRow title={c.empty} />}
+        {options.sensitive.map(exe => (
+          <SensitiveAppRow {...props} exe={exe} key={exe} />
+        ))}
+        <AddSensitiveApp {...props} />
+      </AppshotGroup>
+      {blocked && blocked.length > 0 && (
+        <AppshotGroup description={c.blockedDesc} icon={Lock} title={c.blocked}>
+          <div className="py-3">
+            <ul aria-label={c.blocked} className="flex flex-wrap gap-1.5">
+              {blocked.map(name => (
+                <li key={name}>
+                  <Pill>
+                    <bdi>{name}</bdi>
+                  </Pill>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </AppshotGroup>
+      )}
+      <SettingsDisclosure
+        classicHeading={<SectionHeading icon={Info} title={c.learnMore} />}
+        description={c.learnMoreDesc}
+        title={c.learnMore}
+      >
+        <SettingsCard>
+          <div className={`grid gap-2 py-3 ${CAPTION}`}>
+            {[c.learnRead, c.learnSecrets, c.learnPicture, c.learnAdmin].map(text => (
+              <p key={text}>{text}</p>
+            ))}
+          </div>
+        </SettingsCard>
+      </SettingsDisclosure>
     </>
   )
 }

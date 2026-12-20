@@ -443,7 +443,23 @@ export const SETTINGS_MANIFEST = {
     },
     screenshot: {
       subpage: 'screen-capture',
-      keywords: ['appshots', 'screenshot', 'screen capture', 'window', 'attach', 'command keys', 'alt keys', 'ctrl keys'],
+      keywords: [
+        'appshot',
+        'appshots',
+        'screenshot',
+        'screen capture',
+        'window',
+        'window text',
+        'attach',
+        'context',
+        'links',
+        'sensitive apps',
+        'command keys',
+        'alt keys',
+        'ctrl keys'
+      ],
+      // The page's localized name ("Appshots") finds it from any locale.
+      extraKeywords: t => [t.settings.subpages.screenCapture],
       available: () => Boolean(window.hermesDesktop?.screenshot),
       copy: t => ({
         label: t.settings.screenshot.enabledTitle,

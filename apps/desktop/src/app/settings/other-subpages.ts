@@ -18,6 +18,7 @@ export const OTHER_SUBPAGES: Record<string, SettingsSubpage[]> = {
   keybinds: [
     { id: 'shortcuts', labelKey: 'keyboardShortcuts' },
     { id: 'hud-gesture', labelKey: 'hudGesture' },
+    // Labelled "Appshots"; the id stays so existing `page=screen-capture` links keep landing here.
     { id: 'screen-capture', labelKey: 'screenCapture' }
   ],
   notifications: [

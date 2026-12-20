@@ -509,7 +509,7 @@ export const ruOverrides = {
       gatewayManagedUpdatesEmpty: 'Добавьте SSH в сохранённые подключения, чтобы управлять его обновлениями здесь.',
       keyboardShortcuts: 'Назначения клавиш',
       hudGesture: 'Жест HUD',
-      screenCapture: 'Захват экрана',
+      screenCapture: 'Appshots',
       notificationAlerts: 'Системные уведомления',
       notificationSounds: 'Звуки',
       archivedSessions: 'Архив и хранение',

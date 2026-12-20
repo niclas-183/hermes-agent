@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { en } from '@/i18n/en'
+import { $routeRequest } from '@/store/recovery-requests'
 
 import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
@@ -238,5 +239,185 @@ describe('ScreenshotSettings', () => {
     } finally {
       platform.mockRestore()
     }
+  })
+
+  it('keeps macOS to the picture and the shortcut, without the Windows-only groups', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+
+    try {
+      const { api } = installBridge()
+      api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready' })
+      render(<ScreenshotSettings />)
+      const c = appshotCopy('en')
+      expect(await screen.findByText(c.mac)).toBeTruthy()
+      expect(screen.getByRole('switch', { name: copy.enabledTitle })).toBeTruthy()
+      expect(within(screen.getByRole('list', { name: c.includes })).getAllByRole('listitem')).toHaveLength(1)
+      expect(screen.getByText(c.parts.image)).toBeTruthy()
+
+      for (const hidden of [
+        c.capture,
+        c.level,
+        c.after,
+        c.destination,
+        c.sensitive,
+        c.blocked,
+        c.neverTitle,
+        c.learnMore
+      ]) {
+        expect(screen.queryByText(hidden)).toBeNull()
+      }
+
+      expect(screen.queryByText(c.parts.text)).toBeNull()
+      expect(api.changeOptions).not.toHaveBeenCalled()
+    } finally {
+      platform.mockRestore()
+    }
+  })
+})
+
+const APPSHOTS = {
+  level: 'info',
+  destination: 'auto',
+  after: 'forward',
+  sensitive: ['signal.exe', 'mytool.exe'],
+  allowed: ['mytool.exe']
+} satisfies ScreenshotStatus['appshots']
+
+const WINDOWS: ScreenshotStatus = {
+  enabled: true,
+  state: 'ready',
+  chord: 'ctrl',
+  appshots: APPSHOTS,
+  blocked: ['1Password', 'Bitwarden']
+}
+
+async function renderWindows(status: ScreenshotStatus = WINDOWS) {
+  const bridge = installBridge()
+  bridge.api.getSettings.mockResolvedValueOnce(status)
+  const view = render(<ScreenshotSettings />)
+  await screen.findByRole('button', { name: appshotCopy('en').full })
+
+  return { ...bridge, view }
+}
+
+describe('Appshots page', () => {
+  const c = appshotCopy('en')
+
+  it('explains the confirmed level in the explainer and follows a new one', async () => {
+    const { api } = await renderWindows()
+    const parts = () =>
+      within(screen.getAllByRole('list', { name: c.includes })[0]!)
+        .getAllByRole('listitem')
+        .map(item => item.textContent)
+
+    expect(screen.getByText(c.explainerLead(c.keys.ctrl))).toBeTruthy()
+    expect(parts()).toEqual([c.parts.image, c.parts.info])
+    expect(screen.getByText(c.summary.info)).toBeTruthy()
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'full' } })
+    await click(screen.getByRole('button', { name: c.full }))
+
+    expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ level: 'full' })
+    expect(parts()).toEqual([c.parts.image, c.parts.info, c.parts.text, c.parts.links])
+    expect(screen.getByText(c.summary.full)).toBeTruthy()
+  })
+
+  it('lets the explainer animation be paused and resumed', async () => {
+    const { view } = await renderWindows()
+    const demo = () => view.container.querySelector('[data-appshot-demo]')?.getAttribute('data-appshot-demo')
+
+    expect(demo()).toBe('playing')
+    await click(screen.getByRole('button', { name: c.pause }))
+    expect(demo()).toBe('paused')
+    expect(screen.queryByRole('button', { name: c.pause })).toBeNull()
+    await click(screen.getByRole('button', { name: c.play }))
+    expect(demo()).toBe('playing')
+  })
+
+  it('changes where an appshot goes and whether Hermes comes forward', async () => {
+    const { api } = await renderWindows()
+    api.changeOptions.mockResolvedValue(WINDOWS)
+
+    await click(screen.getByRole('button', { name: c.background }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ after: 'background' })
+    await click(screen.getByRole('button', { name: c.new }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ destination: 'new' })
+  })
+
+  it('lists sensitive apps by name and changes, removes and resets them through main', async () => {
+    const { api } = await renderWindows()
+    api.changeOptions.mockResolvedValue(WINDOWS)
+
+    expect(screen.getByText('Signal')).toBeTruthy()
+    expect(screen.getByText('signal.exe')).toBeTruthy()
+    expect(screen.getByText('mytool')).toBeTruthy()
+    const signal = screen.getByRole('switch', { name: c.alwaysFor('Signal') })
+    const mytool = screen.getByRole('switch', { name: c.alwaysFor('mytool') })
+    expect(signal.getAttribute('aria-checked')).toBe('false')
+    expect(mytool.getAttribute('aria-checked')).toBe('true')
+
+    await click(signal)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ allow: 'signal.exe' })
+    await click(mytool)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ ask: 'mytool.exe' })
+    await click(screen.getByRole('button', { name: c.removeFor('Signal') }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ remove: 'signal.exe' })
+    await click(screen.getByRole('button', { name: c.reset }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ reset: true })
+    expect(within(screen.getByRole('list', { name: c.blocked })).getByText('Bitwarden')).toBeTruthy()
+  })
+
+  it('explains a rejected app name inline and clears the field after an add main confirmed', async () => {
+    const { api } = await renderWindows()
+
+    await click(screen.getByRole('button', { name: c.addApp }))
+    const field = screen.getByRole('textbox', { name: c.addLabel })
+    expect(field.ownerDocument.activeElement).toBe(field)
+
+    fireEvent.change(field, { target: { value: 'my tool' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(screen.getByRole('alert').textContent).toBe(c.invalid)
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+
+    fireEvent.change(field, { target: { value: 'Signal.exe' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(screen.getByRole('alert').textContent).toBe(c.duplicate('Signal'))
+    expect(api.changeOptions).not.toHaveBeenCalled()
+
+    // An unconfirmed write keeps what was typed.
+    api.changeOptions.mockRejectedValueOnce(new Error('Unconfirmed write'))
+    fireEvent.change(field, { target: { value: ' Notes.EXE ' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ add: 'notes.exe' })
+    expect(field).toHaveProperty('value', ' Notes.EXE ')
+
+    api.changeOptions.mockResolvedValueOnce({
+      ...WINDOWS,
+      appshots: { ...APPSHOTS, sensitive: [...APPSHOTS.sensitive, 'notes.exe'] }
+    })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(api.changeOptions).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('textbox', { name: c.addLabel })).toHaveProperty('value', '')
+    expect(screen.getByText('notes.exe')).toBeTruthy()
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: c.addLabel }), { key: 'Escape' })
+    expect(screen.queryByRole('textbox', { name: c.addLabel })).toBeNull()
+    expect(screen.getByRole('button', { name: c.addApp }).ownerDocument.activeElement).toBe(
+      screen.getByRole('button', { name: c.addApp })
+    )
+  })
+
+  it('offers only the shortcut rows and a way to the page when embedded in another card', async () => {
+    const { api } = installBridge()
+    api.getSettings.mockResolvedValueOnce(WINDOWS)
+    render(<ScreenshotSettings embedded />)
+    const link = await screen.findByRole('button', { name: new RegExp(en.settings.subpages.screenCapture) })
+
+    expect(screen.getByRole('switch', { name: copy.enabledTitle })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: c.full })).toBeNull()
+    expect(screen.queryByText(c.explainerTitle)).toBeNull()
+    await click(link)
+    expect($routeRequest.get()?.path).toBe('/settings?tab=keybinds&page=screen-capture')
   })
 })

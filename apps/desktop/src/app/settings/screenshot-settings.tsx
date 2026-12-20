@@ -1,24 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { SETTINGS_ROUTE } from '@/app/routes'
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 import { Loader } from '@/components/ui/loader'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useI18n } from '@/i18n'
+import { AppWindow, Keyboard } from '@/lib/icons'
 import { isWindowsPlatform } from '@/lib/platform'
+import { requestRoute } from '@/store/recovery-requests'
+import { usePortalShell } from '@/store/shell-variant'
 
 import type { ScreenshotChord, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
-import { AppshotExplainer, AppshotSettings } from './appshot-settings'
+import { appshotCopy } from './appshot-copy'
+import { AppshotExplainer, AppshotGroup, AppshotLimits, AppshotSettings } from './appshot-settings'
 import { ListRow, ToggleRow } from './primitives'
+import { SettingsLinkRow } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
 
 type SettingsError = 'loadFailed' | 'saveFailed' | 'permissionFailed'
 
-export function ScreenshotSettings() {
-  const { t } = useI18n()
-  const s = t.settings.screenshot
-  const api = window.hermesDesktop?.screenshot
+type ScreenshotApi = NonNullable<NonNullable<typeof window.hermesDesktop>['screenshot']>
+
+/** Main's status, with generation guards so a stale IPC reply never overwrites a newer native event. */
+function useScreenshotStatus(api: ScreenshotApi | undefined) {
   const [status, setStatus] = useState<ScreenshotStatus | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<SettingsError | null>(null)
@@ -76,37 +82,8 @@ export function ScreenshotSettings() {
     }
   }, [api, refresh])
 
-  if (!api) {
-    return null
-  }
-
-  const permission =
-    status?.state === 'input-permission' ? 'input' : status?.state === 'screen-permission' ? 'screen' : null
-
-  const openSettings = async () => {
-    if (!permission) {
-      return
-    }
-
-    const id = ++requestId.current
-    setBusy(true)
-    setError(null)
-
-    try {
-      await api.openPermissionSettings(permission)
-    } catch {
-      if (id === requestId.current) {
-        setError('permissionFailed')
-      }
-    } finally {
-      if (id === requestId.current) {
-        setBusy(false)
-      }
-    }
-  }
-
   // An unconfirmed write keeps the last confirmed status and says so.
-  const write = async (change: () => Promise<ScreenshotStatus>) => {
+  const write = async (change: () => Promise<ScreenshotStatus | void>, failure: SettingsError = 'saveFailed') => {
     const id = ++requestId.current
     const version = statusVersion.current
     setBusy(true)
@@ -115,13 +92,17 @@ export function ScreenshotSettings() {
     try {
       const next = await change()
 
-      if (id === requestId.current && version === statusVersion.current) {
+      if (next && id === requestId.current && version === statusVersion.current) {
         setStatus(next)
       }
+
+      return true
     } catch {
       if (id === requestId.current) {
-        setError('saveFailed')
+        setError(failure)
       }
+
+      return false
     } finally {
       if (id === requestId.current) {
         setBusy(false)
@@ -129,11 +110,19 @@ export function ScreenshotSettings() {
     }
   }
 
-  const chooseChord = async (chord: ScreenshotChord) => {
-    if (chord !== status?.chord) {
-      await write(() => api.setChord(chord))
-    }
-  }
+  return { busy, error, refresh, status, write }
+}
+
+type StatusState = ReturnType<typeof useScreenshotStatus>
+
+/** On/off, the Windows chord and the live listener status. */
+function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }) {
+  const { t } = useI18n()
+  const s = t.settings.screenshot
+  const { busy, error, refresh, status, write } = state
+
+  const permission =
+    status?.state === 'input-permission' ? 'input' : status?.state === 'screen-permission' ? 'screen' : null
 
   const descriptions: Record<ScreenshotStatus['state'], string> = {
     disabled: s.disabled,
@@ -149,9 +138,14 @@ export function ScreenshotSettings() {
   // Failed reads/writes need reconciliation; permission recovery needs a restart.
   const retryEnabled = status?.enabled && error !== 'loadFailed' && error !== 'saveFailed' ? true : undefined
 
+  const chooseChord = (chord: ScreenshotChord) => {
+    if (chord !== status?.chord) {
+      void write(() => api.setChord(chord))
+    }
+  }
+
   return (
     <>
-      {status && (status.appshots || !isWindowsPlatform()) && <AppshotExplainer status={status} />}
       <ToggleRow
         checked={status?.enabled ?? false}
         description={status?.appshots || isWindowsPlatform() ? s.enabledDescWindows : s.enabledDesc}
@@ -165,7 +159,7 @@ export function ScreenshotSettings() {
           action={
             <SegmentedControl
               disabled={busy}
-              onChange={chord => void chooseChord(chord)}
+              onChange={chooseChord}
               options={[
                 { id: 'alt', label: s.chordAlt },
                 { id: 'ctrl', label: s.chordCtrl }
@@ -178,39 +172,92 @@ export function ScreenshotSettings() {
           title={s.chordTitle}
         />
       )}
-        <ListRow
-          action={
-            busy ? (
-              <Loader className="size-5" label={s.checking} />
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                {permission && (
-                  <Button onClick={() => void openSettings()} size="sm" variant="secondary">
-                    {s.openSettings}
-                  </Button>
-                )}
-                {canRetry && (
-                  <Button onClick={() => void refresh(retryEnabled)} size="sm" variant="secondary">
-                    {s.retry}
-                  </Button>
-                )}
-              </div>
-            )
-          }
-          description={<span aria-live="polite">{description}</span>}
-          title={
-            error ? (
-              <span className="flex items-center gap-2">
-                <ErrorIcon size="1rem" />
-                {s.errorTitle}
-              </span>
-            ) : (
-              s.statusTitle
-            )
-          }
-        />
+      <ListRow
+        action={
+          busy ? (
+            <Loader className="size-5" label={s.checking} />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {permission && (
+                <Button
+                  onClick={() => void write(() => api.openPermissionSettings(permission), 'permissionFailed')}
+                  size="sm"
+                  variant="secondary"
+                >
+                  {s.openSettings}
+                </Button>
+              )}
+              {canRetry && (
+                <Button onClick={() => void refresh(retryEnabled)} size="sm" variant="secondary">
+                  {s.retry}
+                </Button>
+              )}
+            </div>
+          )
+        }
+        description={<span aria-live="polite">{description}</span>}
+        title={
+          error ? (
+            <span className="flex items-center gap-2">
+              <ErrorIcon size="1rem" />
+              {s.errorTitle}
+            </span>
+          ) : (
+            s.statusTitle
+          )
+        }
+      />
+    </>
+  )
+}
+
+/** The Appshots page. `embedded` is the shortcut rows alone, for a card another page owns (the
+ *  Keyboard page's Advanced fold), with a door to the full page in the redesign. */
+export function ScreenshotSettings({ embedded = false }: { embedded?: boolean }) {
+  const { locale, t } = useI18n()
+  const redesign = usePortalShell()
+  const api = window.hermesDesktop?.screenshot
+  const state = useScreenshotStatus(api)
+  const { busy, status, write } = state
+
+  if (!api) {
+    return null
+  }
+
+  const c = appshotCopy(locale)
+  const rows = <ShortcutRows api={api} state={state} />
+
+  if (embedded) {
+    return (
+      <>
+        {rows}
+        {redesign && (
+          <SettingsLinkRow
+            description={c.subtitle}
+            onClick={() => requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)}
+            title={t.settings.subpages.screenCapture}
+          />
+        )}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <AppshotGroup description={c.subtitle} icon={AppWindow} title={t.settings.subpages.screenCapture}>
+        {status && (status.appshots || !isWindowsPlatform()) && <AppshotExplainer status={status} />}
+        {status?.appshots && <AppshotLimits />}
+      </AppshotGroup>
+      <AppshotGroup icon={Keyboard} title={c.shortcut}>
+        {rows}
+      </AppshotGroup>
       {status?.appshots && (
-        <AppshotSettings blocked={status.blocked} change={change => void write(() => api.changeOptions(change))} disabled={busy} options={status.appshots} />
+        <AppshotSettings
+          blocked={status.blocked}
+          change={change => write(() => api.changeOptions(change))}
+          disabled={busy}
+          options={status.appshots}
+        />
       )}
     </>
   )

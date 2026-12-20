@@ -1,31 +1,126 @@
+/* The Appshots explainer (appshot-settings.tsx AppshotDemo), after explainer-prototype.html: both keys
+   press, the window flashes and folds away, the appshot rises with the parts the chosen level holds.
+   The resting frame is the last one (the card, no window), so a paused loop or reduced motion still
+   shows everything; only a playing loop with motion allowed draws the window and animates. */
+[data-demo-window] {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  [data-appshot-demo] kbd { animation: appshot-key 4.2s infinite; }
-  [data-appshot-demo] kbd + kbd { animation-delay: 60ms; }
-  [data-demo-window] { animation: appshot-window 4.2s infinite; }
-  [data-demo-window] > :last-child { animation: appshot-flash 4.2s infinite; }
-  [data-demo-chip], [data-demo-chip] span { animation: appshot-layer 4.2s infinite; }
-  [data-demo-chip] span:nth-child(2) { animation-delay: 120ms; }
-  [data-demo-chip] span:nth-child(3) { animation-delay: 240ms; }
-  [data-demo-chip] span:nth-child(4) { animation-delay: 360ms; }
-  [data-appshot-demo='paused'] [aria-hidden] * { animation-play-state: paused; }
+  [data-appshot-demo='playing'] [data-demo-window] {
+    display: block;
+    animation: appshot-window 4.2s infinite;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-flash] {
+    animation: appshot-flash 4.2s infinite;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-key] {
+    animation: appshot-key 4.2s infinite;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-key] + [data-demo-key] {
+    animation-delay: 60ms;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-card] {
+    animation: appshot-card 4.2s infinite;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-part] {
+    animation: appshot-part 4.2s infinite;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-part]:nth-child(3) {
+    animation-delay: 120ms;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-part]:nth-child(4) {
+    animation-delay: 240ms;
+  }
+
+  [data-appshot-demo='playing'] [data-demo-part]:nth-child(5) {
+    animation-delay: 360ms;
+  }
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-demo-window] { display: none; }
-}
+
 @keyframes appshot-key {
-  14%, 30% { transform: none; }
-  18%, 26% { transform: translateY(0.25rem); border-color: var(--primary); }
+  0%,
+  14%,
+  30%,
+  100% {
+    transform: none;
+  }
+
+  18%,
+  26% {
+    transform: translateY(0.25rem);
+    border-color: var(--color-primary);
+  }
 }
+
 @keyframes appshot-flash {
-  26%, 34% { opacity: 0; }
-  29% { opacity: 0.9; }
+  0%,
+  26%,
+  34%,
+  100% {
+    opacity: 0;
+  }
+
+  29% {
+    opacity: 0.35;
+  }
 }
+
 @keyframes appshot-window {
-  0%, 36%, 100% { transform: none; opacity: 1; }
-  46% { transform: translate(-25%, 25%) scale(0.32); opacity: 1; }
-  50%, 92% { transform: translate(-25%, 25%) scale(0.32); opacity: 0; }
+  0%,
+  36%,
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+
+  46% {
+    transform: translateY(25%) scale(0.32);
+    opacity: 1;
+  }
+
+  50%,
+  92% {
+    transform: translateY(25%) scale(0.32);
+    opacity: 0;
+  }
 }
-@keyframes appshot-layer {
-  0%, 46%, 96%, 100% { opacity: 0; transform: translateY(0.375rem); }
-  54%, 88% { opacity: 1; transform: none; }
+
+@keyframes appshot-card {
+  0%,
+  46%,
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateY(0.375rem) scale(0.96);
+  }
+
+  52%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes appshot-part {
+  0%,
+  56%,
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+
+  62%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
 }

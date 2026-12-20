@@ -828,7 +828,7 @@ export const esOverrides = {
         'Añade una conexión SSH en Conexiones guardadas para gestionar sus actualizaciones aquí.',
       keyboardShortcuts: 'Atajos de teclado',
       hudGesture: 'Gesto del HUD',
-      screenCapture: 'Captura de pantalla',
+      screenCapture: 'Appshots',
       notificationAlerts: 'Alertas de escritorio',
       notificationSounds: 'Sonidos',
       archivedSessions: 'Archivo y retención',

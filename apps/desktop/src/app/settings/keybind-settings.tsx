@@ -30,6 +30,7 @@ import {
 } from '@/store/keybinds'
 import { usePortalShell } from '@/store/shell-variant'
 
+import { AppshotsUnavailable } from './appshot-settings'
 import { HudModifierSettings } from './hud-modifier-settings'
 import { SettingsBreadcrumbContext, SettingsContent } from './primitives'
 import { ScreenshotSettings } from './screenshot-settings'
@@ -66,20 +67,17 @@ export function KeybindSettings({ subpage }: KeybindSettingsProps = {}) {
     )
   }
 
+  // The Appshots page draws its own groups (explainer, shortcut, capture, apps), in both shells.
   if (subpage === 'screen-capture') {
     return (
       <SettingsContent>
-        {redesign ? (
-          <SettingsOverview>
-            <SettingsGroup title={t.settings.subpages.screenCapture}>
-              <SettingsCard>
-                <ScreenshotSettings />
-              </SettingsCard>
-            </SettingsGroup>
-          </SettingsOverview>
-        ) : (
-          <ScreenshotSettings />
-        )}
+        <SettingsOverview>
+          {window.hermesDesktop?.screenshot ? (
+            <ScreenshotSettings />
+          ) : (
+            <AppshotsUnavailable title={t.settings.subpages.screenCapture} />
+          )}
+        </SettingsOverview>
       </SettingsContent>
     )
   }
@@ -157,7 +155,7 @@ function ShortcutSettings({ includeScreenshot }: { includeScreenshot: boolean })
 
         {!redesign &&
           includeScreenshot &&
-          (!isSearching || searchState.screenshotMatches) && <ScreenshotSettings />}
+          (!isSearching || searchState.screenshotMatches) && <ScreenshotSettings embedded />}
 
         {(!isSearching || searchState.shortcutMatches) && (
           <ShortcutBindings
@@ -384,7 +382,7 @@ function GestureAdvanced({
     >
       <SettingsCard>
         {(!isSearching || hudMatches) && <HudModifierSettings />}
-        {(!isSearching || screenshotMatches) && <ScreenshotSettings />}
+        {(!isSearching || screenshotMatches) && <ScreenshotSettings embedded />}
       </SettingsCard>
     </SettingsDisclosure>
   )

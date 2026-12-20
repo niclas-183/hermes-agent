@@ -465,7 +465,7 @@ export const jaOverrides = {
       gatewayManagedUpdatesEmpty: '保存済みの接続に SSH 接続を追加すると、ここで更新を管理できます。',
       keyboardShortcuts: 'キー割り当て',
       hudGesture: 'HUDジェスチャー',
-      screenCapture: '画面キャプチャ',
+      screenCapture: 'Appshots',
       notificationAlerts: 'デスクトップ通知',
       notificationSounds: 'サウンド',
       archivedSessions: 'アーカイブと保持',

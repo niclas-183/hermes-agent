@@ -792,7 +792,7 @@ export const en: Translations = {
       gatewayManagedUpdatesEmpty: 'Add an SSH connection in Saved connections to manage its updates here.',
       keyboardShortcuts: 'Key bindings',
       hudGesture: 'HUD gesture',
-      screenCapture: 'Screen capture',
+      screenCapture: 'Appshots',
       notificationAlerts: 'Desktop alerts',
       notificationSounds: 'Sounds',
       archivedSessions: 'Archive & retention',
