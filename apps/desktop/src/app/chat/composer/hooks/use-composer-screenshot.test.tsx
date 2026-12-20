@@ -88,6 +88,7 @@ function bridge() {
       setChord: vi.fn(),
       changeOptions: vi.fn(),
       decide: vi.fn(),
+      fit: vi.fn(),
       prompt: vi.fn(),
       present,
       openPermissionSettings: vi.fn(),

@@ -15,6 +15,11 @@ export interface AppshotPrompt {
   level: AppshotOptions['level']
 }
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
+/** The consent card's measured size (CSS px, shadow room included), so the window fits it. */
+export interface AppshotPromptSize {
+  width: number
+  height: number
+}
 
 export interface ScreenshotStatus {
   enabled: boolean
@@ -104,6 +109,8 @@ export interface ScreenshotApi {
   changeOptions(change: AppshotChange): Promise<ScreenshotStatus>
   prompt(): Promise<AppshotPrompt | null>
   decide(choice: AppshotDecision): void
+  /** The consent window only: its card's size, sent once before main shows it. */
+  fit(size: AppshotPromptSize): void
   present(requestId: string): Promise<boolean>
   openPermissionSettings(kind: 'input' | 'screen'): Promise<void>
   onStatus(callback: (status: ScreenshotStatus) => void): () => void

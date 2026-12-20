@@ -7,6 +7,7 @@ import type { AppshotDecision, ScreenshotWindow } from './command-screenshot-typ
 
 const PROMPT = 'hermes:screenshot:prompt'
 const DECIDE = 'hermes:screenshot:decide'
+const FIT = 'hermes:screenshot:fit'
 const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 }
 const rendererUrl = 'http://127.0.0.1:5173/index.html'
 const question = { app: 'signal.exe', level: 'full' } as const
@@ -72,6 +73,11 @@ class FakeWindow extends EventEmitter {
     this.emit('closed')
   }
 
+  setBounds(bounds: Partial<FakeWindow['bounds']>) {
+    this.bounds = { ...this.bounds, ...bounds }
+    this.log.push('fit')
+  }
+
   loadURL = vi.fn(() => this.load.promise)
 }
 
@@ -129,7 +135,7 @@ function open({ bounds = target.bounds }: { bounds?: ScreenshotWindow['bounds'] 
     window,
     own,
     send,
-    show: () => window.emit('ready-to-show'),
+    fit: (size: unknown = { width: 420, height: 180 }) => send(FIT, size),
     /** The decision once main has settled, or undefined while the prompt is still open. */
     settled: async () => {
       await vi.advanceTimersByTimeAsync(0)
@@ -143,6 +149,7 @@ function expectTornDown(prompt: ReturnType<typeof open>) {
   expect(prompt.window.log.slice(-2)).toEqual(['hide', 'destroy'])
   expect(prompt.ipc.handlers.size).toBe(0)
   expect(prompt.ipc.listeners.get(DECIDE)?.size).toBe(0)
+  expect(prompt.ipc.listeners.get(FIT)?.size).toBe(0)
 }
 
 beforeEach(() => {
@@ -171,20 +178,41 @@ describe('appshot consent window', () => {
     expect(await prompt.settled()).toBeUndefined()
   })
 
-  it('opens over the target, kept on the work area, and shows when ready', async () => {
+  it('shows only once fitted to the card, never larger than before and kept on the work area', async () => {
     const prompt = open()
     expect(prompt.window.bounds).toEqual({ x: 490, y: 82, width: 420, height: 264 })
-    expect(prompt.window.visible).toBe(false)
-    prompt.show()
-    expect(prompt.window.visible).toBe(true)
 
-    const corner = open({ bounds: { x: 1800, y: 1000, width: 400, height: 300 } })
-    expect(corner.window.bounds).toEqual({ x: 1500, y: 776, width: 420, height: 264 })
+    prompt.send(FIT, { width: 400, height: 150 }, { ...prompt.own, sender: new FakeContents() })
+    expect(prompt.window.visible).toBe(false)
+
+    prompt.fit({ width: 399.2, height: 180.4 })
+    expect(prompt.window.log).toEqual(['fit', 'show'])
+    expect(prompt.window.bounds).toEqual({ x: 500, y: 82, width: 400, height: 181 })
+
+    // One fit, before the first show: the card cannot grow the window afterwards.
+    prompt.fit({ width: 420, height: 264 })
+    expect(prompt.window.bounds.height).toBe(181)
+
+    const tall = open({ bounds: { x: 1800, y: 1000, width: 400, height: 300 } })
+    tall.fit({ width: 9000, height: 9000 })
+    expect(tall.window.bounds).toEqual({ x: 1500, y: 776, width: 420, height: 264 })
   })
+
+  it.each([{ width: 0, height: 100 }, { width: 420, height: Number.NaN }, 'big', null])(
+    'cancels on a malformed card size (%s)',
+    async size => {
+      const prompt = open()
+      prompt.fit(size)
+
+      expect(await prompt.settled()).toBe('cancel')
+      expect(prompt.window.visible).toBe(false)
+      expectTornDown(prompt)
+    }
+  )
 
   it('ignores a decision from another sender or another frame', async () => {
     const prompt = open()
-    prompt.show()
+    prompt.fit()
     prompt.window.focused = true
     await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
 
@@ -202,7 +230,7 @@ describe('appshot consent window', () => {
     async choice => {
       const prompt = open()
       prompt.send(DECIDE, choice)
-      prompt.show()
+      prompt.fit()
       prompt.window.focused = true
       prompt.send(DECIDE, choice)
       await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS - 1)
@@ -225,19 +253,19 @@ describe('appshot consent window', () => {
     expectTornDown(early)
 
     const shown = open()
-    shown.show()
+    shown.fit()
     shown.send(DECIDE, 'cancel')
     expect(await shown.settled()).toBe('cancel')
 
     const odd = open()
-    odd.show()
+    odd.fit()
     odd.send(DECIDE, 'twice')
     expect(await odd.settled()).toBe('cancel')
   })
 
   it('turns an unfocused allow into cancel', async () => {
     const prompt = open()
-    prompt.show()
+    prompt.fit()
     await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
     prompt.send(DECIDE, 'always')
 
@@ -277,9 +305,9 @@ describe('appshot consent window', () => {
     ['an allowed answer', prompt => prompt.send(DECIDE, 'once')]
   ]
 
-  it.each(ENDINGS)('%s ends it: hidden, then destroyed, and both IPC handlers removed', async (name, end) => {
+  it.each(ENDINGS)('%s ends it: hidden, then destroyed, and every IPC handler removed', async (name, end) => {
     const prompt = open()
-    prompt.show()
+    prompt.fit()
     prompt.window.focused = true
     await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
 
@@ -292,22 +320,13 @@ describe('appshot consent window', () => {
 
   it('a closed window cancels without touching it again', async () => {
     const prompt = open()
-    prompt.show()
+    prompt.fit()
     prompt.window.destroyed = true
     prompt.window.emit('closed')
 
     expect(await prompt.settled()).toBe('cancel')
-    expect(prompt.window.log).toEqual(['show'])
+    expect(prompt.window.log).toEqual(['fit', 'show'])
     expect(prompt.ipc.handlers.size).toBe(0)
-  })
-
-  it('never shows a window that was answered before it was ready', async () => {
-    const prompt = open()
-    prompt.send(DECIDE, 'cancel')
-    prompt.show()
-
-    expect(await prompt.settled()).toBe('cancel')
-    expect(prompt.window.log).toEqual(['hide', 'destroy'])
   })
 
   it('never opens a window for an already aborted gesture', async () => {

@@ -222,6 +222,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           changeOptions: change => ipcRenderer.invoke('hermes:screenshot:settings:options', change),
           prompt: () => ipcRenderer.invoke('hermes:screenshot:prompt'),
           decide: choice => ipcRenderer.send('hermes:screenshot:decide', choice),
+          fit: size => ipcRenderer.send('hermes:screenshot:fit', size),
           present: requestId => ipcRenderer.invoke('hermes:screenshot:present', requestId),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
           capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 
-import type { AppshotDecision } from '../../../electron/command-screenshot-types'
+import type { AppshotDecision, AppshotPromptSize } from '../../../electron/command-screenshot-types'
 
 import { AppshotConsent } from './appshot-consent'
 import { appshotCopy } from './appshot-copy'
@@ -21,12 +21,12 @@ afterEach(() => {
 const c = appshotCopy('en')
 const LEVELS = ['image', 'info', 'full'] as const
 
-function renderPrompt(level: (typeof LEVELS)[number], app = 'signal.exe') {
+function renderPrompt(level: (typeof LEVELS)[number], app = 'signal.exe', fit = vi.fn<(size: AppshotPromptSize) => void>()) {
   const decide = vi.fn<(choice: AppshotDecision) => void>()
 
   render(
     <I18nProvider configClient={null}>
-      <AppshotConsent decide={decide} prompt={{ app, level }} />
+      <AppshotConsent decide={decide} fit={fit} prompt={{ app, level }} />
     </I18nProvider>
   )
 
@@ -87,6 +87,29 @@ describe('AppshotConsent', () => {
     const early = renderPrompt('full')
     fireEvent.click(screen.getByRole('button', { name: c.cancel }))
     expect(early).toHaveBeenCalledExactlyOnceWith('cancel')
+  })
+
+  it('reports its whole card once, even while the window still clips it, plus the shadow room', () => {
+    // jsdom has no layout: a 420 px frame with 12 px / 20 px shadow room, and a card with a 1 px
+    // border whose 300 px of content the 264 px window still clips to 230 px.
+    const layout = [
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 419.5, 264)),
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(300),
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(232),
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(230),
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue({ paddingTop: '12px', paddingBottom: '20px' } as CSSStyleDeclaration)
+    ]
+    const fit = vi.fn<(size: AppshotPromptSize) => void>()
+
+    try {
+      renderPrompt('info', 'signal.exe', fit)
+    } finally {
+      layout.forEach(spy => spy.mockRestore())
+    }
+
+    expect(fit).toHaveBeenCalledExactlyOnceWith({ width: 420, height: 334 })
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(fit).toHaveBeenCalledOnce()
   })
 
   it('shows an app without a known name by its file name', () => {

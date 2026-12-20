@@ -5,6 +5,7 @@ import {
   ipcMain,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
+  type Rectangle,
   screen,
   type Screen
 } from 'electron'
@@ -18,8 +19,9 @@ interface ConsentWindow {
   show(): void
   hide(): void
   destroy(): void
+  setBounds(bounds: Partial<Rectangle>): void
   loadURL(url: string): Promise<void>
-  once(event: 'blur' | 'closed' | 'ready-to-show', listener: () => void): unknown
+  once(event: 'blur' | 'closed', listener: () => void): unknown
 }
 
 export interface ConsentDependencies {
@@ -36,17 +38,19 @@ export type AppshotConfirm = (
   signal: AbortSignal
 ) => Promise<AppshotDecision>
 
-// The renderer's card sits in transparent padding (room for its own shadow), Quick Entry style.
-const WIDTH = 420
-const HEIGHT = 264
+// The window's largest size; the renderer's card is fitted inside it before the first show.
+const MAX_WIDTH = 420
+const MAX_HEIGHT = 264
 const TIMEOUT_MS = 30_000
 /** Allow once / Always allow ignore clicks and Enter this long after the show, as browser permission prompts do. */
 export const APPSHOT_ARM_MS = 500
 
 const PROMPT_CHANNEL = 'hermes:screenshot:prompt'
 const DECIDE_CHANNEL = 'hermes:screenshot:decide'
+const FIT_CHANNEL = 'hermes:screenshot:fit'
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
 /**
  * The sensitive-app question in its own frameless window, anchored over the target. Only that
@@ -68,15 +72,19 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
 
     const dip = displays.screenToDipRect(null, target.bounds)
     const area = displays.getDisplayMatching(dip).workArea
-    const width = Math.min(WIDTH, area.width)
-    const height = Math.min(HEIGHT, area.height)
+    const maxWidth = Math.min(MAX_WIDTH, area.width)
+    const maxHeight = Math.min(MAX_HEIGHT, area.height)
 
     // Centered over the target, a little below its top edge, always on the work area.
-    const window = new Window({
+    const place = (width: number, height: number) => ({
       width,
       height,
       x: Math.round(clamp(dip.x + (dip.width - width) / 2, area.x, area.x + area.width - width)),
-      y: Math.round(clamp(dip.y + 32, area.y, area.y + area.height - height)),
+      y: Math.round(clamp(dip.y + 32, area.y, area.y + area.height - height))
+    })
+
+    const window = new Window({
+      ...place(maxWidth, maxHeight),
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
@@ -98,6 +106,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
 
     return new Promise<AppshotDecision>(resolve => {
       let answered = false
+      let shown = false
       let armed = false
       let armTimer: ReturnType<typeof setTimeout> | undefined
       const cancel = () => finish('cancel')
@@ -116,6 +125,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         clearTimeout(armTimer)
         signal.removeEventListener('abort', cancel)
         ipc.removeListener(DECIDE_CHANNEL, decide)
+        ipc.removeListener(FIT_CHANNEL, fit)
         ipc.removeHandler(PROMPT_CHANNEL)
 
         if (!window.isDestroyed()) {
@@ -145,8 +155,34 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         finish(window.isFocused() ? choice : 'cancel')
       }
 
+      // The renderer's card size: fit the window to it (no transparent padding over the target)
+      // and show it. Only once, before the first show.
+      function fit(event: IpcMainEvent, size: unknown) {
+        if (!fromPrompt(event) || shown) {
+          return
+        }
+
+        const { width, height } = (size && typeof size === 'object' ? size : {}) as Record<string, unknown>
+
+        if (!positive(width) || !positive(height)) {
+          return cancel()
+        }
+
+        window.setBounds(place(Math.min(Math.ceil(width), maxWidth), Math.min(Math.ceil(height), maxHeight)))
+        show()
+      }
+
+      function show() {
+        shown = true
+        window.show()
+        armTimer = setTimeout(() => {
+          armed = true
+        }, APPSHOT_ARM_MS)
+      }
+
       ipc.handle(PROMPT_CHANNEL, event => (fromPrompt(event) ? prompt : null))
       ipc.on(DECIDE_CHANNEL, decide)
+      ipc.on(FIT_CHANNEL, fit)
       signal.addEventListener('abort', cancel, { once: true })
       contents.on('will-navigate', event => {
         event.preventDefault()
@@ -160,14 +196,6 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       })
       window.once('blur', cancel)
       window.once('closed', cancel)
-      window.once('ready-to-show', () => {
-        if (!answered) {
-          window.show()
-          armTimer = setTimeout(() => {
-            armed = true
-          }, APPSHOT_ARM_MS)
-        }
-      })
       void window.loadURL(url.href).catch(cancel)
     })
   }
