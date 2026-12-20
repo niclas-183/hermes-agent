@@ -33,7 +33,7 @@ export function AttachmentList({
 }) {
   return (
     <div
-      className="flex max-w-full flex-shrink-0 flex-wrap gap-1.5 px-1 pt-1 overflow-hidden"
+      className="flex max-w-full flex-shrink-0 flex-wrap items-end gap-1.5 px-1 pt-1 overflow-hidden"
       data-slot="composer-attachments"
     >
       {groupComposerAttachments(attachments).map(item =>
