@@ -1749,30 +1749,29 @@ export const deOverrides = {
         'Diese Desktop-Session unterstützt keine globalen Modifikator-Taps. Linux erfordert X11; Wayland wird nicht unterstützt.'
     },
     screenshot: {
-      enabledTitle: 'Screenshot-Kurzbefehl',
+      enabledTitle: 'Appshot-Kurzbefehl',
       enabledDesc:
         'Drücken Sie in einer beliebigen App beide Befehlstasten gleichzeitig, um deren vorderstes Fenster aufzunehmen und an Ihren aktuellen Hermes-Entwurf anzuhängen. Es wird nie automatisch gesendet. Standardmäßig aus; gilt nur für diesen Mac. Fensterinhalte können vertraulich sein – prüfen Sie den Anhang vor dem Senden.',
       enabledDescWindows:
-        'Drücken Sie in einer beliebigen App beide Alt-Tasten gleichzeitig (oder beide Strg-Tasten, siehe unten), um deren vorderstes Fenster aufzunehmen und an Ihren aktuellen Hermes-Entwurf anzuhängen. Es wird nie automatisch gesendet. Standardmäßig aus; gilt nur für diesen PC. Fensterinhalte können vertraulich sein – prüfen Sie den Anhang vor dem Senden. Der Kurzbefehl erkennt keine Tasten, solange eine als Administrator ausgeführte App im Vordergrund ist.',
+        'Gilt nur für diesen PC. Solange eine als Administrator ausgeführte App im Vordergrund ist, erkennt der Kurzbefehl keine Tasten.',
       chordTitle: 'Tasten für den Kurzbefehl',
       chordDesc:
         'Welches Tastenpaar Sie gleichzeitig drücken. Wählen Sie Strg, wenn beide Alt-Tasten in Ihren Apps Menüs öffnen.',
       chordAlt: 'Beide Alt-Tasten',
       chordCtrl: 'Beide Strg-Tasten',
-      statusTitle: 'Status des Screenshot-Kurzbefehls',
-      checking: 'Screenshot-Kurzbefehl wird geprüft…',
-      disabled: 'Der Screenshot-Kurzbefehl ist aus.',
+      statusTitle: 'Status des Appshot-Kurzbefehls',
+      checking: 'Appshot-Kurzbefehl wird geprüft…',
+      disabled: 'Der Appshot-Kurzbefehl ist aus.',
       starting: 'Der Kurzbefehl-Listener wird gestartet. Er ist noch nicht bereit.',
-      ready:
-        'Der Kurzbefehl ist bereit. Screenshots werden an Ihren aktuellen Entwurf angehängt, ohne gesendet zu werden.',
+      ready: 'Der Kurzbefehl ist bereit. Appshots werden an einen Entwurf angehängt, ohne gesendet zu werden.',
       inputPermission:
         'Mit der Berechtigung „Eingabeüberwachung“ kann Hermes beide Befehlstasten erkennen, während eine andere App aktiv ist. Erlauben Sie Hermes unter Systemeinstellungen → Datenschutz & Sicherheit → Eingabeüberwachung, kehren Sie dann hierher zurück und versuchen Sie es erneut.',
       screenPermission:
         'Mit der Berechtigung „Bildschirmaufnahme“ kann Hermes das vorderste App-Fenster aufnehmen, wenn Sie diesen Kurzbefehl verwenden. Erlauben Sie Hermes unter Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme, kehren Sie dann hierher zurück und versuchen Sie es erneut. Starten Sie Hermes neu, wenn macOS dazu auffordert.',
       openSettings: 'Systemeinstellungen öffnen',
       retry: 'Erneut versuchen',
-      unavailable: 'Der Screenshot-Kurzbefehl ist nicht verfügbar. Versuchen Sie es erneut oder schalten Sie ihn aus.',
-      errorTitle: 'Fehler beim Screenshot-Kurzbefehl',
+      unavailable: 'Der Appshot-Kurzbefehl ist nicht verfügbar. Versuchen Sie es erneut oder schalten Sie ihn aus.',
+      errorTitle: 'Fehler beim Appshot-Kurzbefehl',
       loadFailed:
         'Der Status des Kurzbefehls konnte nicht gelesen werden. Versuchen Sie es erneut, um die aktuelle Einstellung zu prüfen.',
       saveFailed:

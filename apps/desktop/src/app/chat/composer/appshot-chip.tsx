@@ -129,17 +129,18 @@ function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): 
   return names ? c.includesTip(names) : undefined
 }
 
-/** The wide chip's second line: "Window text · 12,150 characters · 3 links", "App info", or "Screenshot only". */
-function wideSummary(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, locale: string): string {
+/** The wide chip's second line, most important first: "Window text", "12,150 characters", "3 links";
+ *  "App info"; or "Screenshot only". */
+function wideSummary(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, locale: string): string[] {
   if (!hasAppshotParts(parts)) {
-    return c.image
+    return [c.image]
   }
 
   const format = new Intl.NumberFormat(locale).format
   const read = parts.text ? [copy.windowText, copy.characters(parts.text.length, format(parts.text.length))] : [c.appInfo]
   const links = parts.links ? [c.linkCount(parts.links.length, format(parts.links.length))] : []
 
-  return [...read, ...links].join(' · ')
+  return [...read, ...links]
 }
 
 /** The flat chip's one badge: "Text · URL", "Info" for a window title alone, none for the picture alone. */
@@ -268,7 +269,8 @@ function AppshotHint({ triggerRef }: { triggerRef: RefObject<HTMLButtonElement |
 
 function ChipThumb({ extras, model, variant }: { extras: boolean; model: AppshotModel; variant: ChipVariant }) {
   return (
-    <span className="relative shrink-0">
+    // The capture motion hides this whole slot while its card flies in (appshot-motion.ts).
+    <span className="relative shrink-0" data-slot="appshot-thumb">
       <PillThumb alt="" box={THUMB_BOX[variant]} icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
       {/* Bottom corner: the chip's remove sits at its top end. The name and the tooltip say what it means. */}
       {extras && (
@@ -323,8 +325,20 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
     <span className="min-w-0">
       <span className="flex min-w-0 flex-col">
         <span className="block truncate text-xs leading-4 font-semibold text-foreground/90">{name}</span>
-        <span className="block truncate text-xs leading-4 text-muted-foreground">
-          {wideSummary(copy, c, model.parts, locale)}
+        {/* One line high: a segment that no longer fits wraps out of sight, so a narrow chip drops
+            "· 3 links" whole, then the count, instead of cutting a word. The name and tooltip keep all. */}
+        <span className="flex h-4 flex-wrap overflow-hidden text-xs leading-4 text-muted-foreground">
+          {wideSummary(copy, c, model.parts, locale).map((segment, index) =>
+            index ? (
+              <span className="whitespace-pre" key={segment}>
+                {` · ${segment}`}
+              </span>
+            ) : (
+              <span className="min-w-0 truncate" key={segment}>
+                {segment}
+              </span>
+            )
+          )}
         </span>
       </span>
     </span>

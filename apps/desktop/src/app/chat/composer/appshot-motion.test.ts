@@ -16,9 +16,9 @@ let animations: FakeAnimation[] = []
 let frames: FrameRequestCallback[] = []
 let reducedMotion = false
 
-/** The composer's row with appshot `ID`'s chip, its thumbnail laid out with a loaded image. */
+/** The composer's row with appshot `ID`'s chip, its thumbnail laid out with a loaded image and its "+" badge. */
 function stageChip(): HTMLElement {
-  document.body.innerHTML = `<div data-slot="composer-attachments"><div data-appshot-id="${ID}"><button><span data-slot="attachment-thumb"><img alt="" src="data:image/png;base64,AA=="></span></button></div></div>`
+  document.body.innerHTML = `<div data-slot="composer-attachments"><div data-appshot-id="${ID}"><button><span data-slot="appshot-thumb"><span data-slot="attachment-thumb"><img alt="" src="data:image/png;base64,AA=="></span><span data-slot="appshot-extras"></span></span></button></div></div>`
   const thumb = document.querySelector<HTMLElement>('[data-slot="attachment-thumb"]')!
   const image = thumb.querySelector('img')!
   thumb.getBoundingClientRect = () => new DOMRect(40, 600, 52, 32)
@@ -68,6 +68,19 @@ describe('appshot capture motion', () => {
 
     animations.forEach(animation => animation.onfinish?.())
     expect(overlays()).toEqual([])
+  })
+
+  it('hides the "+" badge together with the thumbnail while the card flies in', () => {
+    stageChip()
+    animateAppshot(ID)
+    runFrames()
+
+    const badge = document.querySelector('[data-slot="appshot-extras"]')!
+    const thumb = document.querySelector('[data-slot="attachment-thumb"]')!
+    const hidden = animations.filter(({ target }) => target.contains(badge) && target.contains(thumb))
+
+    expect(hidden).toHaveLength(1)
+    expect(hidden[0].target.closest('[data-appshot-id]')).not.toBeNull()
   })
 
   it('cleans up as well when its animations are cancelled', () => {

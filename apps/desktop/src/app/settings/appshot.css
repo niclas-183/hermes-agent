@@ -16,7 +16,11 @@
     animation: appshot-flash 4.2s infinite;
   }
 
+  /* The press tints an outline laid over the key's border, so the resting frames can name their
+     colour (transparent: the Kbd's own border shows) without restating the Kbd's token. */
   [data-appshot-demo='playing'] [data-demo-key] {
+    outline: 1px solid transparent;
+    outline-offset: -1px;
     animation: appshot-key 4.2s infinite;
   }
 
@@ -45,18 +49,21 @@
   }
 }
 
+/* Every keyframe names every animated property: one left out is interpolated from the 0% and 100%
+   frames, which tinted the keys for most of the loop instead of only during the press. */
 @keyframes appshot-key {
   0%,
   14%,
   30%,
   100% {
     transform: none;
+    outline-color: transparent;
   }
 
   18%,
   26% {
     transform: translateY(0.25rem);
-    border-color: var(--color-primary);
+    outline-color: var(--color-primary);
   }
 }
 

@@ -151,11 +151,11 @@ describe('Keyboard Shortcuts search and the folded disclosures', () => {
     expect(detailsWithSummary(container, 'Advanced')?.open).toBe(true)
     expect(screen.getByText('Tap to summon HUD')).toBeTruthy()
     // The screenshot toggle's copy does not mention modifiers.
-    expect(screen.queryByRole('switch', { name: 'Screenshot shortcut' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Appshot shortcut' })).toBeNull()
 
     fireEvent.change(field, { target: { value: 'screenshot' } })
 
-    expect(screen.getAllByText('Screenshot shortcut').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Appshot shortcut').length).toBeGreaterThan(0)
   })
 
   it('folds the lists back closed when the query is cleared', () => {

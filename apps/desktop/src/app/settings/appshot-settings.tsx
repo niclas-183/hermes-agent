@@ -33,9 +33,9 @@ import { SettingsAddRow, SettingsCard, SettingsDisclosure, SettingsEmptyRow, Set
 
 const CAPTION =
   'text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)'
-// Long localized option labels wrap inside their segment instead of overflowing a narrow pane.
-const WRAPPING_SEGMENTS =
-  'w-full [&_button]:min-h-7 [&_button]:min-w-0 [&_button]:whitespace-normal [&_button]:wrap-anywhere'
+// Long localized option labels wrap between words inside their segment instead of overflowing a
+// narrow pane; each segment keeps its longest word's width, so no label breaks mid-word.
+const WRAPPING_SEGMENTS = 'w-full [&_button]:min-h-7 [&_button]:whitespace-normal'
 
 type Level = AppshotOptions['level']
 type Part = 'image' | 'info' | 'text' | 'links'
@@ -195,7 +195,7 @@ export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
       <AppshotDemo keyLabel={keyLabel} level={level} />
       <div className="min-w-0 flex-1 basis-64 space-y-3">
         <p className="text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
-          {c.explainerTitle}
+          {status.appshots ? c.explainerTitle : c.explainerTitleMac}
         </p>
         <p className={CAPTION}>{c.explainerLead(keyLabel)}</p>
         <PartList

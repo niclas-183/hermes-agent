@@ -1753,28 +1753,28 @@ export const esOverrides = {
         'Esta sesión de escritorio no admite pulsaciones globales de teclas modificadoras. Linux requiere X11; Wayland no es compatible.'
     },
     screenshot: {
-      enabledTitle: 'Atajo de captura de pantalla',
+      enabledTitle: 'Atajo de Appshot',
       enabledDesc:
         'Pulsa las dos teclas Comando a la vez desde cualquier app para capturar su ventana frontal y adjuntarla a tu borrador actual de Hermes. Nunca se envía automáticamente. Desactivado por defecto; se aplica solo a este Mac. El contenido de la ventana puede ser confidencial: revisa el adjunto antes de enviarlo.',
       enabledDescWindows:
-        'Pulsa las dos teclas Alt a la vez (o las dos teclas Ctrl, ver abajo) desde cualquier app para capturar su ventana frontal y adjuntarla a tu borrador actual de Hermes. Nunca se envía automáticamente. Desactivado por defecto; se aplica solo a este PC. El contenido de la ventana puede ser confidencial: revisa el adjunto antes de enviarlo. El atajo no detecta teclas mientras una app ejecutada como administrador está en primer plano.',
+        'Se aplica solo a este PC. Mientras una app ejecutada como administrador está en primer plano, el atajo no detecta teclas.',
       chordTitle: 'Teclas del atajo',
       chordDesc: 'Qué par de teclas pulsar a la vez. Elige Ctrl si las dos teclas Alt abren menús en tus apps.',
       chordAlt: 'Las dos teclas Alt',
       chordCtrl: 'Las dos teclas Ctrl',
-      statusTitle: 'Estado del atajo de captura',
-      checking: 'Comprobando el atajo de captura…',
-      disabled: 'El atajo de captura está desactivado.',
+      statusTitle: 'Estado del atajo de Appshot',
+      checking: 'Comprobando el atajo de Appshot…',
+      disabled: 'El atajo de Appshot está desactivado.',
       starting: 'Iniciando la escucha del atajo. Todavía no está listo.',
-      ready: 'El atajo está listo. Las capturas se adjuntan a tu borrador actual sin enviarse.',
+      ready: 'El atajo está listo. Los Appshots se adjuntan a un borrador sin enviarse.',
       inputPermission:
         'El permiso de Monitorización de entrada permite a Hermes detectar las dos teclas Comando mientras otra app está activa. Permite Hermes en Ajustes del Sistema → Privacidad y seguridad → Monitorización de entrada, vuelve aquí y reinténtalo.',
       screenPermission:
         'El permiso de Grabación de pantalla permite a Hermes capturar la ventana frontal cuando usas este atajo. Permite Hermes en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla, vuelve aquí y reinténtalo. Reinicia Hermes si macOS te lo pide.',
       openSettings: 'Abrir Ajustes del Sistema',
       retry: 'Reintentar',
-      unavailable: 'El atajo de captura no está disponible. Reinténtalo o desactívalo.',
-      errorTitle: 'Error del atajo de captura',
+      unavailable: 'El atajo de Appshot no está disponible. Reinténtalo o desactívalo.',
+      errorTitle: 'Error del atajo de Appshot',
       loadFailed: 'No se pudo leer el estado del atajo. Reinténtalo para comprobar su ajuste actual.',
       saveFailed: 'No se pudo confirmar el cambio del atajo. Reinténtalo para comprobar su ajuste actual.',
       permissionFailed:

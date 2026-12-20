@@ -17,7 +17,8 @@ interface ConsentProps {
 
 /** The sensitive-app question, a Quick Entry-style card on the transparent window main anchors over
  *  the target. Cancel takes focus so Enter never captures by accident; Esc, a click outside and the
- *  timeout cancel in main. */
+ *  timeout cancel in main. It wears Quick Entry's elevated surface and secondary stroke: it floats over
+ *  another app's window, often a dark one, where the faint overlay stroke disappears. */
 export function AppshotConsent({ prompt, decide }: ConsentProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
@@ -28,7 +29,7 @@ export function AppshotConsent({ prompt, decide }: ConsentProps) {
       <section
         aria-describedby="appshot-consent-scope"
         aria-labelledby="appshot-consent-title"
-        className="flex max-h-full w-full flex-col gap-3 overflow-auto rounded-xl border border-(--stroke-nous) bg-(--ui-chat-bubble-background) p-4 text-foreground shadow-nous"
+        className="flex max-h-full w-full flex-col gap-3 overflow-auto rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) p-4 text-foreground shadow-nous"
         role="alertdialog"
       >
         <h2

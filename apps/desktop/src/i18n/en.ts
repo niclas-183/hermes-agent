@@ -1329,28 +1329,28 @@ export const en: Translations = {
         'This desktop session does not support global modifier taps. Linux requires X11; Wayland is not supported.'
     },
     screenshot: {
-      enabledTitle: 'Screenshot shortcut',
+      enabledTitle: 'Appshot shortcut',
       enabledDesc:
         'Press both Command keys together from any app to capture its frontmost window and attach it to your current Hermes draft. Never sends automatically. Off by default; applies only to this Mac. Window contents may be sensitive — review the attachment before sending.',
       enabledDescWindows:
-        'Press both Alt keys together (or both Ctrl keys, see below) from any app to capture its frontmost window and attach it to your current Hermes draft. Never sends automatically. Off by default; applies only to this PC. Window contents may be sensitive — review the attachment before sending. The shortcut cannot see keys while an app running as administrator is focused.',
+        "Applies only to this PC. The shortcut can't see your keys while an app running as administrator is in front.",
       chordTitle: 'Shortcut keys',
       chordDesc: 'Which pair of keys to press together. Choose Ctrl if both Alt keys open menus in your apps.',
       chordAlt: 'Both Alt keys',
       chordCtrl: 'Both Ctrl keys',
-      statusTitle: 'Screenshot shortcut status',
-      checking: 'Checking screenshot shortcut…',
-      disabled: 'Screenshot shortcut is off.',
+      statusTitle: 'Appshot shortcut status',
+      checking: 'Checking the appshot shortcut…',
+      disabled: 'Appshot shortcut is off.',
       starting: 'Starting the shortcut listener. It is not ready yet.',
-      ready: 'Shortcut is ready. Screenshots attach to your current draft without sending.',
+      ready: 'Shortcut is ready. Appshots attach to a draft without sending.',
       inputPermission:
         'Input Monitoring permission lets Hermes detect both Command keys while another app is active. Allow Hermes in System Settings → Privacy & Security → Input Monitoring, then return here and retry.',
       screenPermission:
         'Screen Recording permission lets Hermes capture the frontmost app window when you use this shortcut. Allow Hermes in System Settings → Privacy & Security → Screen Recording, then return here and retry. Restart Hermes if macOS asks.',
       openSettings: 'Open System Settings',
       retry: 'Retry',
-      unavailable: 'The screenshot shortcut is unavailable. Retry, or turn it off.',
-      errorTitle: 'Screenshot shortcut error',
+      unavailable: 'The appshot shortcut is unavailable. Retry, or turn it off.',
+      errorTitle: 'Appshot shortcut error',
       loadFailed: 'Could not read the shortcut status. Retry to check its current setting.',
       saveFailed: 'Could not confirm the shortcut change. Retry to check its current setting.',
       permissionFailed: 'Could not open System Settings. Open Privacy & Security manually, then retry.',

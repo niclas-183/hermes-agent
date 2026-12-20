@@ -1758,29 +1758,29 @@ export const frOverrides = {
         'Cette session de bureau ne prend pas en charge les appuis globaux sur les touches de modification. Linux nécessite X11 ; Wayland n’est pas pris en charge.'
     },
     screenshot: {
-      enabledTitle: "Raccourci de capture d'écran",
+      enabledTitle: 'Raccourci Appshot',
       enabledDesc:
         "Appuyez simultanément sur les deux touches Commande depuis n'importe quelle application pour capturer sa fenêtre au premier plan et la joindre au brouillon Hermes actuel. Rien n'est envoyé automatiquement. Désactivé par défaut et limité à ce Mac. Le contenu peut être sensible : vérifiez la pièce jointe avant l'envoi.",
       enabledDescWindows:
-        "Appuyez simultanément sur les deux touches Alt (ou les deux touches Ctrl, voir ci-dessous) depuis n'importe quelle application pour capturer sa fenêtre au premier plan et la joindre au brouillon Hermes actuel. Rien n'est envoyé automatiquement. Désactivé par défaut et limité à ce PC. Le contenu peut être sensible : vérifiez la pièce jointe avant l'envoi. Le raccourci ne détecte aucune touche tant qu'une application exécutée en tant qu'administrateur est au premier plan.",
+        "Limité à ce PC. Le raccourci ne détecte aucune touche tant qu'une application exécutée en tant qu'administrateur est au premier plan.",
       chordTitle: 'Touches du raccourci',
       chordDesc:
         'La paire de touches à presser simultanément. Choisissez Ctrl si les deux touches Alt ouvrent des menus dans vos applications.',
       chordAlt: 'Les deux touches Alt',
       chordCtrl: 'Les deux touches Ctrl',
-      statusTitle: "État du raccourci de capture d'écran",
-      checking: "Vérification du raccourci de capture d'écran…",
-      disabled: "Le raccourci de capture d'écran est désactivé.",
+      statusTitle: 'État du raccourci Appshot',
+      checking: 'Vérification du raccourci Appshot…',
+      disabled: 'Le raccourci Appshot est désactivé.',
       starting: "Démarrage de l'écouteur du raccourci ; il n'est pas encore prêt.",
-      ready: "Le raccourci est prêt. Les captures d'écran sont jointes au brouillon actuel sans être envoyées.",
+      ready: 'Le raccourci est prêt. Les Appshots sont joints à un brouillon sans être envoyés.',
       inputPermission:
         "L'autorisation Surveillance de l'entrée permet à Hermes de détecter les deux touches Commande lorsqu'une autre application est active. Autorisez Hermes dans Réglages Système → Confidentialité et sécurité → Surveillance de l'entrée, puis réessayez.",
       screenPermission:
         "L'autorisation Enregistrement de l'écran permet à Hermes de capturer la fenêtre au premier plan. Autorisez Hermes dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran, puis réessayez. Redémarrez Hermes si macOS le demande.",
       openSettings: 'Ouvrir les Réglages Système',
       retry: 'Réessayer',
-      unavailable: "Le raccourci de capture d'écran est indisponible. Réessayez ou désactivez-le.",
-      errorTitle: "Erreur du raccourci de capture d'écran",
+      unavailable: 'Le raccourci Appshot est indisponible. Réessayez ou désactivez-le.',
+      errorTitle: 'Erreur du raccourci Appshot',
       loadFailed: "Impossible de lire l'état du raccourci. Réessayez pour vérifier son réglage actuel.",
       saveFailed: 'Impossible de confirmer la modification du raccourci. Réessayez pour vérifier son réglage actuel.',
       permissionFailed:

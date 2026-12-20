@@ -423,19 +423,22 @@ const pictureOnly: ComposerAttachment = { ...image, appshot: { id: ID, part: 'im
 
 const extrasMark = (root: ParentNode) => root.querySelector('[data-slot="appshot-extras"]')
 
+// The wide chip's second line as it reads, from its first segment (each segment is its own span).
+const summaryLine = (first: HTMLElement) => first.parentElement?.textContent
+
 describe('appshot chip layouts', () => {
   it('is wide by default: its label over what it carries, counted in the reader’s locale', async () => {
     await renderComposer(appshot({ ...read, links }))
     expect(within(chip()).getByText('Helium · youtube.com')).toBeDefined()
-    expect(within(chip()).getByText('Window text · 12,400 characters · 3 links')).toBeDefined()
+    expect(summaryLine(within(chip()).getByText('Window text'))).toBe('Window text · 12,400 characters · 3 links')
     cleanup()
 
     await renderComposer(appshot({ ...read, links: links.slice(0, 1) }), 'de')
-    expect(screen.getByText('Fenstertext · 12.400 Zeichen · 1 Link')).toBeDefined()
+    expect(summaryLine(screen.getByText('Fenstertext'))).toBe('Fenstertext · 12.400 Zeichen · 1 Link')
     cleanup()
 
     await renderComposer(appshot({ ...read, links: links.slice(0, 2) }), 'ru')
-    expect(screen.getByText(/ · 2 ссылки$/)).toBeDefined()
+    expect(screen.getByText(/· 2 ссылки$/)).toBeDefined()
     cleanup()
 
     await renderComposer(appshot({ ...read, text: '', infoOnly: true }))

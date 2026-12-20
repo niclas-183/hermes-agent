@@ -57,7 +57,7 @@ payload. See [BUILDING.md](BUILDING.md) for package and release contracts.
 
 ## Screenshot shortcut (macOS)
 
-Enable **Settings → Keyboard Shortcuts → Screenshot shortcut**, then press the
+Enable **Settings → Keyboard Shortcuts → Appshot shortcut**, then press the
 left and right Command keys together in any app. Hermes captures that app's
 frontmost window and attaches the image to the last-active Hermes composer,
 including split-pane chats. It does not send the draft or capture the whole

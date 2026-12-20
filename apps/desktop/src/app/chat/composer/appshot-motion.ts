@@ -24,13 +24,24 @@ const FLASH_CLASS = 'pointer-events-none fixed inset-0 z-50 bg-background dark:b
 const CARD_CLASS =
   'pointer-events-none fixed top-0 left-0 z-50 origin-top-left rounded-lg border border-(--stroke-nous) object-cover shadow-nous'
 
-function chipThumb(id: string): { chip: HTMLElement; thumb: HTMLElement; image: HTMLImageElement } | null {
+interface ChipThumb {
+  chip: HTMLElement
+  /** The thumbnail with its "+" badge: hidden together, so the badge never floats alone during the fly. */
+  cover: HTMLElement
+  thumb: HTMLElement
+  image: HTMLImageElement
+}
+
+function chipThumb(id: string): ChipThumb | null {
   const chip = document.querySelector<HTMLElement>(`[data-slot="composer-attachments"] [data-appshot-id="${id}"]`)
+  const cover = chip?.querySelector<HTMLElement>('[data-slot="appshot-thumb"]')
   // The thumbnail of whichever layout is on screen: the wide and flat chips put it in different rects.
-  const thumb = chip?.querySelector<HTMLElement>('[data-slot="attachment-thumb"]')
+  const thumb = cover?.querySelector<HTMLElement>('[data-slot="attachment-thumb"]')
   const image = thumb?.querySelector('img')
 
-  return chip && thumb && image?.naturalWidth && thumb.getBoundingClientRect().width ? { chip, thumb, image } : null
+  return chip && cover && thumb && image?.naturalWidth && thumb.getBoundingClientRect().width
+    ? { chip, cover, thumb, image }
+    : null
 }
 
 function flash(ease: string) {
@@ -47,7 +58,7 @@ function flash(ease: string) {
   animation.onfinish = animation.oncancel = () => veil.remove()
 }
 
-function flyCard(thumb: HTMLElement, image: HTMLImageElement, ease: string) {
+function flyCard({ cover, image, thumb }: ChipThumb, ease: string) {
   const rect = thumb.getBoundingClientRect()
   const ratio = image.naturalHeight / image.naturalWidth
   // About 63% of the window wide, never taller than 60% of it, centred, its bottom on the chip's.
@@ -66,15 +77,16 @@ function flyCard(thumb: HTMLElement, image: HTMLImageElement, ease: string) {
     [
       { opacity: 0, transform: from },
       { opacity: 0, offset: CARD_IN, transform: from },
-      { opacity: 1, offset: CARD_IN + 0.06, transform: from, filter: 'brightness(1.35)' },
-      { opacity: 1, offset: CARD_HOLD, transform: from, filter: 'brightness(1.3)', easing: ease },
+      // A light tint that fades as the card lands: stronger washes a light-theme window out.
+      { opacity: 1, offset: CARD_IN + 0.06, transform: from, filter: 'brightness(1.15)' },
+      { opacity: 1, offset: CARD_HOLD, transform: from, filter: 'brightness(1.12)', easing: ease },
       { opacity: 1, transform: to, filter: 'brightness(1)' }
     ],
     TOTAL_MS
   )
 
-  // The thumbnail itself appears as the card lands on it.
-  const hide = thumb.animate([{ opacity: 0 }, { opacity: 0, offset: 0.97 }, { opacity: 1 }], TOTAL_MS)
+  // The thumbnail (and its badge) appears as the card lands on it.
+  const hide = cover.animate([{ opacity: 0 }, { opacity: 0, offset: 0.97 }, { opacity: 1 }], TOTAL_MS)
 
   fly.onfinish = fly.oncancel = () => {
     card.remove()
@@ -110,7 +122,7 @@ export function animateAppshot(id: string) {
     // The redesign's one easing (a quick settle), when its tokens are on the page.
     const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
     flash(ease)
-    flyCard(found.thumb, found.image, ease)
+    flyCard(found, ease)
   }
 
   requestAnimationFrame(play)
