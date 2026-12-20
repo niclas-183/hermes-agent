@@ -31,18 +31,24 @@ export const PILL_DETAIL_CLASS = 'block truncate text-[0.62rem] leading-3.5'
 /** The pill's square: the image itself when one is cached, else the kind's icon, under the upload state. */
 export function PillThumb({
   alt,
+  box = 'size-8',
   icon: Icon,
   image,
   uploadState
 }: {
   alt: string
+  /** Its box and corners, replacing the square (the appshot chip's wide thumbnails). */
+  box?: string
   icon: ComponentType<{ className?: string }>
   image?: string
   uploadState?: ComposerAttachment['uploadState']
 }) {
   return (
     <span
-      className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground"
+      className={cn(
+        'relative grid shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground',
+        box
+      )}
       data-slot="attachment-thumb"
     >
       {image ? (

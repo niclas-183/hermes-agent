@@ -1,4 +1,5 @@
 import { useStore } from '@nanostores/react'
+import { atom } from 'nanostores'
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
@@ -7,10 +8,12 @@ import { appshotCopy } from '@/app/settings/appshot-copy'
 import { useDirectiveImageSource, useSessionFilePath } from '@/components/assistant-ui/directive-content'
 import { useOpenMediaFile } from '@/components/chat/media-attachment'
 import { ImageLightbox } from '@/components/chat/zoomable-image'
+import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DisclosureCaret } from '@/components/ui/disclosure-caret'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tip } from '@/components/ui/tooltip'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { type Translations, useI18n } from '@/i18n'
 import {
@@ -20,18 +23,19 @@ import {
   appshotLabel,
   appshotRedactions,
   type AppshotRefGroup,
-  type AppshotTextPart
+  type AppshotTextPart,
+  hasAppshotParts
 } from '@/lib/appshot'
 import { type AppshotText, parseAppshotText } from '@/lib/appshot-context'
 import { isReadFileErrorResult, readDesktopFileText } from '@/lib/desktop-fs'
-import { ExternalLink, ImageIcon, Plus, X } from '@/lib/icons'
+import { ExternalLink, iconSize, ImageIcon, Plus, X } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
-import { readKey, writeKey } from '@/lib/storage'
 import { cn } from '@/lib/utils'
 import type { ComposerAttachment } from '@/store/composer'
 import { notifyError } from '@/store/notifications'
 import { $portalDensity } from '@/store/portal-density'
 import { requestRoute } from '@/store/recovery-requests'
+import { $retiredTips, $tipsEnabled, $tipShownAt, retireTips } from '@/store/tips'
 
 import { removeAppshotTextPart } from './appshot-actions'
 import { PILL_LABEL_CLASS, pillButtonClass, PillRemoveButton, PillThumb, useAttachmentImageLightbox } from './attachment-pill'
@@ -44,9 +48,19 @@ import { useComposerScope } from './scope'
  * it carries. Clicking it opens the detail: the screenshot (to the lightbox), each
  * part with its size, the window text on demand, and, in the composer, a remove
  * per part. The same chip, read-only, stands for a sent appshot in the transcript.
+ *
+ * Two layouts, picked by the spacing setting (no setting of its own): wide (two
+ * lines at an image chip's height) by default, flat (one line at a file chip's
+ * height) under compact spacing. Both mark extra parts with a "+" on the thumbnail.
  */
 
 type AppshotCopy = Translations['composer']['appshot']
+type ChipCopy = ReturnType<typeof appshotCopy>
+type ChipVariant = 'wide' | 'flat'
+
+// The flat thumbnail stays inside a file chip's one label line; its "+" shrinks with it.
+const THUMB_BOX: Record<ChipVariant, string> = { wide: 'h-8 w-13', flat: 'h-4 w-6 rounded-sm' }
+const EXTRAS_BOX: Record<ChipVariant, string> = { wide: 'size-3.5 [&>svg]:size-2.5', flat: 'size-3 [&>svg]:size-2' }
 
 interface AppshotModel {
   id: string
@@ -88,46 +102,232 @@ interface AppshotChipProps {
   triggerRef: RefObject<HTMLButtonElement | null>
 }
 
-function listParts(copy: AppshotCopy, parts: AppshotIncludedParts, locale: string): string {
-  const names = [
-    parts.text && copy.includesText,
-    parts.url && copy.includesUrl,
-    parts.links && appshotCopy(locale).links,
-    parts.title && copy.includesTitle
-  ].filter((name): name is string => Boolean(name))
-
-  return new Intl.ListFormat(locale, { type: 'conjunction' }).format(names)
-}
+const listFormat = (locale: string, names: Array<string | false | undefined>) =>
+  new Intl.ListFormat(locale, { type: 'conjunction' }).format(names.filter((name): name is string => Boolean(name)))
 
 /** The chip's accessible name: "Appshot from Notepad, includes text and window title". */
-export function appshotChipLabel(copy: AppshotCopy, model: Pick<AppshotModel, 'app' | 'parts'>, locale: string) {
-  const parts = listParts(copy, model.parts, locale)
+function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, app: string, locale: string) {
+  const names = listFormat(locale, [
+    parts.text && copy.includesText,
+    parts.url && copy.includesUrl,
+    parts.links && c.includedParts.links,
+    parts.title && copy.includesTitle
+  ])
 
-  return parts ? copy.chipLabel(model.app, parts) : copy.title(model.app)
+  return names ? copy.chipLabel(app, names) : copy.title(app)
 }
 
-const HINT_KEY = 'hermes.desktop.appshots.hint.dismissed'
+/** The chip's tooltip: "Includes window text, link targets and the address"; none for the picture alone. */
+function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): string | undefined {
+  const names = listFormat(locale, [
+    parts.text && c.includedParts.text,
+    parts.links && c.includedParts.links,
+    parts.url && c.includedParts.url,
+    parts.title && c.includedParts.title
+  ])
 
-function AppshotHint() {
+  return names ? c.includesTip(names) : undefined
+}
+
+/** The wide chip's second line: "Window text · 12,150 characters · 3 links", "App info", or "Screenshot only". */
+function wideSummary(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, locale: string): string {
+  if (!hasAppshotParts(parts)) {
+    return c.image
+  }
+
+  const format = new Intl.NumberFormat(locale).format
+  const read = parts.text ? [copy.windowText, copy.characters(parts.text.length, format(parts.text.length))] : [c.appInfo]
+  const links = parts.links ? [c.linkCount(parts.links.length, format(parts.links.length))] : []
+
+  return [...read, ...links].join(' · ')
+}
+
+/** The flat chip's one badge: "Text · URL", "Info" for a window title alone, none for the picture alone. */
+function flatMarkers(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts): string | undefined {
+  const markers = [parts.text && copy.markerText, parts.url && copy.markerUrl, parts.links && c.links].filter(Boolean)
+
+  return markers.length ? markers.join(' · ') : parts.title ? c.infoBadge : undefined
+}
+
+// ---------------------------------------------------------------------------
+// First-use hint
+// ---------------------------------------------------------------------------
+
+/*
+ * The hint keeps the in-app tips' ledgers (store/tips.ts) without their rotation: it shows
+ * once ($tipShownAt), its dismiss retires it ($retiredTips), the tips switch turns it off,
+ * and Settings' tip reset brings it back. Not a catalog tip, so the rotation never shows it.
+ */
+const HINT_TIP_ID = 'appshot-hint'
+
+// The appshot the hint was first shown beside: it stays with that chip (and only that one) until dismissed.
+const $hintHolder = atom<null | string>(null)
+
+const dismissHint = () => retireTips([HINT_TIP_ID])
+
+function useAppshotHint(id: string, eligible: boolean): boolean {
+  const enabled = useStore($tipsEnabled)
+  const retired = useStore($retiredTips).includes(HINT_TIP_ID)
+  const seen = Object.hasOwn(useStore($tipShownAt), HINT_TIP_ID)
+  const holder = useStore($hintHolder)
+  const open = eligible && enabled && !retired
+
+  useEffect(() => {
+    // Read again, not `seen`: chips mounted in the same commit claim one after another.
+    if (open && id && !Object.hasOwn($tipShownAt.get(), HINT_TIP_ID)) {
+      $hintHolder.set(id)
+      $tipShownAt.set({ ...$tipShownAt.get(), [HINT_TIP_ID]: Date.now() })
+    }
+  }, [open, id, seen])
+
+  return open && holder === id
+}
+
+/**
+ * The hint beside the chip: the house coachmark (the tip bubble's accent popover), never a
+ * dialog. It takes no focus and survives clicks elsewhere; Esc is its own only while focus
+ * is on it or on its chip, so in the composer Esc stays the composer's.
+ */
+function AppshotHint({ triggerRef }: { triggerRef: RefObject<HTMLButtonElement | null> }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const [shown, setShown] = useState(() => !readKey(HINT_KEY))
+  const contentRef = useRef<HTMLDivElement>(null)
+  const holdsFocus = () => Boolean(contentRef.current?.contains(document.activeElement))
+
   const dismiss = () => {
-    writeKey(HINT_KEY, '1')
-    setShown(false)
+    // Its button goes with it: a keyboard user lands back on the chip, not on the page.
+    if (holdsFocus()) {
+      triggerRef.current?.focus()
+    }
+
+    dismissHint()
   }
-  if (!shown) {return null}
+
   return (
-    <Popover onOpenChange={open => { if (!open) {dismiss()} }} open>
+    <Popover
+      onOpenChange={open => {
+        if (!open) {
+          dismiss()
+        }
+      }}
+      open
+    >
       <PopoverAnchor className="pointer-events-none absolute inset-0" />
-      <PopoverContent align="start" aria-label="Appshots" className="max-w-[calc(100vw-2rem)] text-xs" onCloseAutoFocus={event => event.preventDefault()} onOpenAutoFocus={event => event.preventDefault()} side="top">
-        <p>{c.hint}</p>
-        <div className="mt-2 flex flex-wrap justify-between gap-1">
-          <Button onClick={() => { dismiss(); requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`) }} size="sm" variant="ghost">{c.settings}</Button>
-          <Button onClick={dismiss} size="sm" variant="secondary">{c.dismiss}</Button>
+      <PopoverContent
+        align="start"
+        aria-live="polite"
+        className="p-2.5"
+        data-slot="appshot-hint"
+        onCloseAutoFocus={event => event.preventDefault()}
+        onEscapeKeyDown={event => {
+          if (!holdsFocus() && document.activeElement !== triggerRef.current) {
+            event.preventDefault()
+          }
+        }}
+        onFocusOutside={event => event.preventDefault()}
+        onInteractOutside={event => event.preventDefault()}
+        onOpenAutoFocus={event => event.preventDefault()}
+        ref={contentRef}
+        role="status"
+        side="top"
+        variant="accent"
+      >
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height)">
+              {c.hint}
+            </p>
+            <button
+              className="mt-2.5 inline-flex cursor-pointer items-center rounded-md bg-current/15 px-2.5 py-1 text-[length:var(--conversation-caption-font-size)] font-semibold transition-colors hover:bg-current/25"
+              onClick={() => {
+                dismissHint()
+                requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)
+              }}
+              type="button"
+            >
+              {c.settings}
+            </button>
+          </div>
+          <button
+            aria-label={c.dismiss}
+            className="-mr-0.5 -mt-0.5 shrink-0 cursor-pointer rounded-[3px] p-0.5 text-current/70 transition-colors hover:bg-current/15 hover:text-current"
+            onClick={dismiss}
+            type="button"
+          >
+            <X className={iconSize.sm} />
+          </button>
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The chip
+// ---------------------------------------------------------------------------
+
+function ChipThumb({ extras, model, variant }: { extras: boolean; model: AppshotModel; variant: ChipVariant }) {
+  return (
+    <span className="relative shrink-0">
+      <PillThumb alt="" box={THUMB_BOX[variant]} icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
+      {/* Bottom corner: the chip's remove sits at its top end. The name and the tooltip say what it means. */}
+      {extras && (
+        <span
+          aria-hidden
+          className={cn(
+            'absolute -end-1 -bottom-1 grid place-items-center rounded-full border border-background bg-primary text-primary-foreground',
+            EXTRAS_BOX[variant]
+          )}
+          data-slot="appshot-extras"
+        >
+          <Plus />
+        </span>
+      )}
+    </span>
+  )
+}
+
+/*
+ * The text column. The redesign repaints a chip's `> span:last-child > span` as one meta-size
+ * line (portal-composer.css): the flat chip's label takes exactly that, so it matches a file
+ * chip's height; the wide chip nests its two 16px lines one level deeper so they stay 32px,
+ * an image chip's thumbnail.
+ */
+function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVariant }) {
+  const { locale, t } = useI18n()
+  const copy = t.composer.appshot
+  const c = appshotCopy(locale)
+  const { app, detail } = appshotLabel(model.app, model.parts)
+  const name = detail ? `${app} · ${detail}` : app
+
+  if (variant === 'flat') {
+    const markers = flatMarkers(copy, c, model.parts)
+
+    return (
+      <span className="min-w-0">
+        <span className={cn(PILL_LABEL_CLASS, 'flex min-w-0 items-center gap-1.5')}>
+          <span className="min-w-0 truncate font-semibold">{name}</span>
+          {markers && (
+            // Restated: the size's font-size class drops the badge's own `leading-none` in the merge,
+            // and the inherited line would make the chip taller than a file chip.
+            <Badge className="leading-none" size="xs" variant="outline">
+              {markers}
+            </Badge>
+          )}
+        </span>
+      </span>
+    )
+  }
+
+  return (
+    <span className="min-w-0">
+      <span className="flex min-w-0 flex-col">
+        <span className="block truncate text-xs leading-4 font-semibold text-foreground/90">{name}</span>
+        <span className="block truncate text-xs leading-4 text-muted-foreground">
+          {wideSummary(copy, c, model.parts, locale)}
+        </span>
+      </span>
+    </span>
   )
 }
 
@@ -143,50 +343,45 @@ function AppshotChip({
 }: AppshotChipProps) {
   const { locale, t } = useI18n()
   const copy = t.composer.appshot
-  const [open, setOpen] = useState(false)
-  const { app, detail } = appshotLabel(model.app, model.parts)
-  const compact = useStore($portalDensity) === 'compact'
   const c = appshotCopy(locale)
-  const { text, url, links } = model.parts
-  const format = new Intl.NumberFormat(locale).format
-  const markers = [text && copy.markerText, url && copy.markerUrl, links && c.links].filter(Boolean).join(' · ')
-  const description = [text && copy.windowText, text && copy.characters(text.length, format(text.length)),
-    links && `${c.links}: ${format(links.length)}`].filter(Boolean).join(' · ')
-  const extra = Boolean(model.process)
-  const label = appshotChipLabel(copy, model, locale)
+  const [open, setOpen] = useState(false)
+  const [tipOpen, setTipOpen] = useState(false)
+  const variant: ChipVariant = useStore($portalDensity) === 'compact' ? 'flat' : 'wide'
+  const extras = hasAppshotParts(model.parts)
+  const visible = usePaneVisible()
+  const hint = useAppshotHint(model.id, surface === 'composer' && extras && visible)
   const hasUploadError = model.uploadState === 'error'
 
   return (
     <>
-      <div className="group/attachment relative min-w-0 max-w-full shrink-0" data-appshot-id={model.id}>
+      <div
+        className="group/attachment relative min-w-0 max-w-full shrink-0"
+        data-appshot-id={model.id}
+        data-appshot-variant={variant}
+      >
         <Popover onOpenChange={setOpen} open={open}>
-          <PopoverTrigger asChild>
-            <button
-              aria-busy={model.uploadState === 'uploading' || undefined}
-              aria-label={label}
-              className={cn(
-                pillButtonClass(hasUploadError),
-                'w-full max-w-80',
-                surface === 'transcript' && 'rounded-lg border-(--ui-stroke-tertiary) bg-transparent shadow-none'
-              )}
-              data-kind="image"
-              data-slot="composer-attachment"
-              data-upload-error={hasUploadError ? '' : undefined}
-              ref={triggerRef}
-              title={label}
-              type="button"
-            >
-              <span className={cn('relative shrink-0', compact ? '[&>span]:h-4 [&>span]:w-7' : '[&>span]:w-14')}>
-                <PillThumb alt="" icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
-                {extra && <Plus aria-hidden className="absolute -end-1 -bottom-1 size-3.5 rounded-full border border-background bg-primary text-primary-foreground" />}
-              </span>
-              <span className={cn('min-w-0', compact && 'flex items-center gap-2')}>
-                <span className={cn(PILL_LABEL_CLASS, 'min-w-0 font-semibold')}>{app}{detail && ` · ${detail}`}</span>
-                {compact ? extra && <Badge size="xs" variant="outline">{markers || copy.windowTitle}</Badge> :
-                  <span className="block truncate text-xs leading-4 text-muted-foreground">{extra ? description || markers || copy.windowTitle : c.image}</span>}
-              </span>
-            </button>
-          </PopoverTrigger>
+          {/* The hint already says what an appshot carries; the tooltip waits until it is gone. */}
+          <Tip label={includesTip(c, model.parts, locale)} onOpenChange={setTipOpen} open={tipOpen && !hint}>
+            <PopoverTrigger asChild>
+              <button
+                aria-busy={model.uploadState === 'uploading' || undefined}
+                aria-label={appshotChipLabel(copy, c, model.parts, model.app, locale)}
+                className={cn(
+                  pillButtonClass(hasUploadError),
+                  'w-full max-w-80',
+                  surface === 'transcript' && 'rounded-lg border-(--ui-stroke-tertiary) bg-transparent shadow-none'
+                )}
+                data-kind="image"
+                data-slot="composer-attachment"
+                data-upload-error={hasUploadError ? '' : undefined}
+                ref={triggerRef}
+                type="button"
+              >
+                <ChipThumb extras={extras} model={model} variant={variant} />
+                <ChipText model={model} variant={variant} />
+              </button>
+            </PopoverTrigger>
+          </Tip>
           <AppshotDetail
             copy={copy}
             locale={locale}
@@ -201,7 +396,7 @@ function AppshotChip({
             textFallback={textFallback}
           />
         </Popover>
-        {surface === 'composer' && extra && !open && <AppshotHint />}
+        {hint && !open && <AppshotHint triggerRef={triggerRef} />}
         {onRemove && <PillRemoveButton label={copy.removeAppshot(model.app)} onClick={onRemove} />}
       </div>
       {lightbox}

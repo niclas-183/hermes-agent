@@ -4,10 +4,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SETTINGS_ROUTE } from '@/app/routes'
 import { I18nProvider } from '@/i18n/context'
 import type { AppshotText } from '@/lib/appshot-context'
 import { parseAppshotText } from '@/lib/appshot-context'
 import { type ComposerAttachment, createComposerAttachmentScope } from '@/store/composer'
+import { setPortalDensity } from '@/store/portal-density'
+import { $routeRequest } from '@/store/recovery-requests'
+import { resetTips } from '@/store/tips'
 
 import { AppshotRefChip } from './appshot-chip'
 import { AttachmentList } from './attachments'
@@ -46,23 +50,26 @@ const text: ComposerAttachment = {
 
 const notes: ComposerAttachment = { id: 'file:notes.md', kind: 'file', label: 'notes.md', path: 'notes.md' }
 
-function wrap(ui: ReactNode, attachments = createComposerAttachmentScope()) {
+function wrap(ui: ReactNode, attachments = createComposerAttachmentScope(), locale = 'en') {
   return (
-    <I18nProvider configClient={{ getConfig: async () => ({}), saveConfig: async () => ({ ok: true }) }}>
+    <I18nProvider
+      configClient={{ getConfig: async () => ({ display: { language: locale } }), saveConfig: async () => ({ ok: true }) }}
+      initialLocale={locale}
+    >
       <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, attachments }}>{ui}</ComposerScopeProvider>
     </I18nProvider>
   )
 }
 
 /** The composer's list over a live scope, removing through `onRemove` the way the composer does. */
-async function renderComposer(initial: ComposerAttachment[]) {
+async function renderComposer(initial: ComposerAttachment[], locale = 'en') {
   const scope = createComposerAttachmentScope()
   initial.forEach(attachment => scope.add(attachment))
   const onRemove = vi.fn((id: string) => void scope.remove(id))
 
   const List = () => <AttachmentList attachments={useStore(scope.$attachments)} onRemove={onRemove} portal />
 
-  const view = await act(async () => render(wrap(<List />, scope)))
+  const view = await act(async () => render(wrap(<List />, scope, locale)))
 
   return { onRemove, scope, view }
 }
@@ -81,6 +88,8 @@ afterEach(() => {
   cleanup()
   Reflect.deleteProperty(window, 'hermesDesktop')
   vi.restoreAllMocks()
+  setPortalDensity('comfortable')
+  resetTips()
 })
 
 describe('composer appshot chip', () => {
@@ -93,7 +102,6 @@ describe('composer appshot chip', () => {
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
     expect(chip().textContent).toContain('Helium · youtube.com')
     expect(chip().textContent).toContain('12,400 characters')
-    expect(chip().title).toContain('URL')
     expect(screen.queryByText(/window text \(/)).toBeNull()
   })
 
@@ -389,5 +397,173 @@ describe('sent appshot chip', () => {
 
     await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
     expect(within(await openDetail()).getByText('1 secret hidden')).toBeDefined()
+  })
+})
+
+const OTHER = '9e8d7c6b'
+
+const links = [
+  { name: 'Pricing', url: 'https://linear.app/pricing' },
+  { name: 'Docs', url: 'https://linear.app/docs' },
+  { name: 'Blog', url: 'https://linear.app/blog' }
+]
+
+/** One appshot's two attachments, carrying `next` as its window read. */
+function appshot(next: AppshotText, id = ID): ComposerAttachment[] {
+  const textPath = `/home/me/.hermes/composer-pastes/helium_appshot_${id}_1.txt`
+
+  return [
+    { ...image, appshot: { id, part: 'image' }, id: `image:/tmp/appshot_${id}_abcdef.png`, path: `/tmp/appshot_${id}_abcdef.png` },
+    { ...text, appshot: { id, part: 'text', read: next, removed: [], owned: true }, id: `file:${textPath}`, path: textPath }
+  ]
+}
+
+// An appshot whose read parts were all removed: the picture alone, still named for its app.
+const pictureOnly: ComposerAttachment = { ...image, appshot: { id: ID, part: 'image', app: 'Helium' } }
+
+const extrasMark = (root: ParentNode) => root.querySelector('[data-slot="appshot-extras"]')
+
+describe('appshot chip layouts', () => {
+  it('is wide by default: its label over what it carries, counted in the reader’s locale', async () => {
+    await renderComposer(appshot({ ...read, links }))
+    expect(within(chip()).getByText('Helium · youtube.com')).toBeDefined()
+    expect(within(chip()).getByText('Window text · 12,400 characters · 3 links')).toBeDefined()
+    cleanup()
+
+    await renderComposer(appshot({ ...read, links: links.slice(0, 1) }), 'de')
+    expect(screen.getByText('Fenstertext · 12.400 Zeichen · 1 Link')).toBeDefined()
+    cleanup()
+
+    await renderComposer(appshot({ ...read, links: links.slice(0, 2) }), 'ru')
+    expect(screen.getByText(/ · 2 ссылки$/)).toBeDefined()
+    cleanup()
+
+    await renderComposer(appshot({ ...read, text: '', infoOnly: true }))
+    expect(within(chip()).getByText('App info')).toBeDefined()
+  })
+
+  it('goes flat under compact spacing: one line, with one badge naming the parts', async () => {
+    setPortalDensity('compact')
+    await renderComposer([image, text])
+
+    expect(within(chip()).getByText('Helium · youtube.com')).toBeDefined()
+    expect(within(chip()).getByText('Text · URL')).toBeDefined()
+    expect(within(chip()).queryByText(/characters/)).toBeNull()
+  })
+
+  it('marks extra parts with a + on the thumbnail in both layouts, never on the picture alone', async () => {
+    for (const density of ['comfortable', 'compact'] as const) {
+      setPortalDensity(density)
+      await renderComposer([image, text])
+      expect(extrasMark(chip())).not.toBeNull()
+      cleanup()
+
+      await renderComposer([pictureOnly])
+      expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium')
+      expect(extrasMark(chip())).toBeNull()
+      cleanup()
+    }
+
+    setPortalDensity('comfortable')
+    await renderComposer([pictureOnly])
+    expect(within(chip()).getByText('Screenshot only')).toBeDefined()
+  })
+
+  it('names what it includes, and says so in its tooltip instead of a title', async () => {
+    await renderComposer(appshot({ ...read, links }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, link targets, and window title')
+    expect(chip().hasAttribute('title')).toBe(false)
+
+    // jsdom has no focus ring: model the one Chromium paints for Tab.
+    const trigger = chip()
+    const matches = trigger.matches.bind(trigger)
+    Object.defineProperty(trigger, 'matches', {
+      configurable: true,
+      value: (selector: string) => selector === ':focus-visible' || matches(selector)
+    })
+    fireEvent.keyDown(trigger.ownerDocument, { key: 'Tab' })
+    act(() => trigger.focus())
+
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'Includes window text, link targets, the address, and the window title'
+    )
+  })
+})
+
+describe('appshot first-use hint', () => {
+  const hint = () => screen.queryByRole('status')
+
+  it('shows beside a composer chip that carries more than the picture, without taking focus, until dismissed for good', async () => {
+    await renderComposer([image, text])
+    const shown = hint()!
+
+    expect(shown.textContent).toContain(
+      'An appshot includes more than the picture: window text, app, title and links. Click the appshot to see or remove them.'
+    )
+    expect(shown.contains(shown.ownerDocument.activeElement)).toBe(false)
+
+    fireEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }))
+    expect(hint()).toBeNull()
+    cleanup()
+
+    await renderComposer(appshot(read, OTHER))
+    expect(hint()).toBeNull()
+  })
+
+  it('shows once: one chip of several, and no later appshot after it was seen', async () => {
+    await renderComposer([...appshot(read), ...appshot(read, OTHER)])
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    cleanup()
+
+    await renderComposer(appshot(read, OTHER))
+    expect(hint()).toBeNull()
+  })
+
+  it('never shows for the picture alone or for a sent appshot', async () => {
+    await renderComposer([pictureOnly])
+    expect(hint()).toBeNull()
+    cleanup()
+
+    const { formatAppshotText } = await import('@/lib/appshot-context')
+    const readFileText = vi.fn(async () => ({ path: OLD_PATH, text: formatAppshotText(read) }))
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { readFileDataUrl: vi.fn(async () => THUMB), readFileText }
+    })
+    const group = { id: OTHER, imageRef: '', imageSource: '/tmp/x.png', slug: 'helium', textPath: OLD_PATH, textRef: '' }
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={group} />))
+    })
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
+    expect(hint()).toBeNull()
+  })
+
+  it('opens Appshot settings from its button and is gone for good', async () => {
+    await renderComposer([image, text])
+    fireEvent.click(within(hint()!).getByRole('button', { name: 'Appshot settings' }))
+
+    expect($routeRequest.get()?.path).toBe(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)
+    expect(hint()).toBeNull()
+  })
+
+  it('steps aside while the detail is open; Esc dismisses it from its chip but stays the composer’s elsewhere', async () => {
+    await renderComposer([image, text])
+    const dialog = await openDetail()
+    expect(hint()).toBeNull()
+
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(hint()).not.toBeNull()
+
+    act(() => chip().blur())
+    fireEvent.keyDown(chip().ownerDocument.body, { key: 'Escape' })
+    expect(hint()).not.toBeNull()
+
+    act(() => chip().focus())
+    fireEvent.keyDown(chip(), { key: 'Escape' })
+    await waitFor(() => expect(hint()).toBeNull())
   })
 })

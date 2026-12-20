@@ -1,7 +1,18 @@
 import type { BundledLocale } from '@/i18n'
 import { redesignCopy } from '@/i18n/redesign-copy'
+import { RU_PLURAL } from '@/i18n/ru_plural'
 
 type Four = readonly [string, string, string, string]
+
+// Arabic has six plural forms; the count is shown only when there is at least one link.
+const AR_LINKS: Record<Intl.LDMLPluralRule, (formatted: string) => string> = {
+  zero: formatted => `${formatted} رابط`,
+  one: () => 'رابط واحد',
+  two: () => 'رابطان',
+  few: formatted => `${formatted} روابط`,
+  many: formatted => `${formatted} رابطًا`,
+  other: formatted => `${formatted} رابط`
+}
 
 const en = {
   subtitle: 'Show Hermes the window you are working in with one quick key press.',
@@ -87,12 +98,19 @@ const en = {
   cancel: 'Cancel',
   remove: 'Remove',
   links: 'Links',
-  hint: 'More than a picture: open this appshot to inspect or remove the attached details.',
+  hint:
+    'An appshot includes more than the picture: window text, app, title and links. Click the appshot to see or remove them.',
   settings: 'Appshot settings',
   dismiss: 'Dismiss',
   attached: 'Attached to a draft. Nothing sent.',
   open: 'Open draft',
-  elevated: 'Administrator window: the picture is attached but window text is unavailable.'
+  elevated: (app: string) => `${app} runs as administrator, so only the picture and app info were attached.`,
+  lost: "Hermes couldn't identify the window, or it changed during capture. Nothing was attached.",
+  appInfo: 'App info',
+  infoBadge: 'Info',
+  linkCount: (count: number, formatted: string) => (count === 1 ? '1 link' : `${formatted} links`),
+  includesTip: (parts: string) => `Includes ${parts}`,
+  includedParts: { text: 'window text', links: 'link targets', url: 'the address', title: 'the window title' }
 }
 
 const COPY: Record<BundledLocale, typeof en> = {
@@ -182,12 +200,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'Abbrechen',
     remove: 'Entfernen',
     links: 'Links',
-    hint: 'Mehr als ein Bild: Öffnen Sie den Appshot, um angehängte Details zu prüfen oder zu entfernen.',
+    hint:
+      'Ein Appshot enthält mehr als das Bild: Fenstertext, App, Titel und Links. Klicken Sie auf den Appshot, um sie anzusehen oder zu entfernen.',
     settings: 'Appshot-Einstellungen',
     dismiss: 'Schließen',
     attached: 'Am Entwurf angehängt. Nichts gesendet.',
     open: 'Entwurf öffnen',
-    elevated: 'Administratorfenster: Das Bild ist angehängt, der Fenstertext ist nicht verfügbar.'
+    elevated: app => `${app} läuft als Administrator, daher wurden nur das Bild und die App-Infos angehängt.`,
+    lost: 'Hermes konnte das Fenster nicht erkennen, oder es hat sich während der Aufnahme geändert. Es wurde nichts angehängt.',
+    appInfo: 'App-Infos',
+    infoBadge: 'Info',
+    linkCount: (count, formatted) => (count === 1 ? '1 Link' : `${formatted} Links`),
+    includesTip: parts => `Enthält ${parts}`,
+    includedParts: { text: 'Fenstertext', links: 'Linkziele', url: 'die Adresse', title: 'den Fenstertitel' }
   },
   es: {
     subtitle: 'Muestra a Hermes la ventana en la que trabajas con una pulsación rápida.',
@@ -273,12 +298,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'Cancelar',
     remove: 'Quitar',
     links: 'Enlaces',
-    hint: 'Más que una imagen: abre el Appshot para revisar o quitar los detalles adjuntos.',
+    hint:
+      'Un Appshot incluye más que la imagen: texto de la ventana, app, título y enlaces. Haz clic en el Appshot para verlos o quitarlos.',
     settings: 'Ajustes de Appshots',
     dismiss: 'Cerrar',
     attached: 'Adjunto al borrador. No se envió nada.',
     open: 'Abrir borrador',
-    elevated: 'Ventana de administrador: imagen adjunta, texto no disponible.'
+    elevated: app => `${app} se ejecuta como administrador, así que solo se adjuntaron la imagen y los datos de la app.`,
+    lost: 'Hermes no pudo identificar la ventana o esta cambió durante la captura. No se adjuntó nada.',
+    appInfo: 'Datos de la app',
+    infoBadge: 'Info',
+    linkCount: (count, formatted) => (count === 1 ? '1 enlace' : `${formatted} enlaces`),
+    includesTip: parts => `Incluye ${parts}`,
+    includedParts: { text: 'el texto de la ventana', links: 'los destinos de los enlaces', url: 'la dirección', title: 'el título de la ventana' }
   },
   fr: {
     subtitle: 'Montrez à Hermes la fenêtre sur laquelle vous travaillez, d’une simple pression de touches.',
@@ -370,12 +402,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'Annuler',
     remove: 'Retirer',
     links: 'Liens',
-    hint: 'Plus qu’une image : ouvrez cet Appshot pour vérifier ou retirer les détails joints.',
+    hint:
+      'Un Appshot contient plus que l’image : texte de la fenêtre, app, titre et liens. Cliquez sur l’Appshot pour les voir ou les retirer.',
     settings: 'Réglages des Appshots',
     dismiss: 'Fermer',
     attached: 'Joint au brouillon. Rien n’a été envoyé.',
     open: 'Ouvrir le brouillon',
-    elevated: 'Fenêtre administrateur : image jointe, texte indisponible.'
+    elevated: app => `${app} s’exécute en tant qu’administrateur : seuls l’image et les infos de l’app ont été joints.`,
+    lost: 'Hermes n’a pas pu identifier la fenêtre, ou elle a changé pendant la capture. Rien n’a été joint.',
+    appInfo: 'Infos de l’app',
+    infoBadge: 'Infos',
+    linkCount: (count, formatted) => (count <= 1 ? `${formatted} lien` : `${formatted} liens`),
+    includesTip: parts => `Contient ${parts}`,
+    includedParts: { text: 'le texte de la fenêtre', links: 'la destination des liens', url: 'l’adresse', title: 'le titre de la fenêtre' }
   },
   ru: {
     subtitle: 'Покажите Hermes окно, в котором вы работаете, одним быстрым нажатием.',
@@ -461,12 +500,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'Отмена',
     remove: 'Удалить',
     links: 'Ссылки',
-    hint: 'Это не только картинка. Откройте Appshot, чтобы проверить или удалить дополнительные данные.',
+    hint:
+      'Appshot — это больше, чем картинка: текст окна, приложение, заголовок и ссылки. Нажмите на Appshot, чтобы посмотреть или удалить их.',
     settings: 'Настройки Appshots',
     dismiss: 'Закрыть',
     attached: 'Вложено в черновик. Ничего не отправлено.',
     open: 'Открыть черновик',
-    elevated: 'Окно администратора: снимок прикреплён, текст недоступен.'
+    elevated: app => `${app} запущено от имени администратора, поэтому прикреплены только снимок и данные приложения.`,
+    lost: 'Hermes не удалось определить окно, или оно изменилось во время съёмки. Ничего не прикреплено.',
+    appInfo: 'Данные приложения',
+    infoBadge: 'Инфо',
+    linkCount: (count, formatted) => `${formatted} ${RU_PLURAL(count, 'ссылка', 'ссылки', 'ссылок')}`,
+    includesTip: parts => `Включает ${parts}`,
+    includedParts: { text: 'текст окна', links: 'адреса ссылок', url: 'адрес', title: 'заголовок окна' }
   },
   ja: {
     subtitle: '作業中のウィンドウを、キーを押すだけで Hermes に見せられます。',
@@ -551,12 +597,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'キャンセル',
     remove: '削除',
     links: 'リンク',
-    hint: '画像以外の情報もあります。Appshot を開くと添付内容を確認・削除できます。',
+    hint:
+      'Appshot には画像以外の情報も含まれます：ウィンドウのテキスト、アプリ、タイトル、リンク。Appshot をクリックすると、確認や削除ができます。',
     settings: 'Appshot 設定',
     dismiss: '閉じる',
     attached: '下書きに添付しました。送信はしていません。',
     open: '下書きを開く',
-    elevated: '管理者ウィンドウ：画像は添付されましたが、テキストは取得できません。'
+    elevated: app => `${app} は管理者として実行されているため、画像とアプリ情報だけを添付しました。`,
+    lost: 'ウィンドウを特定できなかったか、撮影中に変わりました。何も添付されていません。',
+    appInfo: 'アプリ情報',
+    infoBadge: '情報',
+    linkCount: (_count, formatted) => `リンク ${formatted} 件`,
+    includesTip: parts => `${parts}を含みます`,
+    includedParts: { text: 'ウィンドウのテキスト', links: 'リンク先', url: 'アドレス', title: 'ウィンドウのタイトル' }
   },
   zh: {
     subtitle: '按一下快捷键，就能把正在使用的窗口交给 Hermes。',
@@ -638,12 +691,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: '取消',
     remove: '移除',
     links: '链接',
-    hint: '不只是图片。打开 Appshot 可查看或移除附加的信息。',
+    hint:
+      'Appshot 不只是图片：还包括窗口文本、应用、标题和链接。点击 Appshot 即可查看或移除。',
     settings: 'Appshot 设置',
     dismiss: '关闭',
     attached: '已附加到草稿，尚未发送。',
     open: '打开草稿',
-    elevated: '管理员窗口：已附加图片，无法读取文本。'
+    elevated: app => `${app} 以管理员身份运行，因此只附加了图片和应用信息。`,
+    lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
+    appInfo: '应用信息',
+    infoBadge: '信息',
+    linkCount: (_count, formatted) => `${formatted} 个链接`,
+    includesTip: parts => `包含${parts}`,
+    includedParts: { text: '窗口文本', links: '链接目标', url: '地址', title: '窗口标题' }
   },
   'zh-hant': {
     subtitle: '按一下快速鍵，就能把正在使用的視窗交給 Hermes。',
@@ -725,12 +785,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: '取消',
     remove: '移除',
     links: '連結',
-    hint: '不只是圖片。開啟 Appshot 即可查看或移除附加的資訊。',
+    hint:
+      'Appshot 不只是圖片：還包括視窗文字、應用程式、標題和連結。點按 Appshot 即可查看或移除。',
     settings: 'Appshot 設定',
     dismiss: '關閉',
     attached: '已附加到草稿，尚未傳送。',
     open: '開啟草稿',
-    elevated: '管理員視窗：已附加圖片，無法讀取文字。'
+    elevated: app => `${app} 以系統管理員身分執行，因此只附加了圖片和應用程式資訊。`,
+    lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
+    appInfo: '應用程式資訊',
+    infoBadge: '資訊',
+    linkCount: (_count, formatted) => `${formatted} 個連結`,
+    includesTip: parts => `包含${parts}`,
+    includedParts: { text: '視窗文字', links: '連結目標', url: '網址', title: '視窗標題' }
   },
   ar: {
     subtitle: 'أرِ Hermes النافذة التي تعمل عليها بضغطة سريعة على المفاتيح.',
@@ -813,12 +880,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     cancel: 'إلغاء',
     remove: 'إزالة',
     links: 'روابط',
-    hint: 'ليست صورة فقط. افتح Appshot لمراجعة التفاصيل المرفقة أو إزالتها.',
+    hint:
+      'يتضمن Appshot أكثر من الصورة: نص النافذة والتطبيق والعنوان والروابط. انقر على Appshot لعرضها أو إزالتها.',
     settings: 'إعدادات Appshot',
     dismiss: 'إغلاق',
     attached: 'أُرفقت بالمسودة ولم يُرسل شيء.',
     open: 'فتح المسودة',
-    elevated: 'نافذة مسؤول: أُرفقت الصورة لكن النص غير متاح.'
+    elevated: app => `يعمل ${app} بصلاحيات المسؤول، لذا أُرفقت الصورة ومعلومات التطبيق فقط.`,
+    lost: 'تعذّر على Hermes تحديد النافذة، أو تغيّرت أثناء الالتقاط. لم يُرفق أي شيء.',
+    appInfo: 'معلومات التطبيق',
+    infoBadge: 'معلومات',
+    linkCount: (count, formatted) => AR_LINKS[new Intl.PluralRules('ar').select(count)](formatted),
+    includesTip: parts => `يتضمن ${parts}`,
+    includedParts: { text: 'نص النافذة', links: 'وجهات الروابط', url: 'عنوان الويب', title: 'عنوان النافذة' }
   }
 }
 
