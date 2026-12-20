@@ -4,7 +4,7 @@ import path from 'node:path'
 import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
-import { confirmAppshot } from './appshot-consent'
+import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
 import { approveAppshot, changeOptions, readOptions, savedOptions, verifyForeground } from './appshot-policy'
 import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
@@ -30,14 +30,14 @@ const TEXT_JOBS_MAX = 4
 export function installCommandScreenshot({
   rendererUrl,
   preload = '',
-  confirm = confirmAppshot,
+  confirm = createAppshotConsent(),
   verify = verifyForeground,
   log,
   platform = process.platform
 }: {
   rendererUrl: string
   preload?: string
-  confirm?: typeof confirmAppshot
+  confirm?: AppshotConfirm
   verify?: typeof verifyForeground
   /** desktop.log: window-text skips, never the text. */
   log: (line: string) => void
@@ -114,7 +114,7 @@ export function installCommandScreenshot({
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
     const { decision, entry } = await approveAppshot(target, options, app => confirm(rendererUrl, preload,
-      target.bounds!, { app, level: options.level }, signal), checkTarget, probeSite)
+      target, { app, level: options.level }, signal), checkTarget, probeSite)
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
     if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}
     if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? '' } as const}
