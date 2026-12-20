@@ -87,8 +87,16 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           <Button autoFocus onClick={() => decide('cancel')} size="sm" variant="ghost">
             {c.cancel}
           </Button>
-          <Button aria-disabled={!armed || undefined} onClick={allow('always')} size="sm" variant="secondary">
-            {c.alwaysFor(app)}
+          {/* The title names the app; a long site or exe name in the label would push Allow once
+              onto its own row. The accessible name still says which app is always allowed. */}
+          <Button
+            aria-disabled={!armed || undefined}
+            aria-label={c.alwaysFor(app)}
+            onClick={allow('always')}
+            size="sm"
+            variant="secondary"
+          >
+            {c.allow}
           </Button>
           <Button aria-disabled={!armed || undefined} onClick={allow('once')} size="sm">
             {c.once}
