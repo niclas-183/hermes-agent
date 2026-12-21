@@ -64,6 +64,16 @@ describe('settings subpage routing', () => {
     expect(nativeChildren).toBeGreaterThan(0)
   })
 
+  it('keeps Appshots off Keyboard Shortcuts: a page of its own, with no children', () => {
+    expect(settingsSubpages('keybinds').map(page => page.id)).not.toContain('screen-capture')
+    expect(settingsSubpages('appshots')).toEqual([])
+    expect(resolveSettingsSubpage('appshots', new URLSearchParams({ page: 'screen-capture' }))).toBeUndefined()
+
+    for (const locale of Object.values(TRANSLATIONS)) {
+      expect(locale.settings.nav.appshots).toBeTruthy()
+    }
+  })
+
   it('gives every settings group its own nav label in every locale', () => {
     for (const locale of Object.values(TRANSLATIONS)) {
       const nav: Record<string, string> = locale.settings.nav
@@ -109,7 +119,7 @@ describe('settings subpage routing', () => {
   })
 
   it('makes every manifest row a routed, translated palette hit on a real page', () => {
-    const manifestViews: SettingsView[] = [...views, 'system']
+    const manifestViews: SettingsView[] = [...views, 'system', 'appshots']
 
     for (const viewKey of Object.keys(SETTINGS_MANIFEST) as ManifestViewKey[]) {
       const view = manifestView(viewKey)

@@ -30,10 +30,9 @@ import {
 } from '@/store/keybinds'
 import { usePortalShell } from '@/store/shell-variant'
 
-import { AppshotsUnavailable } from './appshot-settings'
 import { HudModifierSettings } from './hud-modifier-settings'
 import { SettingsBreadcrumbContext, SettingsContent } from './primitives'
-import { ScreenshotSettings } from './screenshot-settings'
+import { AppshotShortcutLink } from './screenshot-settings'
 import { SettingsCard, SettingsDisclosure, SettingsFooter, SettingsGroup, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingSearchTargets } from './settings-manifest'
 import { SettingsPageSearchEmpty, SettingsPageSearchField } from './settings-page-search'
@@ -67,25 +66,10 @@ export function KeybindSettings({ subpage }: KeybindSettingsProps = {}) {
     )
   }
 
-  // The Appshots page draws its own groups (explainer, shortcut, capture, apps), in both shells.
-  if (subpage === 'screen-capture') {
-    return (
-      <SettingsContent>
-        <SettingsOverview>
-          {window.hermesDesktop?.screenshot ? (
-            <ScreenshotSettings />
-          ) : (
-            <AppshotsUnavailable title={t.settings.subpages.screenCapture} />
-          )}
-        </SettingsOverview>
-      </SettingsContent>
-    )
-  }
-
-  return <ShortcutSettings includeScreenshot={subpage === undefined} />
+  return <ShortcutSettings />
 }
 
-function ShortcutSettings({ includeScreenshot }: { includeScreenshot: boolean }) {
+function ShortcutSettings() {
   const { locale, t } = useI18n()
   const pages = useSettingsPagesCopy()
   const redesign = usePortalShell()
@@ -120,7 +104,6 @@ function ShortcutSettings({ includeScreenshot }: { includeScreenshot: boolean })
   const isSearching = query.trim().length > 0
   const searchState = useShortcutSearch({
     actionList,
-    includeScreenshot,
     isSearching,
     locale,
     needle: query.trim().toLowerCase(),
@@ -153,10 +136,6 @@ function ShortcutSettings({ includeScreenshot }: { includeScreenshot: boolean })
 
         <SettingsPageSearchField onChange={setQuery} placeholder={k.search} value={query} />
 
-        {!redesign &&
-          includeScreenshot &&
-          (!isSearching || searchState.screenshotMatches) && <ScreenshotSettings embedded />}
-
         {(!isSearching || searchState.shortcutMatches) && (
           <ShortcutBindings
             collapsed={collapsed}
@@ -171,14 +150,20 @@ function ShortcutSettings({ includeScreenshot }: { includeScreenshot: boolean })
 
         {isSearching && !searchState.pageHasMatches && <SettingsPageSearchEmpty query={query} />}
 
-        {/* The desktop gestures Figma does not draw (HUD, screenshot) fold under Advanced so the page
-            is one destination; classic keeps them as their own subpages. A live query opens the card
-            when either gesture matches and clears that forced state once the query is empty. */}
+        {/* Appshots has its own page; its gesture shows here with the others, as the way there. */}
+        {searchState.appshotMatches && (
+          <SettingsCard>
+            <AppshotShortcutLink />
+          </SettingsCard>
+        )}
+
+        {/* The HUD gesture Figma does not draw folds under Advanced so the page is one destination;
+            classic keeps it as its own subpage. A live query opens the card when the gesture matches
+            and clears that forced state once the query is empty. */}
         <GestureAdvanced
-          description={`${t.settings.subpages.hudGesture} · ${t.settings.subpages.screenCapture}`}
+          description={t.settings.subpages.hudGesture}
           hudMatches={searchState.hudMatches}
           isSearching={isSearching}
-          screenshotMatches={searchState.screenshotMatches}
           visible={searchState.showAdvanced}
         />
         {/* Figma 856:4318 puts the reset under the bindings, as a quiet footer link. */}
@@ -222,9 +207,10 @@ function matchShortcuts(
   return { actions, nested: actions.length > 0 || readonly.length > 0, primary, readonly }
 }
 
-/** The desktop gestures live in the redesign's folded Advanced card, not in
- *  the shortcut lists: match their manifest copy and keywords ("HUD",
- *  "screenshot", "modifier", "tap", …) so a hit there is not dropped. */
+/** The desktop gestures live outside the shortcut lists (the HUD in the
+ *  redesign's folded Advanced card, the appshot as a link to its page): match
+ *  their manifest copy and keywords ("HUD", "screenshot", "modifier", "tap", …)
+ *  so a hit there is not dropped. */
 function gestureSearchMatches(
   targets: ReturnType<typeof settingSearchTargets>,
   needle: string,
@@ -242,13 +228,14 @@ function gestureSearchMatches(
     )
   }
 
-  return { hud: matches(SETTING_IDS.keybinds.hudModifier), screenshot: matches(SETTING_IDS.keybinds.screenshot) }
+  return { appshot: matches(SETTING_IDS.appshots.screenshot), hud: matches(SETTING_IDS.keybinds.hudModifier) }
 }
+
+const GESTURE_VIEWS: ReadonlySet<string> = new Set(['keybinds', 'appshots'])
 
 /** Everything the Keyboard Shortcuts page derives from its live query. */
 function useShortcutSearch({
   actionList,
-  includeScreenshot,
   isSearching,
   locale,
   needle,
@@ -257,7 +244,6 @@ function useShortcutSearch({
   t
 }: {
   actionList: KeybindActionMeta[]
-  includeScreenshot: boolean
   isSearching: boolean
   locale: string
   needle: string
@@ -267,21 +253,21 @@ function useShortcutSearch({
 }) {
   const matched = matchShortcuts(actionList, primaryActions, t.keybinds.actions, needle)
   const gestureTargets = useMemo(
-    () => settingSearchTargets(t, redesign, locale).filter(target => target.view === 'keybinds'),
+    () => settingSearchTargets(t, redesign, locale).filter(target => GESTURE_VIEWS.has(target.view)),
     [locale, redesign, t]
   )
   const gesture = gestureSearchMatches(gestureTargets, needle, isSearching)
-  // Both gestures need the desktop bridge; a browser tab has neither, so no empty Advanced.
-  const showAdvanced = redesign && Boolean(window.hermesDesktop?.hudModifier || window.hermesDesktop?.screenshot)
-  const advancedMatches = showAdvanced && (!isSearching || gesture.hud || gesture.screenshot)
+  // The gestures need the desktop bridge; a browser tab has neither, so no empty Advanced or link.
+  const showAdvanced = redesign && Boolean(window.hermesDesktop?.hudModifier)
+  const advancedMatches = showAdvanced && (!isSearching || gesture.hud)
+  const appshotMatches = Boolean(window.hermesDesktop?.screenshot) && gesture.appshot
   const shortcutMatches = matched.primary.length > 0 || matched.nested
-  const pageHasMatches =
-    shortcutMatches || advancedMatches || (includeScreenshot && (!isSearching || gesture.screenshot))
+  const pageHasMatches = shortcutMatches || advancedMatches || appshotMatches
 
   return {
+    appshotMatches,
     hudMatches: gesture.hud,
     pageHasMatches,
-    screenshotMatches: gesture.screenshot,
     shortcutMatches,
     showAdvanced,
     visible: isSearching ? matched : { actions: actionList, nested: false, primary: primaryActions, readonly: KEYBIND_READONLY }
@@ -359,13 +345,11 @@ function GestureAdvanced({
   description,
   hudMatches,
   isSearching,
-  screenshotMatches,
   visible
 }: {
   description: string
   hudMatches: boolean
   isSearching: boolean
-  screenshotMatches: boolean
   visible: boolean
 }) {
   const { t } = useI18n()
@@ -377,13 +361,10 @@ function GestureAdvanced({
   return (
     <SettingsDisclosure
       description={description}
-      open={isSearching && (hudMatches || screenshotMatches) ? true : undefined}
+      open={isSearching && hudMatches ? true : undefined}
       title={t.settings.sections.advanced}
     >
-      <SettingsCard>
-        {(!isSearching || hudMatches) && <HudModifierSettings />}
-        {(!isSearching || screenshotMatches) && <ScreenshotSettings embedded />}
-      </SettingsCard>
+      <SettingsCard>{(!isSearching || hudMatches) && <HudModifierSettings />}</SettingsCard>
     </SettingsDisclosure>
   )
 }

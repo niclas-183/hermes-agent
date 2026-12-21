@@ -799,7 +799,7 @@ describe('appshot first-use hint', () => {
     await renderComposer([image, text])
     fireEvent.click(within(hint()!).getByRole('button', { name: 'Appshot settings' }))
 
-    expect($routeRequest.get()?.path).toBe(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)
+    expect($routeRequest.get()?.path).toBe(`${SETTINGS_ROUTE}?tab=appshots`)
     expect(hint()).toBeNull()
   })
 

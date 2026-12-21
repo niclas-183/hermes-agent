@@ -125,12 +125,25 @@ describe('the full-page Settings home (HADESK-440)', () => {
       `${labels['config:appearance']}${copy.rows.appearance}`,
       `${labels.notifications}${copy.rows.notifications}`,
       `${labels.keybinds}${copy.rows.keybinds}`,
+      `${labels.appshots}${copy.rows.appshots}`,
       `${labels.gateway}${copy.rows.gateway}`,
       `${labels.system}${copy.rows.system}`,
       `${labels.about}${copy.rows.about}`,
       `${en.catalog.documentation}${copy.rows.documentation}`,
       `${labels['config:advanced']}${copy.rows.advanced}`
     ])
+  })
+
+  it('lists Appshots right after Keyboard Shortcuts and opens its own page', () => {
+    renderSettings('/settings')
+
+    const rows = [...home().querySelectorAll('.global-settings-link-row')]
+    const keybinds = rows.findIndex(row => row.textContent?.startsWith(labels.keybinds))
+    expect(rows[keybinds + 1]?.textContent).toBe(`${en.settings.nav.appshots}${copy.rows.appshots}`)
+
+    fireEvent.click(rows[keybinds + 1] as HTMLElement)
+    expect(location().params.get('tab')).toBe('appshots')
+    expect(location().params.get('page')).toBeNull()
   })
 
   it('keeps the same inventory across Simple and Advanced modes and an offline host', () => {
@@ -172,6 +185,7 @@ describe('the full-page Settings home (HADESK-440)', () => {
     ['Appearance', 'config:appearance'],
     ['Notifications', 'notifications'],
     ['Keyboard Shortcuts', 'keybinds'],
+    ['Appshots', 'appshots'],
     ['Machines', 'gateway'],
     ['System', 'system'],
     ['About & Updates', 'about'],

@@ -80,7 +80,6 @@ const SUBPAGE_ICONS: Record<string, IconComponent> = {
   gatewayManagedUpdates: Download,
   keyboardShortcuts: Keyboard,
   hudGesture: Keyboard,
-  screenCapture: FileImage,
   notificationAlerts: Bell,
   notificationSounds: Volume2,
   archivedSessions: Archive,

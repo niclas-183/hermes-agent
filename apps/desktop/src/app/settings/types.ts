@@ -6,6 +6,7 @@ import type { EnvVarInfo } from '@/types/hermes'
 
 export type SettingsView =
   | 'about'
+  | 'appshots'
   | 'backup'
   | 'billing'
   | 'connections'

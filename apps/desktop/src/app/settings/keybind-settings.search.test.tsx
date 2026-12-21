@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
 import { $commandPaletteOpen, $commandPalettePage, $commandPaletteSeed } from '@/store/command-palette'
+import { $routeRequest } from '@/store/recovery-requests'
 import { $shellChoice } from '@/store/shell-variant'
+
+import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { KeybindSettings } from './keybind-settings'
 
@@ -98,25 +101,57 @@ describe('Keyboard Shortcuts page search', () => {
   })
 })
 
-describe('Keyboard Shortcuts search and the folded disclosures', () => {
+function installBridge(status: ScreenshotStatus = { enabled: false, state: 'disabled' }) {
+  const hud = {
+    getSettings: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
+    setEnabled: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
+    openPermissionSettings: vi.fn().mockResolvedValue(undefined),
+    onStatus: vi.fn(() => () => {})
+  }
+  const screenshot = {
+    getSettings: vi.fn().mockResolvedValue(status),
+    setEnabled: vi.fn().mockResolvedValue(status),
+    openPermissionSettings: vi.fn().mockResolvedValue(undefined),
+    onStatus: vi.fn(() => () => {})
+  }
+
+  vi.stubGlobal('hermesDesktop', { hudModifier: hud, screenshot })
+}
+
+describe('the Appshot shortcut row', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  function installBridge() {
-    const hud = {
-      getSettings: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
-      setEnabled: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
-      openPermissionSettings: vi.fn().mockResolvedValue(undefined),
-      onStatus: vi.fn(() => () => {})
-    }
-    const screenshot = {
-      getSettings: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
-      setEnabled: vi.fn().mockResolvedValue({ enabled: false, state: 'disabled' }),
-      openPermissionSettings: vi.fn().mockResolvedValue(undefined),
-      onStatus: vi.fn(() => () => {})
-    }
+  it.each([true, false])('shows the chord main reports and opens the Appshots page (redesign: %s)', async portal => {
+    $shellChoice.set(portal)
+    installBridge({ enabled: true, state: 'ready', chord: 'ctrl' })
+    renderPage()
 
-    vi.stubGlobal('hermesDesktop', { hudModifier: hud, screenshot })
-  }
+    const row = await screen.findByRole('button', { name: /^Appshot shortcut/ })
+
+    expect(await within(row).findByLabelText('Ctrl Ctrl')).toBeTruthy()
+    fireEvent.click(row)
+    expect($routeRequest.get()?.path).toBe('/settings?tab=appshots')
+  })
+
+  it('shows the Command keys where main reports no chord (macOS) and says when the shortcut is off', async () => {
+    installBridge()
+    renderPage()
+
+    const row = await screen.findByRole('button', { name: /^Appshot shortcut/ })
+
+    expect(await within(row).findByLabelText('⌘ ⌘')).toBeTruthy()
+    expect(within(row).getByText('Appshot shortcut is off.')).toBeTruthy()
+  })
+
+  it('is not offered where the desktop bridge cannot capture', () => {
+    renderPage()
+
+    expect(screen.queryByRole('button', { name: /^Appshot shortcut/ })).toBeNull()
+  })
+})
+
+describe('Keyboard Shortcuts search and the folded disclosures', () => {
+  afterEach(() => vi.unstubAllGlobals())
 
   it('opens the folded All shortcuts list when a binding inside it matches', () => {
     const { container } = renderPage()
@@ -141,7 +176,7 @@ describe('Keyboard Shortcuts search and the folded disclosures', () => {
     expect(screen.getByText('Tap to summon HUD')).toBeTruthy()
   })
 
-  it('finds the screenshot gesture and keyword matches inside the folded Advanced list', () => {
+  it('finds the HUD by keyword inside Advanced and the appshot gesture by its own keywords outside it', () => {
     installBridge()
     const { container } = renderPage()
     const field = screen.getByPlaceholderText('Search shortcuts…')
@@ -150,12 +185,13 @@ describe('Keyboard Shortcuts search and the folded disclosures', () => {
 
     expect(detailsWithSummary(container, 'Advanced')?.open).toBe(true)
     expect(screen.getByText('Tap to summon HUD')).toBeTruthy()
-    // The screenshot toggle's copy does not mention modifiers.
-    expect(screen.queryByRole('switch', { name: 'Appshot shortcut' })).toBeNull()
+    // The appshot gesture's copy does not mention modifiers.
+    expect(screen.queryByRole('button', { name: /^Appshot shortcut/ })).toBeNull()
 
     fireEvent.change(field, { target: { value: 'screenshot' } })
 
-    expect(screen.getAllByText('Appshot shortcut').length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: /^Appshot shortcut/ })).toBeTruthy()
+    expect(screen.queryByText('No settings match “screenshot”')).toBeNull()
   })
 
   it('folds the lists back closed when the query is cleared', () => {

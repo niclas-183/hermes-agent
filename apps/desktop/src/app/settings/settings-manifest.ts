@@ -440,9 +440,10 @@ export const SETTINGS_MANIFEST = {
       keywords: ['HUD', 'summon', 'modifier', 'tap', 'Ctrl', 'Alt', 'Command', 'Option'],
       available: () => Boolean(window.hermesDesktop?.hudModifier),
       copy: t => ({ label: t.settings.hudModifier.title, description: t.settings.hudModifier.description })
-    },
+    }
+  },
+  appshots: {
     screenshot: {
-      subpage: 'screen-capture',
       keywords: [
         'appshot',
         'appshots',
@@ -456,10 +457,13 @@ export const SETTINGS_MANIFEST = {
         'sensitive apps',
         'command keys',
         'alt keys',
-        'ctrl keys'
+        'ctrl keys',
+        'Bildschirmfoto',
+        'Bildschirmaufnahme',
+        'Fenstertext'
       ],
       // The page's localized name ("Appshots") finds it from any locale.
-      extraKeywords: t => [t.settings.subpages.screenCapture],
+      extraKeywords: t => [t.settings.nav.appshots],
       available: () => Boolean(window.hermesDesktop?.screenshot),
       copy: t => ({
         label: t.settings.screenshot.enabledTitle,

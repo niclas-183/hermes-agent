@@ -3,21 +3,29 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { SETTINGS_ROUTE } from '@/app/routes'
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
+import { KbdGroup } from '@/components/ui/kbd'
 import { Loader } from '@/components/ui/loader'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useI18n } from '@/i18n'
 import { AppWindow, Keyboard } from '@/lib/icons'
 import { isWindowsPlatform } from '@/lib/platform'
 import { requestRoute } from '@/store/recovery-requests'
-import { usePortalShell } from '@/store/shell-variant'
 
 import type { ScreenshotChord, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
-import { AppshotExplainer, AppshotGroup, AppshotLimits, AppshotSettings } from './appshot-settings'
-import { ListRow, ToggleRow } from './primitives'
-import { SettingsLinkRow } from './settings-card'
+import {
+  AppshotExplainer,
+  AppshotGroup,
+  appshotKeyLabel,
+  AppshotLimits,
+  AppshotSettings,
+  AppshotsUnavailable
+} from './appshot-settings'
+import { ListRow, SettingsContent, ToggleRow } from './primitives'
+import { SettingsLinkRow, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
+import { useSettingDeepLink } from './use-setting-deep-link'
 
 type SettingsError = 'loadFailed' | 'saveFailed' | 'permissionFailed'
 
@@ -150,7 +158,7 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
         checked={status?.enabled ?? false}
         description={status?.appshots || isWindowsPlatform() ? s.enabledDescWindows : s.enabledDesc}
         disabled={!status || busy}
-        id={settingElementId(SETTING_IDS.keybinds.screenshot)}
+        id={settingElementId(SETTING_IDS.appshots.screenshot)}
         label={s.enabledTitle}
         onChange={enabled => void refresh(enabled)}
       />
@@ -211,11 +219,52 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
   )
 }
 
-/** The Appshots page. `embedded` is the shortcut rows alone, for a card another page owns (the
- *  Keyboard page's Advanced fold), with a door to the full page in the redesign. */
-export function ScreenshotSettings({ embedded = false }: { embedded?: boolean }) {
+/** Keyboard Shortcuts' one Appshots row: the gesture's keys as main reports them, and the way to the
+ *  Appshots page, where it is set. */
+export function AppshotShortcutLink() {
   const { locale, t } = useI18n()
-  const redesign = usePortalShell()
+  const api = window.hermesDesktop?.screenshot
+  const { status } = useScreenshotStatus(api)
+
+  if (!api) {
+    return null
+  }
+
+  const s = t.settings.screenshot
+  const keyLabel = status && appshotKeyLabel(locale, status)
+
+  return (
+    <SettingsLinkRow
+      description={status && !status.enabled ? s.disabled : undefined}
+      meta={keyLabel && <KbdGroup keys={[keyLabel, keyLabel]} />}
+      onClick={() => requestRoute(`${SETTINGS_ROUTE}?tab=appshots`)}
+      title={s.enabledTitle}
+    />
+  )
+}
+
+/** Settings ▸ Appshots: the page, or why it is missing where the desktop bridge has no capture. */
+export function AppshotSettingsPage() {
+  const { t } = useI18n()
+  useSettingDeepLink('appshots')
+
+  // The page draws its own groups (explainer, shortcut, capture, apps), in both shells.
+  return (
+    <SettingsContent>
+      <SettingsOverview>
+        {window.hermesDesktop?.screenshot ? (
+          <ScreenshotSettings />
+        ) : (
+          <AppshotsUnavailable title={t.settings.nav.appshots} />
+        )}
+      </SettingsOverview>
+    </SettingsContent>
+  )
+}
+
+/** The Appshots page's groups. */
+export function ScreenshotSettings() {
+  const { locale, t } = useI18n()
   const api = window.hermesDesktop?.screenshot
   const state = useScreenshotStatus(api)
   const { busy, status, write } = state
@@ -225,31 +274,15 @@ export function ScreenshotSettings({ embedded = false }: { embedded?: boolean })
   }
 
   const c = appshotCopy(locale)
-  const rows = <ShortcutRows api={api} state={state} />
-
-  if (embedded) {
-    return (
-      <>
-        {rows}
-        {redesign && (
-          <SettingsLinkRow
-            description={c.subtitle}
-            onClick={() => requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)}
-            title={t.settings.subpages.screenCapture}
-          />
-        )}
-      </>
-    )
-  }
 
   return (
     <>
-      <AppshotGroup description={c.subtitle} icon={AppWindow} title={t.settings.subpages.screenCapture}>
+      <AppshotGroup description={c.subtitle} icon={AppWindow} title={t.settings.nav.appshots}>
         {status && (status.appshots || !isWindowsPlatform()) && <AppshotExplainer status={status} />}
         {status?.appshots && <AppshotLimits level={status.appshots.level} />}
       </AppshotGroup>
       <AppshotGroup icon={Keyboard} title={c.shortcut}>
-        {rows}
+        <ShortcutRows api={api} state={state} />
       </AppshotGroup>
       {status?.appshots && (
         <AppshotSettings

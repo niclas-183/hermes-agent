@@ -17,9 +17,8 @@ export const OTHER_SUBPAGES: Record<string, SettingsSubpage[]> = {
   ],
   keybinds: [
     { id: 'shortcuts', labelKey: 'keyboardShortcuts' },
-    { id: 'hud-gesture', labelKey: 'hudGesture' },
-    // Labelled "Appshots"; the id stays so existing `page=screen-capture` links keep landing here.
-    { id: 'screen-capture', labelKey: 'screenCapture' }
+    // Appshots is its own page now; old `page=screen-capture` links redirect there (moved-tabs.ts).
+    { id: 'hud-gesture', labelKey: 'hudGesture' }
   ],
   notifications: [
     { id: 'alerts', labelKey: 'notificationAlerts' },

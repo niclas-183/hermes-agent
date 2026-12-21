@@ -8,7 +8,7 @@ import { $routeRequest } from '@/store/recovery-requests'
 import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
-import { ScreenshotSettings } from './screenshot-settings'
+import { AppshotShortcutLink, ScreenshotSettings } from './screenshot-settings'
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: en, locale: 'en' }) }))
 
@@ -583,16 +583,16 @@ describe('Appshots page', () => {
     expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ add: 'mail.example.com' })
   })
 
-  it('offers only the shortcut rows and a way to the page when embedded in another card', async () => {
+  it('offers another page the gesture as one row with its keys, leading to the Appshots page', async () => {
     const { api } = installBridge()
     api.getSettings.mockResolvedValueOnce(WINDOWS)
-    render(<ScreenshotSettings embedded />)
-    const link = await screen.findByRole('button', { name: new RegExp(en.settings.subpages.screenCapture) })
+    render(<AppshotShortcutLink />)
+    const link = await screen.findByRole('button', { name: new RegExp(`^${copy.enabledTitle}`) })
 
-    expect(screen.getByRole('switch', { name: copy.enabledTitle })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: c.full })).toBeNull()
+    expect(await within(link).findByLabelText('Ctrl Ctrl')).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: copy.enabledTitle })).toBeNull()
     expect(screen.queryByText(c.explainerTitle)).toBeNull()
     await click(link)
-    expect($routeRequest.get()?.path).toBe('/settings?tab=keybinds&page=screen-capture')
+    expect($routeRequest.get()?.path).toBe('/settings?tab=appshots')
   })
 })

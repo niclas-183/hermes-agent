@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $pluginRecords } from '@/contrib/plugins-store'
+import { en } from '@/i18n/en'
 import {
   $agentPlugins,
   $agentPluginsOwnerKey,
@@ -18,6 +19,7 @@ import {
 import { $activeGatewayProfile } from '@/store/profile'
 import { $gatewayState } from '@/store/session'
 
+import { filterSettingsSearchEntries, settingsSearchTargetQuery } from './settings-search'
 import { useSettingsSearchCatalog } from './use-settings-search'
 
 const requestGateway = vi.fn()
@@ -164,5 +166,33 @@ describe('command palette plugin inventory', () => {
     expect(search.result.current.pluginEntries.map(entry => entry.plugin)).toEqual(['research-plugin'])
     expect($agentPluginsProfile.get()).toBeUndefined()
     expect($agentPlugins.get()).toEqual([])
+  })
+})
+
+describe('the Appshots page in settings search', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['appshot', 'screenshot', 'screen capture', 'Bildschirmfoto', 'Fenstertext'])(
+    'finds Appshots for “%s” and routes the hit to its own page',
+    query => {
+      vi.stubGlobal('hermesDesktop', { screenshot: {} })
+      const search = renderHook(() => useSettingsSearchCatalog(false), { wrapper: Wrapper })
+
+      const hit = filterSettingsSearchEntries(search.result.current.settingEntries, query).find(
+        entry => entry.target.view === 'appshots'
+      )
+
+      expect(hit?.context).toBe(en.settings.nav.appshots)
+      expect(hit?.label).toBe(en.settings.screenshot.enabledTitle)
+      const params = new URLSearchParams(settingsSearchTargetQuery(hit!.target))
+      expect(params.get('tab')).toBe('appshots')
+      expect(params.get('page')).toBeNull()
+    }
+  )
+
+  it('leaves Appshots out of search where the desktop bridge cannot capture', () => {
+    const search = renderHook(() => useSettingsSearchCatalog(false), { wrapper: Wrapper })
+
+    expect(filterSettingsSearchEntries(search.result.current.settingEntries, 'appshot')).toEqual([])
   })
 })

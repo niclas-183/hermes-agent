@@ -15,6 +15,7 @@ import { KEYBINDS_AREA } from '@/lib/keybinds/actions'
 import { $shellChoice } from '@/store/shell-variant'
 
 import { KeybindSettings } from './keybind-settings'
+import { AppshotSettingsPage } from './screenshot-settings'
 
 afterEach(() => {
   cleanup()
@@ -44,13 +45,13 @@ describe('KeybindSettings late-contributed actions', () => {
     act(() => dispose())
   })
 
-  it('seats the gesture subpages on the redesign card', () => {
+  it('seats the HUD gesture subpage and the Appshots page on the redesign card', () => {
     $shellChoice.set(true)
 
-    for (const subpage of ['hud-gesture', 'screen-capture']) {
+    for (const page of [<KeybindSettings key="hud" subpage="hud-gesture" />, <AppshotSettingsPage key="appshots" />]) {
       const { container, unmount } = render(
         <I18nProvider configClient={null} initialLocale="en">
-          <KeybindSettings subpage={subpage} />
+          {page}
         </I18nProvider>
       )
 

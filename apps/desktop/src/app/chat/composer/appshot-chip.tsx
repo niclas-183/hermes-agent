@@ -268,7 +268,7 @@ function AppshotHint({ triggerRef }: { triggerRef: RefObject<HTMLButtonElement |
               className="mt-2.5 inline-flex cursor-pointer items-center rounded-md bg-current/15 px-2.5 py-1 text-[length:var(--conversation-caption-font-size)] font-semibold transition-colors hover:bg-current/25"
               onClick={() => {
                 dismissHint()
-                requestRoute(`${SETTINGS_ROUTE}?tab=keybinds&page=screen-capture`)
+                requestRoute(`${SETTINGS_ROUTE}?tab=appshots`)
               }}
               type="button"
             >

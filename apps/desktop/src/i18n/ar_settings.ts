@@ -95,7 +95,6 @@ export const arSettings = {
       gatewayManagedUpdatesEmpty: 'أضف اتصال SSH في الاتصالات المحفوظة لإدارة تحديثاته هنا.',
       keyboardShortcuts: 'تعيينات المفاتيح',
       hudGesture: 'إيماءة HUD',
-      screenCapture: 'Appshots',
       notificationAlerts: 'تنبيهات سطح المكتب',
       notificationSounds: 'الأصوات',
       archivedSessions: 'الأرشفة والاحتفاظ',
@@ -141,6 +140,7 @@ export const arSettings = {
       about: 'حول',
       notifications: 'الإشعارات',
       keybinds: 'اختصارات لوحة المفاتيح',
+      appshots: 'Appshots',
       vault: 'كلمات المرور وتسجيلات الدخول',
       plugins: 'الإضافات'
     },

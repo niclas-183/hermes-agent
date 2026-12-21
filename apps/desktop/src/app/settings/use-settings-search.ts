@@ -6,7 +6,7 @@ import { useGatewayRequest } from '@/app/gateway/hooks/use-gateway-request'
 import { $pluginRecords } from '@/contrib/plugins-store'
 import { getEnvVars, getHermesConfigSchema } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { type IconComponent, Monitor, Package, Settings2, SlidersHorizontal, Wrench } from '@/lib/icons'
+import { AppWindow, type IconComponent, Monitor, Package, Settings2, SlidersHorizontal, Wrench } from '@/lib/icons'
 import { type AgentPluginRow, isDesktopRelevantPlugin } from '@/store/agent-plugins'
 import { $activeConnectionId } from '@/store/connections'
 import { $activeGatewayProfile } from '@/store/profile'
@@ -146,7 +146,8 @@ export function useSettingsSearchCatalog(enabled: boolean) {
       view: view as SettingsView,
       label: pageLabels[view],
       icon: Settings2
-    }))
+    })),
+    { view: 'appshots' as const, label: t.settings.nav.appshots, icon: AppWindow }
   ]
 
   const parentOf = (view: SettingsView) => parents.find(parent => parent.view === view)

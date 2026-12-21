@@ -693,6 +693,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       gateway: string
       apiKeys: string
       keybinds: string
+      appshots: string
       keysTools: string
       keysSettings: string
       keysCustom: string

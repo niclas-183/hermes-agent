@@ -171,6 +171,47 @@ describe('Settings breadcrumb clickability (HADESK-395)', () => {
     }
   })
 
+  it('names Appshots as its own destination, Settings › Appshots, with no Keyboard Shortcuts crumb', () => {
+    $shellChoice.set(true)
+    renderSettings('/settings?tab=appshots')
+
+    const breadcrumb = screen.getByRole('navigation', { name: en.commandCenter.settings })
+    expect(breadcrumb.querySelector('[aria-current="page"]')?.textContent).toBe(en.settings.nav.appshots)
+    expect(within(breadcrumb).queryByText(en.settings.nav.keybinds)).toBeNull()
+    expect(screen.getByTestId('settings-search').textContent).toBe('/settings?tab=appshots')
+  })
+
+  it('lists Appshots in the classic column right after Keyboard Shortcuts, which keeps no Appshots child', () => {
+    $shellChoice.set(false)
+    const { container } = renderSettings('/settings?tab=keybinds')
+
+    const destinations = [...container.querySelectorAll('[data-tour^="nav-"]')]
+      .map(item => item.getAttribute('data-tour')!.slice('nav-'.length))
+      .filter(id => !id.startsWith('toggle-') && !id.includes(':'))
+    expect(destinations.indexOf('appshots')).toBe(destinations.indexOf('keybinds') + 1)
+    expect(container.querySelector('[data-tour="nav-keybinds:screen-capture"]')).toBeNull()
+    expect(container.querySelector('[data-tour="nav-keybinds:hud-gesture"]')).toBeTruthy()
+
+    fireEvent.click(container.querySelector('[data-tour="nav-appshots"]')!)
+    expect(screen.getByTestId('settings-search').textContent).toBe('/settings?tab=appshots')
+    expect(container.querySelector('[data-tour="nav-appshots"]')?.getAttribute('aria-current')).toBe('page')
+  })
+
+  it.each(['/settings?tab=keybinds&page=screen-capture', '/settings?tab=keybinds&page=screen-capture&field=x'])(
+    'lands the old Appshots subpage link %s on the Appshots page',
+    entry => {
+      $shellChoice.set(true)
+      renderSettings(entry)
+
+      const params = new URLSearchParams(screen.getByTestId('settings-search').textContent!.split('?')[1])
+      expect(params.get('tab')).toBe('appshots')
+      expect(params.get('page')).toBeNull()
+      expect(params.get('field')).toBe(entry.includes('field=x') ? 'x' : null)
+      const breadcrumb = screen.getByRole('navigation', { name: en.commandCenter.settings })
+      expect(breadcrumb.querySelector('[aria-current="page"]')?.textContent).toBe(en.settings.nav.appshots)
+    }
+  )
+
   it('renders Classic default-subpage middle crumbs as plain text and keeps non-default crumbs clickable', () => {
     $shellChoice.set(false)
     renderSettings('/settings?tab=config:advanced&page=runtime')

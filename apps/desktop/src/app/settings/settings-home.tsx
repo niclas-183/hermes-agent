@@ -10,6 +10,7 @@ import { openExternalLink } from '@/lib/external-link'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
 import {
   Activity,
+  AppWindow,
   Archive,
   BarChart3,
   Bell,
@@ -236,6 +237,13 @@ export function SettingsHome() {
           description: copy.rows.keybinds,
           icon: Keyboard,
           onSelect: () => openTab('keybinds')
+        },
+        {
+          id: 'appshots',
+          label: labels.appshots,
+          description: copy.rows.appshots,
+          icon: AppWindow,
+          onSelect: () => openTab('appshots')
         }
       ]
     },

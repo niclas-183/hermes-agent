@@ -15,6 +15,7 @@ import { triggerHaptic } from '@/lib/haptics'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
 import {
   Activity,
+  AppWindow,
   Archive,
   BarChart3,
   Bell,
@@ -80,6 +81,7 @@ import { SettingsBreadcrumbContext } from './primitives'
 import { PROVIDER_VIEWS, ProvidersSettings, type ProviderView } from './providers-settings'
 import { redesignSettingsLabels, settingsNavigationPresentation } from './redesign-navigation'
 import { redesignNavigationCopy } from './redesign-navigation-copy'
+import { AppshotSettingsPage } from './screenshot-settings'
 import { SessionsSettings } from './sessions-settings'
 import { SettingsHome } from './settings-home'
 import { SettingsSubpageHeader } from './subpage-navigation'
@@ -100,6 +102,7 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   // so saved `?tab=connections` deep links still resolve (redirected below).
   'connections',
   'keybinds',
+  'appshots',
   'keys',
   'vault',
   'notifications',
@@ -112,10 +115,11 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   'about'
 ]
 
-// Pages that take nothing but the resolved sub-page.
+// Pages that take nothing but the resolved sub-page, or nothing at all.
 const SUBPAGE_VIEWS: Partial<Record<SettingsViewId, ComponentType<{ subpage?: string }>>> = {
   'config:appearance': AppearanceSettings,
   about: AboutSettings,
+  appshots: AppshotSettingsPage,
   // 'connections' renders the unified page too so the frame before the alias
   // redirect lands doesn't flash the fallback view.
   connections: GatewaySettings,
@@ -645,6 +649,13 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
             id: 'keybinds',
             label: t.settings.nav.keybinds,
             onSelect: () => setActiveView('keybinds')
+          },
+          {
+            active: activeView === 'appshots',
+            icon: AppWindow,
+            id: 'appshots',
+            label: t.settings.nav.appshots,
+            onSelect: () => setActiveView('appshots')
           },
           {
             active: activeView === 'keys',

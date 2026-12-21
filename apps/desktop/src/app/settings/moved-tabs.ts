@@ -19,6 +19,19 @@ export function movedSettingsTabRedirect(search: string): null | string {
     return `/settings?${params}`
   }
 
+  // Appshots left Keyboard Shortcuts for a page of its own; the rest of the link (a `field`, the
+  // row to highlight under its new id) rides along.
+  if (params.get('tab') === 'keybinds' && params.get('page') === 'screen-capture') {
+    params.set('tab', 'appshots')
+    params.delete('page')
+
+    if (params.get('setting') === 'keybinds.screenshot') {
+      params.set('setting', 'appshots.screenshot')
+    }
+
+    return `/settings?${params}`
+  }
+
   const moved = MOVED_TO_CAPABILITIES[params.get('tab') ?? '']
 
   if (moved === undefined) {

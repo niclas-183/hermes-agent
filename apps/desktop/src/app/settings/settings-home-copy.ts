@@ -12,6 +12,7 @@ export type SettingsHomeRowId =
   | 'appearance'
   | 'notifications'
   | 'keybinds'
+  | 'appshots'
   | 'gateway'
   | 'system'
   | 'about'
@@ -94,6 +95,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'Light or dark, text size, language and background',
       notifications: 'Alerts when Hermes needs you, and its sounds',
       keybinds: 'Keys for common actions, and how to change them',
+      appshots: 'Attach a window’s picture and text to the chat with a shortcut',
       gateway: 'Computers your agents run on, and connecting more of them',
       system: 'Check that Hermes is running well on this computer, and fix problems',
       about: 'Your version, and getting the latest one',
@@ -150,6 +152,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'Clair ou sombre, taille du texte, langue et arrière-plan',
       notifications: 'Les alertes quand Hermes a besoin de vous, et ses sons',
       keybinds: 'Les raccourcis des actions courantes et comment les modifier',
+      appshots: 'Joindre l’image et le texte d’une fenêtre au chat avec un raccourci',
       gateway: 'Les ordinateurs sur lesquels vos agents s’exécutent, et comment en connecter d’autres',
       system: 'Vérifiez que Hermes fonctionne bien sur cet ordinateur et corrigez les problèmes',
       about: 'Votre version et comment obtenir la dernière',
@@ -206,6 +209,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'Hell oder dunkel, Textgröße, Sprache und Hintergrund',
       notifications: 'Hinweise, wenn Hermes dich braucht, und ihre Töne',
       keybinds: 'Tasten für häufige Aktionen und wie du sie änderst',
+      appshots: 'Bild und Text eines Fensters per Kurzbefehl an den Chat anhängen',
       gateway: 'Computer, auf denen deine Agenten laufen, und wie du weitere verbindest',
       system: 'Prüfe, ob Hermes auf diesem Computer gut läuft, und behebe Probleme',
       about: 'Deine Version und wie du die neueste bekommst',
@@ -262,6 +266,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'Claro u oscuro, tamaño del texto, idioma y fondo',
       notifications: 'Avisos cuando Hermes te necesita, y sus sonidos',
       keybinds: 'Teclas para acciones comunes y cómo cambiarlas',
+      appshots: 'Adjuntar la imagen y el texto de una ventana al chat con un atajo',
       gateway: 'Ordenadores donde se ejecutan tus agentes y cómo conectar más',
       system: 'Comprueba que Hermes funciona bien en este ordenador y corrige problemas',
       about: 'Tu versión y cómo obtener la última',
@@ -317,6 +322,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'ライトまたはダーク、文字サイズ、言語、背景',
       notifications: 'Hermes があなたを必要とするときの通知とサウンド',
       keybinds: 'よく使う操作のキーと、その変更方法',
+      appshots: 'ショートカットでウィンドウの画像とテキストをチャットに添付',
       gateway: 'エージェントが動作するコンピューターと、さらに接続する方法',
       system: 'このコンピューターで Hermes が正常に動いているか確認し、問題を修正',
       about: 'バージョンと最新版の入手方法',
@@ -370,6 +376,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: '浅色或深色、文字大小、语言和背景',
       notifications: 'Hermes 需要你时的提醒，以及提示音',
       keybinds: '常用操作的按键，以及如何更改它们',
+      appshots: '用快捷键将窗口的图片和文本附加到对话',
       gateway: '智能体运行的计算机，以及如何连接更多',
       system: '检查 Hermes 在此计算机上是否运行良好，并修复问题',
       about: '你的版本，以及如何获取最新版本',
@@ -423,6 +430,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: '淺色或深色、文字大小、語言和背景',
       notifications: 'Hermes 需要你時的提醒，以及提示音',
       keybinds: '常用操作的按鍵，以及如何變更它們',
+      appshots: '用快速鍵將視窗的圖片和文字附加到對話',
       gateway: '智慧體執行的電腦，以及如何連線更多',
       system: '檢查 Hermes 在這台電腦上是否運作良好，並修正問題',
       about: '你的版本，以及如何取得最新版本',
@@ -479,6 +487,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'Светлая или тёмная тема, размер текста, язык и фон',
       notifications: 'Уведомления, когда Hermes нужен вам, и их звуки',
       keybinds: 'Клавиши для частых действий и способы их изменения',
+      appshots: 'Прикрепить изображение и текст окна к чату сочетанием клавиш',
       gateway: 'Компьютеры, на которых работают ваши агенты, и подключение новых',
       system: 'Проверьте, что Hermes хорошо работает на этом компьютере, и устраните проблемы',
       about: 'Ваша версия и способ получить последнюю',
@@ -534,6 +543,7 @@ const COPY: Record<BundledLocale, SettingsHomeCopy> = {
       appearance: 'فاتح أو داكن، وحجم النص، واللغة، والخلفية',
       notifications: 'التنبيهات عندما يحتاجك Hermes، وأصواتها',
       keybinds: 'مفاتيح الإجراءات الشائعة وكيفية تغييرها',
+      appshots: 'إرفاق صورة نافذة ونصها بالدردشة باختصار',
       gateway: 'أجهزة الكمبيوتر التي يعمل عليها وكلاؤك، وكيفية توصيل المزيد منها',
       system: 'تحقق من أن Hermes يعمل جيدًا على هذا الكمبيوتر، وأصلح المشكلات',
       about: 'إصدارك وكيفية الحصول على أحدث إصدار',

@@ -289,11 +289,15 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
   )
 }
 
+/** The key the gesture presses on both sides: the chord main reports (Windows), else Command (macOS). */
+export const appshotKeyLabel = (locale: string, status: ScreenshotStatus) =>
+  appshotCopy(locale).keys[status.chord ?? 'command']
+
 /** What an appshot is, for the level main has confirmed. Without `appshots` (macOS) it is the picture. */
 export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const keyLabel = status.chord ? c.keys[status.chord] : c.keys.command
+  const keyLabel = appshotKeyLabel(locale, status)
   const level = status.appshots?.level ?? 'image'
   const after = status.appshots?.after ?? 'forward'
 
