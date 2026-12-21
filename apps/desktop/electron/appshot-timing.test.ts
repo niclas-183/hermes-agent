@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { appshotTimingLine, createAppshotTiming } from './appshot-timing'
 
 // Numbers and the fixed keys, in order, and nothing else.
-const LINE = /^\[screenshot\] appshot timing:( (detect|main|policy|image|text|overlay|slot|landed)=(\d+|-)){8}$/
+const LINE = /^\[screenshot\] appshot timing:( (detect|main|policy|image|text|overlay|painted|slot|landed)=(\d+|-)){9}$/
 
 const MS = 1_000_000n
 // The chord's key at 5 s of uptime, on the helper's (and main's) clock.
@@ -38,6 +38,8 @@ describe('appshot timing', () => {
     timing.mark('a', 'image')
     at(96)
     timing.mark('a', 'overlay')
+    at(128)
+    timing.mark('a', 'painted')
     at(400)
     timing.mark('a', 'slot')
     timing.landed('a', 180)
@@ -49,7 +51,7 @@ describe('appshot timing', () => {
     await text.promise
     await Promise.resolve()
 
-    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=12 main=30 policy=30 image=95 text=700 overlay=96 slot=400 landed=580']])
+    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=12 main=30 policy=30 image=95 text=700 overlay=96 painted=128 slot=400 landed=580']])
     expect(log.mock.calls[0]![0]).toMatch(LINE)
     // Once only.
     timing.flightDone('a')
@@ -65,7 +67,7 @@ describe('appshot timing', () => {
     timing.mark('b', 'image')
     timing.flightDone('b')
 
-    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=- main=0 policy=- image=800 text=- overlay=- slot=- landed=-']])
+    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=- main=0 policy=- image=800 text=- overlay=- painted=- slot=- landed=-']])
   })
 
   it.each([
@@ -80,7 +82,7 @@ describe('appshot timing', () => {
     timing.mark('c', 'image')
     timing.flightDone('c')
 
-    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=- main=0 policy=- image=50 text=- overlay=- slot=- landed=-']])
+    expect(log.mock.calls).toEqual([['[screenshot] appshot timing: detect=- main=0 policy=- image=50 text=- overlay=- painted=- slot=- landed=-']])
   })
 
   it("writes what it has at the request's lifetime, and ends the flight at the overlay's cap", async () => {

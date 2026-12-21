@@ -11,6 +11,8 @@ interface Played {
 }
 
 let played: Played[] = []
+// The page's requested frames; none runs on its own.
+let frames: FrameRequestCallback[] = []
 
 /** The overlay page in this document, its inline script run as the window would run it. */
 function loadPage(): AppshotOverlayPage {
@@ -37,6 +39,8 @@ const close = (value: number, expected: number) => expect(value).toBeCloseTo(exp
 
 beforeEach(() => {
   played = []
+  frames = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
   Element.prototype.animate = vi.fn(function (this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
     const animation = { target: this, keyframes, options, startTime: null as number | null }
     played.push(animation)
@@ -46,6 +50,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   Reflect.deleteProperty(Element.prototype, 'animate')
   Reflect.deleteProperty(window, 'appshotOverlay')
   document.head.innerHTML = ''
@@ -69,7 +74,7 @@ describe('the appshot overlay page', () => {
 
   it('flashes a veil on the source rect from a visible grey to opaque white, held, on the shared clock', () => {
     const page = loadPage()
-    page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
+    void page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
 
     const copy = document.getElementById('copy')!
     expect(copy.style).toMatchObject({ left: '100px', top: '80px', width: '800px', height: '600px', visibility: 'visible' })
@@ -88,9 +93,29 @@ describe('the appshot overlay page', () => {
     ])
   })
 
+  it('says the flash is painted only after its first frame, never as soon as it starts', async () => {
+    let painted = false
+    void loadPage()
+      .flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
+      .then(() => (painted = true))
+    expect(played).toHaveLength(1)
+
+    const settled = () => new Promise(resolve => setTimeout(resolve, 0))
+    await settled()
+    expect(painted).toBe(false)
+    // Runs before the first frame is painted.
+    frames.shift()!(0)
+    await settled()
+    expect(painted).toBe(false)
+    // The next frame's: the first one is on the screen.
+    frames.shift()!(16)
+    await settled()
+    expect(painted).toBe(true)
+  })
+
   it('flies the copy on a straight line into the slot, shrinking, its tint fading, then lets it go', () => {
     const page = loadPage()
-    page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
+    void page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
     played = []
     page.fly({ start: START, at: START + 160, slot: SLOT })
 
@@ -162,7 +187,7 @@ describe('the appshot overlay page', () => {
     const source = { x: 60, y: 110, width: 720, height: 450 }
     const slot = { x: 950, y: 712, width: 52, height: 32 }
     const page = loadPage()
-    page.flash({ start: START, source, image: 'data:image/jpeg;base64,AA==' })
+    void page.flash({ start: START, source, image: 'data:image/jpeg;base64,AA==' })
     played = []
     page.fly({ start: START, at: START + 160, slot })
 
@@ -198,7 +223,7 @@ describe('the appshot overlay page', () => {
 
   it('fades the veil off the source rect when there is no flight', () => {
     const page = loadPage()
-    page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
+    void page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
     played = []
     page.fade({ start: START, at: START + 160 })
 

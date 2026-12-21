@@ -7,7 +7,8 @@
 // captures with Electron's desktopCapturer. While main shows the sensitive-app
 // prompt it also reports, content-free, whether the person moved on (ConsentWatch).
 // Right after a chord it may bring Hermes's own window forward, when main asks
-// (RaiseGate).
+// (RaiseGate), and it turns off Windows' open transition on main's overlay windows
+// (StillWindow).
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -112,6 +113,44 @@ internal sealed class ConsentWatch
     }
 }
 
+// A stdin line "<verb> <hwnd> <pid>" naming one of Hermes's own windows (decimal;
+// hwnd 1..0xffffffff, pid > 0). Whether the pid really owns the window is checked where
+// the window is used.
+internal static class WindowCommand
+{
+    // False for any other line.
+    internal static bool Parse(string line, string verb, out long window, out uint pid)
+    {
+        window = 0;
+        pid = 0;
+        string[] parts = line.Split(' ');
+        return parts.Length == 3 && parts[0] == verb &&
+            long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out window) &&
+            window > 0 && window <= 0xffffffffL &&
+            uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out pid) && pid > 0;
+    }
+}
+
+// Main's "still <hwnd> <pid>" for each hidden appshot overlay window: Windows must not play
+// its open transition (a fade and a scale) over the flash. Electron has no API for it. It only
+// changes how Hermes's own window opens, so unlike a raise it needs no chord.
+internal static class StillWindow
+{
+    internal const string Verb = "still";
+    // The reply's reasons besides a failing HRESULT: never a title, class or process name.
+    internal const string Ok = "ok", WrongWindow = "window";
+
+    internal static string Code(int result)
+    {
+        return result == 0 ? Ok : "0x" + result.ToString("X8", CultureInfo.InvariantCulture);
+    }
+
+    internal static string Line(string code)
+    {
+        return "{\"type\":\"still\",\"ok\":" + (code == Ok ? "true" : "false") + ",\"code\":\"" + code + "\"}";
+    }
+}
+
 // Main's "raise <hwnd> <pid>" after an appshot set to bring Hermes forward. The one
 // exception to Hermes never taking the foreground (window-focus-policy.ts): honoured
 // only within WindowMs of the person's own chord, once per chord. The time is the
@@ -130,25 +169,14 @@ internal sealed class RaiseGate
         armed = true;
     }
 
-    // Null, and nothing changes, for a line that is not "raise <hwnd> <pid>" (decimal;
-    // hwnd 1..0xffffffff, pid > 0). Stale outside the window or after this chord's raise;
-    // Ok means the raise may run, and uses the chord up.
+    // Null, and nothing changes, for a line that is not a WindowCommand "raise". Stale
+    // outside the window or after this chord's raise; Ok means the raise may run, and uses
+    // the chord up.
     internal string Request(string line, long now, out long window, out uint pid)
     {
-        window = 0;
-        pid = 0;
-        string[] parts = line.Split(' ');
-        long windowId;
-        uint processId;
-        if (parts.Length != 3 || parts[0] != "raise" ||
-            !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out windowId) ||
-            windowId <= 0 || windowId > 0xffffffffL ||
-            !uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out processId) || processId == 0)
-            return null;
+        if (!WindowCommand.Parse(line, "raise", out window, out pid)) return null;
         if (!armed || now < chordAt || now - chordAt > WindowMs) return Stale;
         armed = false;
-        window = windowId;
-        pid = processId;
         return Ok;
     }
 
@@ -868,6 +896,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private static extern int DwmGetWindowBounds(IntPtr window, int attribute, out WindowRect value, int size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     private static extern int DwmGetWindowFlag(IntPtr window, int attribute, out int value, int size);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     [DllImport("user32.dll")]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")]
@@ -896,6 +926,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
 
     // GA_ROOT; EVENT_SYSTEM_FOREGROUND; WINEVENT_OUTOFCONTEXT (delivered through this thread's message loop).
     private const uint RootAncestor = 2, ForegroundEvent = 3, OutOfContext = 0;
+    // DWMWA_TRANSITIONS_FORCEDISABLED.
+    private const int TransitionsForceDisabled = 3;
 
     private const int MaxProcessChars = 260;
     // The app name is a label for the chip: short, and main drops a longer one.
@@ -956,9 +988,9 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
             Report(consent.Mouse(buttonFlags, Root(GetForegroundWindow()), RootUnderCursor()));
     }
 
-    // Main's raise line after an appshot, its policy lines for the early grab, and its
-    // watch/unwatch lines for the sensitive-app prompt. The foreground hook lives only while a
-    // watch does; out of context, it calls back on this thread.
+    // Main's still line for each overlay window, its raise line after an appshot, its policy
+    // lines for the early grab, and its watch/unwatch lines for the sensitive-app prompt. The
+    // foreground hook lives only while a watch does; out of context, it calls back on this thread.
     public void Command(string line)
     {
         long window;
@@ -967,6 +999,11 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (raised != null)
         {
             RawInputMonitor.Emit(RaiseGate.Line(raised == RaiseGate.Ok ? Raise(window, pid) : raised));
+            return;
+        }
+        if (WindowCommand.Parse(line, StillWindow.Verb, out window, out pid))
+        {
+            RawInputMonitor.Emit(StillWindow.Line(Still(window, pid)));
             return;
         }
         if (gate.Command(line))
@@ -1011,6 +1048,25 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (consentEvent != null) RawInputMonitor.Emit(ConsentWatch.Line(consentEvent));
     }
 
+    // Never a stale or foreign window: only the one Hermes named, still owned by Hermes.
+    private static bool Owned(long windowId, uint pid, out IntPtr window)
+    {
+        // A 32-bit process would overflow on a large handle; HWNDs carry 32 significant bits.
+        window = IntPtr.Size == 8 ? new IntPtr(windowId) : new IntPtr(unchecked((int)windowId));
+        uint owner;
+        return IsWindow(window) && GetWindowThreadProcessId(window, out owner) != 0 && owner == pid;
+    }
+
+    // Nothing documents that DWM takes this attribute from another process, or that every
+    // Windows 11 build honours it for the open transition, so main gets the HRESULT.
+    private static string Still(long windowId, uint pid)
+    {
+        IntPtr window;
+        if (!Owned(windowId, pid, out window)) return StillWindow.WrongWindow;
+        int disabled = 1;
+        return StillWindow.Code(DwmSetWindowAttribute(window, TransitionsForceDisabled, ref disabled, sizeof(int)));
+    }
+
     // Windows lets a process call SetForegroundWindow only when it is the foreground
     // process, received the last input event, or was granted the right by the foreground
     // process through AllowSetForegroundWindow. Hermes, in the background when the chord
@@ -1025,12 +1081,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     // Electron's focus() on its own thread.
     private static string Raise(long windowId, uint pid)
     {
-        // A 32-bit process would overflow on a large handle; HWNDs carry 32 significant bits.
-        IntPtr window = IntPtr.Size == 8 ? new IntPtr(windowId) : new IntPtr(unchecked((int)windowId));
-        uint owner;
-        // Never a stale or foreign window: only the one Hermes named, still owned by Hermes.
-        if (!IsWindow(window) || GetWindowThreadProcessId(window, out owner) == 0 || owner != pid)
-            return RaiseGate.WrongWindow;
+        IntPtr window;
+        if (!Owned(windowId, pid, out window)) return RaiseGate.WrongWindow;
         // Lets Electron's own focus() right after through too, when this helper holds the right.
         AllowSetForegroundWindow(pid);
         IntPtr front = GetForegroundWindow();

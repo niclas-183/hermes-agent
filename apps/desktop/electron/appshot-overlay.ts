@@ -5,10 +5,11 @@
  * captured picture into the real screen rect of the composer's attachment slot ("Recording 3
  * (side-by-side)" in the appshot animation spec).
  *
- * Cosmetic only: nothing here blocks or delays the attachment, the raise or the notice. Every
- * overlay is gone at most CAP_MS after it was shown, and at once on abort, a display change, the
- * Hermes window closing, its renderer dying or any error (one bounded log line, never a title, a
- * URL or a rect).
+ * Cosmetic only: nothing here blocks or delays the attachment or the notice, and the raise waits
+ * only for the flash's first painted frame, at most RAISE_AFTER_FLASH_MAX_MS (50 ms, in
+ * command-screenshot.ts). Every overlay is gone at most CAP_MS after it was shown, and at once on
+ * abort, a display change, the Hermes window closing, its renderer dying or any error (one bounded
+ * log line, never a title, a URL or a rect).
  */
 import {
   displaysToCover,
@@ -63,6 +64,7 @@ export interface OverlayWindow {
   isDestroyed(): boolean
   destroy(): void
   showInactive(): void
+  getNativeWindowHandle(): Buffer
   setAlwaysOnTop(flag: boolean, level: 'screen-saver'): void
   setIgnoreMouseEvents(ignore: boolean): void
   loadURL(url: string): Promise<void>
@@ -86,6 +88,13 @@ export interface OverlayHost {
 
 export interface AppshotOverlayDeps {
   createWindow(options: AppshotOverlayWindowOptions): OverlayWindow
+  /**
+   * Asks for no Windows open transition (a fade and a scale) on a new, still hidden window: it would
+   * distort the flash. Fire and forget: pre-warmed at the chord or as the grab starts, the window is
+   * shown some 35 ms later at the earliest, ample for the answer. A late answer only lets the
+   * transition play.
+   */
+  stillWindow?(window: OverlayWindow): void
   screen: {
     getAllDisplays(): OverlayDisplay[]
     /** Electron's `screen.screenToDipRect(null, rect)`. */
@@ -106,8 +115,12 @@ export interface AppshotOverlayDeps {
 export interface AppshotOverlay {
   /** Hidden overlay windows for a captured window, loading the page so showing them later costs nothing. */
   prewarm(id: string, owner: number, bounds: unknown, host: OverlayHost): void
-  /** Shows the overlays and starts the flash; false when nothing is shown. */
-  play(id: string, owner: number, png: Uint8Array | undefined): boolean
+  /**
+   * Shows the overlays and starts the flash; null when nothing is shown. The promise never rejects:
+   * true once every overlay has painted the flash's first frame, false at once when one failed or
+   * the overlays went away before that.
+   */
+  play(id: string, owner: number, png: Uint8Array | undefined): Promise<boolean> | null
   /** How the raise ended: only `front` waits for a landing. */
   outcome(id: string, result: AppshotPresentation): void
   /** The renderer's slot rect (CSS px): starts the flight, or null when it cannot land. */
@@ -184,12 +197,13 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
   }
 
   const send = <K extends keyof AppshotOverlayPage>(current: Session, method: K, plan: (layer: Layer) => Parameters<AppshotOverlayPage[K]>[0]) => {
-    for (const layer of current.layers) {
+    return current.layers.map(layer => {
       const code = `window.appshotOverlay.${method}(${JSON.stringify(plan(layer))})`
-      layer.loaded
+
+      return layer.loaded
         .then(() => (session === current && !layer.win.isDestroyed() ? layer.win.webContents.executeJavaScript(code) : undefined))
         .catch(() => fail(current, 'script'))
-    }
+    })
   }
 
   const spawn = (current: Session, origin: OverlayRect) => {
@@ -197,6 +211,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
     // Owned from here on: a later throw still destroys it.
     const layer: Layer = { win, origin, loaded: Promise.resolve() }
     current.layers.push(layer)
+    deps.stillWindow?.(win)
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setIgnoreMouseEvents(true)
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -214,7 +229,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
     current.phase = 'fade'
     const now = deps.now()
     const at = Math.max(now, current.t0 + TIMING.flashEndMs)
-    send(current, 'fade', () => ({ start: current.t0, at }))
+    void send(current, 'fade', () => ({ start: current.t0, at }))
     after(current, at - now + TIMING.fadeMs + CLOSE_AFTER_FADE_MS, () => end(current))
   }
 
@@ -253,7 +268,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
       const current = session
 
       if (!owns(current, id, owner) || current.phase !== 'warm') {
-        return false
+        return null
       }
 
       try {
@@ -262,21 +277,25 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
         if (!image) {
           end(current)
 
-          return false
+          return null
         }
 
         current.layers.forEach(({ win }) => win.showInactive())
         current.t0 = deps.now()
         current.phase = 'flash'
-        send(current, 'flash', layer => ({ start: current.t0, source: toDisplayLocal(current.source, layer.origin), image }))
+        const painted = Promise.withResolvers<boolean>()
+        // Every failure ends the session, and a page that is gone may never answer.
+        current.cleanups.push(() => painted.resolve(false))
+        const flashes = send(current, 'flash', layer => ({ start: current.t0, source: toDisplayLocal(current.source, layer.origin), image }))
+        void Promise.all(flashes).then(() => painted.resolve(true))
         after(current, APPSHOT_OVERLAY_CAP_MS, () => end(current))
         after(current, LAND_DEADLINE_MS, () => fade(current))
 
-        return true
+        return painted.promise
       } catch {
         fail(current, 'show')
 
-        return false
+        return null
       }
     },
 
@@ -313,7 +332,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
         const now = deps.now()
         const at = Math.max(now, current.t0 + TIMING.flashEndMs)
         const lands = at + TIMING.flightMs
-        send(current, 'fly', layer => ({ start: current.t0, at, slot: toDisplayLocal(slot, layer.origin) }))
+        void send(current, 'fly', layer => ({ start: current.t0, at, slot: toDisplayLocal(slot, layer.origin) }))
         after(current, lands - now + CLOSE_AFTER_LANDING_MS, () => end(current))
 
         return { landsInMs: lands - now }

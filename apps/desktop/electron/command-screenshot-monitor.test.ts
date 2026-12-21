@@ -341,6 +341,52 @@ test('Windows: asks the helper to raise Hermes over stdin and settles only on a 
   }
 })
 
+test('Windows: asks the helper for no open transition on a window, and hands on only a fixed answer', () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const written = () => write.mock.calls.map(call => String(call[0]))
+  const captures: CommandScreenshotCapture[] = []
+  const codes: string[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.onStill(code => codes.push(code))
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+
+  // Nothing goes to a helper that is not ready yet.
+  assert.equal(monitor.still(0x1234, 42), false)
+  child.stdout.write('{"type":"ready"}\n')
+
+  for (const [hwnd, pid] of [[0, 42], [1.5, 42], [0x100000000, 42], [0x1234, 0], [0x1234, -1]]) {
+    assert.equal(monitor.still(hwnd, pid), false)
+  }
+  assert.deepEqual(written(), [])
+
+  assert.equal(monitor.still(0x1234, 42), true)
+  assert.deepEqual(written(), ['still 4660 42\n'])
+
+  for (const line of [
+    { ok: true, code: 'ok' },
+    { ok: false, code: 'window' },
+    { ok: false, code: '0x80070005' },
+    { ok: false, code: 'Notepad' },
+    { ok: false, code: '0x8007' },
+    { ok: false, code: '0x80070005 Notepad' },
+    { ok: false, code: 'ok' },
+    { ok: true, code: 'window' },
+    { ok: 'true', code: 'ok' },
+    { ok: false },
+    { code: 'window' }
+  ]) {
+    child.stdout.write(`${JSON.stringify({ type: 'still', ...line })}\n`)
+  }
+  assert.deepEqual(codes, ['ok', 'window', '0x80070005'])
+  assert.deepEqual(captures, [])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
 test("Windows: hands the helper main's grab directory and its policy, never before it is ready", () => {
   const child = new FakeChild()
   const write = vi.spyOn(child.stdin, 'write')
@@ -479,7 +525,7 @@ test('Windows: routes only well-formed grab lines, a file name or a fixed failur
   child.emit('close', 0, null)
 })
 
-test('macOS: the helper never gets a raise line', async () => {
+test('macOS: the helper never gets a raise or a still line', async () => {
   const child = new FakeChild()
   const write = vi.spyOn(child.stdin, 'write')
   const monitor = new CommandScreenshotMonitor({ platform: 'darwin', spawn: () => child })
@@ -490,6 +536,7 @@ test('macOS: the helper never gets a raise line', async () => {
   child.stdout.write('{"type":"ready"}\n')
 
   assert.equal(await monitor.raise(0x1234, 42), 'unavailable')
+  assert.equal(monitor.still(0x1234, 42), false)
   assert.equal(write.mock.calls.length, 0)
   monitor.stop()
   child.emit('close', 0, null)

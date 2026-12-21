@@ -41,6 +41,7 @@ function fakeWindow(options: AppshotOverlayWindowOptions, script: () => Promise<
     focus: vi.fn(),
     setAlwaysOnTop: vi.fn(),
     setIgnoreMouseEvents: vi.fn(),
+    getNativeWindowHandle: () => Buffer.alloc(8),
     loadURL: vi.fn(async (_url: string) => undefined),
     webContents: {
       executeJavaScript: vi.fn(async (_code: string) => script()),
@@ -171,7 +172,7 @@ describe('appshot overlay windows', () => {
     const env = setup({ displays: [PRIMARY, LEFT] })
     env.overlay.prewarm('a', OWNER, { x: -1500, y: 100, width: 800, height: 600 }, env.host)
 
-    expect(env.overlay.play('a', OWNER, PNG)).toBe(true)
+    expect(env.overlay.play('a', OWNER, PNG)).not.toBeNull()
     const t0 = Date.now()
 
     for (const win of env.windows) {
@@ -190,7 +191,7 @@ describe('appshot overlay windows', () => {
   it('downscales the copy to at most 1600 px wide', () => {
     const env = setup()
     env.overlay.prewarm('a', OWNER, { x: 0, y: 0, width: 1910, height: 1000 }, env.host)
-    env.overlay.play('a', OWNER, PNG)
+    void env.overlay.play('a', OWNER, PNG)
 
     expect(env.deps.encodeImage).toHaveBeenCalledWith(PNG, 1600)
   })
@@ -198,7 +199,7 @@ describe('appshot overlay windows', () => {
   it('creates no window when Windows animation effects are off or the source rect is unusable', () => {
     const off = setup({ animations: false })
     off.overlay.prewarm('a', OWNER, SOURCE, off.host)
-    expect(off.overlay.play('a', OWNER, PNG)).toBe(false)
+    expect(off.overlay.play('a', OWNER, PNG)).toBeNull()
     expect(off.windows).toEqual([])
 
     const bad = setup()
@@ -210,11 +211,58 @@ describe('appshot overlay windows', () => {
     const env = setup()
     env.overlay.prewarm('a', OWNER, SOURCE, env.host)
 
-    expect(env.overlay.play('b', OWNER, PNG)).toBe(false)
-    expect(env.overlay.play('a', OWNER + 1, PNG)).toBe(false)
-    expect(env.overlay.play('a', OWNER, PNG)).toBe(true)
-    expect(env.overlay.play('a', OWNER, PNG)).toBe(false)
+    expect(env.overlay.play('b', OWNER, PNG)).toBeNull()
+    expect(env.overlay.play('a', OWNER + 1, PNG)).toBeNull()
+    expect(env.overlay.play('a', OWNER, PNG)).not.toBeNull()
+    expect(env.overlay.play('a', OWNER, PNG)).toBeNull()
     expect(env.windows[0]!.showInactive).toHaveBeenCalledOnce()
+  })
+})
+
+describe('appshot overlay first frame', () => {
+  // Two overlays flashing, each page's answer in the test's hands.
+  function flashing() {
+    const env = setup({ displays: [PRIMARY, LEFT] })
+    const answers: PromiseWithResolvers<unknown>[] = []
+    env.failScripts(() => {
+      const answer = Promise.withResolvers<unknown>()
+      answers.push(answer)
+
+      return answer.promise
+    })
+    env.overlay.prewarm('a', OWNER, { x: -100, y: 0, width: 400, height: 300 }, env.host)
+    const settled = vi.fn<(painted: boolean) => void>()
+    void env.overlay.play('a', OWNER, PNG)!.then(settled)
+
+    return { ...env, answers, settled }
+  }
+
+  it('settles once every overlay has painted the flash, and not before', async () => {
+    const { answers, settled } = flashing()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toHaveLength(2)
+
+    answers[0]!.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).not.toHaveBeenCalled()
+
+    answers[1]!.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it.each([
+    ['one page fails', (env: ReturnType<typeof flashing>) => env.answers[0]!.reject(new Error('boom'))],
+    ['a renderer dies', (env: ReturnType<typeof flashing>) => env.windows[1]!.on.get('render-process-gone')!({ preventDefault: () => undefined })],
+    ['the appshot is cancelled', (env: ReturnType<typeof flashing>) => env.overlay.cancel('a')]
+  ])('settles at once, unpainted, when %s, though a page never answers', async (_case, act) => {
+    const env = flashing()
+    await vi.advanceTimersByTimeAsync(0)
+    act(env)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(env.settled).toHaveBeenCalledExactlyOnceWith(false)
+    expect(env.alive()).toEqual([])
   })
 })
 
@@ -222,7 +270,7 @@ describe('appshot overlay landing', () => {
   function flashing(options?: Parameters<typeof setup>[0]) {
     const env = setup(options)
     env.overlay.prewarm('a', OWNER, SOURCE, env.host)
-    env.overlay.play('a', OWNER, PNG)
+    void env.overlay.play('a', OWNER, PNG)
 
     return { ...env, t0: Date.now() }
   }
@@ -315,7 +363,7 @@ describe('appshot overlay cleanup', () => {
     })
     env.failScripts(() => new Promise(() => undefined))
     env.overlay.prewarm('a', OWNER, SOURCE, env.host)
-    env.overlay.play('a', OWNER, PNG)
+    void env.overlay.play('a', OWNER, PNG)
 
     await vi.advanceTimersByTimeAsync(APPSHOT_OVERLAY_CAP_MS - 1)
     expect(env.alive()).toHaveLength(1)
@@ -336,13 +384,13 @@ describe('appshot overlay cleanup', () => {
       env.overlay.prewarm('a', OWNER, { x: -100, y: 0, width: 400, height: 300 }, env.host)
 
       if (shown) {
-        env.overlay.play('a', OWNER, PNG)
+        void env.overlay.play('a', OWNER, PNG)
       }
 
       act(env)
       expect(env.windows).toHaveLength(2)
       expect(env.alive()).toEqual([])
-      expect(env.overlay.play('a', OWNER, PNG)).toBe(false)
+      expect(env.overlay.play('a', OWNER, PNG)).toBeNull()
     }
   })
 
@@ -361,7 +409,7 @@ describe('appshot overlay cleanup', () => {
     const env = setup({ displays: [PRIMARY, LEFT] })
     env.failScripts(() => Promise.reject(new Error(`boom at ${JSON.stringify(SOURCE)}`)))
     env.overlay.prewarm('a', OWNER, { x: -100, y: 0, width: 400, height: 300 }, env.host)
-    env.overlay.play('a', OWNER, PNG)
+    void env.overlay.play('a', OWNER, PNG)
     await vi.advanceTimersByTimeAsync(0)
 
     expect(env.alive()).toEqual([])
@@ -378,7 +426,7 @@ describe('appshot overlay cleanup', () => {
 
     const undecodable = setup({ image: null })
     undecodable.overlay.prewarm('a', OWNER, SOURCE, undecodable.host)
-    expect(undecodable.overlay.play('a', OWNER, PNG)).toBe(false)
+    expect(undecodable.overlay.play('a', OWNER, PNG)).toBeNull()
     expect(undecodable.windows[0]!.showInactive).not.toHaveBeenCalled()
     expect(undecodable.alive()).toEqual([])
   })
@@ -387,7 +435,7 @@ describe('appshot overlay cleanup', () => {
     const env = setup()
     env.overlay.prewarm('a', OWNER, SOURCE, env.host)
 
-    expect(env.overlay.play('a', OWNER, undefined)).toBe(false)
+    expect(env.overlay.play('a', OWNER, undefined)).toBeNull()
     expect(env.windows[0]!.showInactive).not.toHaveBeenCalled()
     expect(env.alive()).toEqual([])
   })

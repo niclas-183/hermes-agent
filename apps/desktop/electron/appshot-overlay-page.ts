@@ -49,7 +49,8 @@ export interface FadePlan {
 }
 
 export interface AppshotOverlayPage {
-  flash(plan: FlashPlan): void
+  /** Resolves once the flash's first frame has been painted. */
+  flash(plan: FlashPlan): Promise<void>
   fly(plan: FlyPlan): void
   fade(plan: FadePlan): void
 }
@@ -111,6 +112,10 @@ const SCRIPT = String.raw`
         { opacity: 0.25, filter: 'brightness(0.6)' },
         { opacity: 1, filter: 'brightness(1)' }
       ], { duration: TIMING.flashMs, easing: 'ease-in' })
+      // The first callback runs before the frame with the veil is painted, the second after it.
+      return new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
     },
     fly(plan) {
       if (!source) { return }

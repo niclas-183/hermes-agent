@@ -240,6 +240,30 @@ internal static class CommandScreenshotGestureTest
             RaiseGate.Line(RaiseGate.Stale));
     }
 
+    private static string Still(string line)
+    {
+        long window;
+        uint pid;
+        if (!WindowCommand.Parse(line, StillWindow.Verb, out window, out pid)) return "refused";
+        return window.ToString(CultureInfo.InvariantCulture) + " " + pid.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static void StillWindowCases()
+    {
+        Expect("a still line needs no chord", "4660 42", Still("still 4660 42"));
+        Expect("still takes the largest HWND and pid", "4294967295 4294967295", Still("still 4294967295 4294967295"));
+        foreach (string bad in new[] { "still", "still 4660", "still 0 42", "still -1 42", "still 4294967296 42",
+            "still 4660 0", "still 4660 -1", "still 4660 4294967296", "still 0x1234 42", "still  4660 42",
+            "STILL 4660 42", "still 4660 42 1", "raise 4660 42", "" })
+            Expect("still refuses \"" + bad + "\"", "refused", Still(bad));
+
+        Expect("transitions off", "{\"type\":\"still\",\"ok\":true,\"code\":\"ok\"}", StillWindow.Line(StillWindow.Code(0)));
+        Expect("a refused attribute reports its HRESULT", "{\"type\":\"still\",\"ok\":false,\"code\":\"0x80070005\"}",
+            StillWindow.Line(StillWindow.Code(unchecked((int)0x80070005))));
+        Expect("a stale or foreign window", "{\"type\":\"still\",\"ok\":false,\"code\":\"window\"}",
+            StillWindow.Line(StillWindow.WrongWindow));
+    }
+
     // Replays --verify's poll against a fake clock: polls (where the check passes), sleeps, result.
     private static string Wait(int passAt, int clockStepMs)
     {
@@ -660,6 +684,7 @@ internal static class CommandScreenshotGestureTest
 
         ConsentWatchCases();
         RaiseGateCases();
+        StillWindowCases();
         ForegroundWaitCases();
         ReadLinesCases();
         GrabGateCases();

@@ -30,14 +30,19 @@ type RaisedReason = 'ok' | 'stale' | 'window' | 'refused'
 /** `timeout`: no answer in time; `unavailable`: nothing was sent (not Windows, or no ready helper). */
 export type NativeRaiseResult = RaisedReason | 'timeout' | 'unavailable'
 
+/** The helper's answer to a still line (StillWindow in command-screenshot-monitor-win.cs): `ok`, `window`, or the failing HRESULT. */
+export type StillCode = 'ok' | 'window' | `0x${string}`
+
 type HelperMessage =
   | CommandScreenshotCapture
   | GrabMessage
   | { type: 'consent'; event: ConsentEvent }
   | { type: 'raised'; reason: RaisedReason }
+  | { type: 'still'; code: StillCode }
 
 const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outside', 'away'])
 const RAISED_REASONS: ReadonlySet<unknown> = new Set<RaisedReason>(['ok', 'stale', 'window', 'refused'])
+const STILL_CODE = /^(?:ok|window|0x[0-9A-F]{8})$/
 const GRAB_FAILURE_CODES: ReadonlySet<unknown> = new Set(GRAB_FAILURES)
 const GATES: ReadonlySet<unknown> = new Set(['allowed', 'consent', 'skip'])
 // "<32 hex>.png"; the exact form is checked where the name is joined (appshot-grab.ts).
@@ -70,6 +75,14 @@ function parseMessage(message: Record<string, unknown>): HelperMessage | null {
 
     return typeof ok === 'boolean' && RAISED_REASONS.has(reason) && ok === (reason === 'ok')
       ? { type: 'raised', reason: reason as RaisedReason }
+      : null
+  }
+
+  if (message.type === 'still') {
+    const { ok, code } = message
+
+    return typeof ok === 'boolean' && typeof code === 'string' && STILL_CODE.test(code) && ok === (code === 'ok')
+      ? { type: 'still', code: code as StillCode }
       : null
   }
 
@@ -183,6 +196,7 @@ export class CommandScreenshotMonitor {
   private consent: { onEvent: (event: ConsentEvent) => void } | undefined
   private raising: { settle: (result: NativeRaiseResult) => void } | undefined
   private grabbed: ((grab: GrabMessage) => void) | undefined
+  private stilled: ((code: StillCode) => void) | undefined
 
   constructor(private readonly options: MonitorOptions = {}) {
     const windows = (options.platform ?? process.platform) === 'win32'
@@ -243,6 +257,8 @@ export class CommandScreenshotMonitor {
           this.consent?.onEvent(message.event)
         } else if (message.type === 'raised') {
           this.raising?.settle(message.reason)
+        } else if (message.type === 'still') {
+          this.stilled?.(message.code)
         } else if (message.type === 'grab') {
           this.grabbed?.(message)
         } else {
@@ -286,6 +302,22 @@ export class CommandScreenshotMonitor {
       this.consent = undefined
       this.monitor.send('unwatch')
     }
+  }
+
+  /** Windows: where the answers to `still` go (one listener; a newer one replaces it). Only the log needs them. */
+  onStill(listener: (code: StillCode) => void): void {
+    this.stilled = listener
+  }
+
+  /**
+   * Windows: asks the resident helper to turn off Windows' open transition on `hwnd` (Hermes's own
+   * window, owned by `pid`; StillWindow in command-screenshot-monitor-win.cs). Never waited for: the
+   * answer goes to `onStill`. False when nothing was sent, as always to the macOS helper.
+   */
+  still(hwnd: number, pid: number): boolean {
+    const platform = this.options.platform ?? process.platform
+
+    return platform === 'win32' && isWindowHandle(hwnd) && isWindowHandle(pid) && this.monitor.send(`still ${hwnd} ${pid}`)
   }
 
   /**

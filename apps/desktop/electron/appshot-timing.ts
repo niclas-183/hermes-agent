@@ -5,9 +5,12 @@
  * in command-screenshot-monitor-win.cs), so main measures its own phases against it directly. An
  * implausible helper time (in the future, or older than 10 s) falls back to main's receipt.
  *
+ * `painted=-` means the overlay failed, or its first frame came after the line was written (say,
+ * after `landed` with no text pending).
+ *
  * Numbers and fixed keys only: never a title, path, text, process name or reason word.
  */
-export const APPSHOT_TIMING_KEYS = ['detect', 'main', 'policy', 'image', 'text', 'overlay', 'slot', 'landed'] as const
+export const APPSHOT_TIMING_KEYS = ['detect', 'main', 'policy', 'image', 'text', 'overlay', 'painted', 'slot', 'landed'] as const
 export type AppshotTimingKey = (typeof APPSHOT_TIMING_KEYS)[number]
 type Values = Partial<Record<AppshotTimingKey, number>>
 
