@@ -188,6 +188,56 @@ internal static class CommandScreenshotGestureTest
             ConsentWatch.Line(ConsentWatch.AwayEvent));
     }
 
+    // "ok <hwnd> <pid>", "stale", or "refused" for a line that is not a raise.
+    private static string Gate(RaiseGate gate, string line, long now)
+    {
+        long window;
+        uint pid;
+        string reason = gate.Request(line, now, out window, out pid);
+        if (reason == null) return "refused";
+        if (reason != RaiseGate.Ok) return reason;
+        return reason + " " + window.ToString(CultureInfo.InvariantCulture) + " " +
+            pid.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static RaiseGate ChordAt(long now)
+    {
+        RaiseGate gate = new RaiseGate();
+        gate.Chord(now);
+        return gate;
+    }
+
+    private static void RaiseGateCases()
+    {
+        Expect("no chord, no raise", "stale", Gate(new RaiseGate(), "raise 4660 42", 0));
+        Expect("a raise 2999 ms after the chord", "ok 4660 42", Gate(ChordAt(1000), "raise 4660 42", 3999));
+        Expect("a raise 3000 ms after the chord", "ok 4660 42", Gate(ChordAt(1000), "raise 4660 42", 4000));
+        Expect("a raise 3001 ms after the chord is stale", "stale", Gate(ChordAt(1000), "raise 4660 42", 4001));
+        Expect("a raise timed before the chord is stale", "stale", Gate(ChordAt(1000), "raise 4660 42", 999));
+
+        RaiseGate once = ChordAt(1000);
+        Expect("the first raise for a chord", "ok 4660 42", Gate(once, "raise 4660 42", 1100));
+        Expect("a second raise for the same chord is stale", "stale", Gate(once, "raise 4660 42", 1200));
+        once.Chord(5000);
+        Expect("the next chord allows one raise again", "ok 4660 42", Gate(once, "raise 4660 42", 5010));
+
+        foreach (string bad in new[] { "raise", "raise 4660", "raise 0 42", "raise -1 42", "raise 4294967296 42",
+            "raise 4660 0", "raise 4660 -1", "raise 4660 +42", "raise 4660 4294967296", "raise 0x1234 42",
+            "raise  4660 42", "RAISE 4660 42", "raise 4660 42 1", "raise 4660 4.2", "watch 256 512", "unwatch", "" })
+        {
+            RaiseGate gate = ChordAt(1000);
+            Expect("refuses \"" + bad + "\"", "refused", Gate(gate, bad, 1010));
+            Expect("\"" + bad + "\" leaves the chord unused", "ok 4660 42", Gate(gate, "raise 4660 42", 1020));
+        }
+        Expect("the largest HWND and pid are accepted", "ok 4294967295 4294967295",
+            Gate(ChordAt(0), "raise 4294967295 4294967295", 0));
+
+        Expect("the reply carries only the outcome", "{\"type\":\"raised\",\"ok\":true,\"reason\":\"ok\"}",
+            RaiseGate.Line(RaiseGate.Ok));
+        Expect("a refused reply", "{\"type\":\"raised\",\"ok\":false,\"reason\":\"stale\"}",
+            RaiseGate.Line(RaiseGate.Stale));
+    }
+
     // Replays --verify's poll against a fake clock: polls (where the check passes), sleeps, result.
     private static string Wait(int passAt, int clockStepMs)
     {
@@ -385,6 +435,7 @@ internal static class CommandScreenshotGestureTest
         Expect("an empty name is left out", "False", CommandScreenshotInput.PlainProcessName("").ToString());
 
         ConsentWatchCases();
+        RaiseGateCases();
         ForegroundWaitCases();
         ReadLinesCases();
 

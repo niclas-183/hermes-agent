@@ -6,6 +6,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
 import { approveAppshot, changeOptions, readOptions, savedOptions, verifyForeground } from './appshot-policy'
+import { raiseForAppshot } from './appshot-raise'
 import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
 import {
@@ -78,7 +79,9 @@ export function installCommandScreenshot({
   let chord: ScreenshotChord = 'alt'
   let options = readOptions()
   let lifetime = new AbortController()
-  let presentation: { id: string; owner: number; ready: Promise<void> } | undefined
+  let presentation: { id: string; owner: number; ready: Promise<void>; chordAt: number | undefined } | undefined
+  // When the latest gesture's chord reached main: a raise is honoured only right after it.
+  let chordSeen: { id: string; at: number } | undefined
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
   let generation = 0
@@ -104,6 +107,7 @@ export function installCommandScreenshot({
     lifetime.abort()
     lifetime = new AbortController()
     presentation = undefined
+    chordSeen = undefined
     capture.clear()
     clearTextJobs()
   }
@@ -226,6 +230,7 @@ export function installCommandScreenshot({
 
         if (requestId) {
           presentation = undefined
+          chordSeen = { id: requestId, at: Date.now() }
           const { destination, after } = options
           recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
         }
@@ -370,7 +375,8 @@ export function installCommandScreenshot({
     if (windows && typeof requestId === 'string') {
       const job = textJobs.get(requestId)
       if (result.ok) {
-        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve() }
+        const chordAt = chordSeen?.id === requestId ? chordSeen.at : undefined
+        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve(), chordAt }
         setTimeout(() => { if (presentation?.id === requestId) {presentation = undefined} }, TEXT_JOB_TTL_MS).unref?.()
       }
       else if (job?.owner === owner && result.reason !== 'expired') {textJobs.delete(requestId)}
@@ -389,15 +395,17 @@ export function installCommandScreenshot({
     const win = trustedWindow(event)
     if (!win || pending !== presentation || !recipients.has(pending.owner)) {return false}
     presentation = undefined
-    if (options.after === 'background') {
-      win.flashFrame(true)
-      setTimeout(() => { if (!win.isDestroyed()) {win.flashFrame(false)} }, 2000).unref?.()
-      return true
-    }
-    if (win.isMinimized()) {win.restore()}
-    win.show()
-    win.focus()
-    return true
+    // Only Windows ever has a presentation. HWNDs carry 32 significant bits.
+    return raiseForAppshot({
+      win,
+      after: options.after,
+      chordAt: pending.chordAt,
+      now: Date.now(),
+      handle: win.getNativeWindowHandle().readUInt32LE(0),
+      pid: process.pid,
+      nativeRaise: (hwnd, pid) => monitor.raise(hwnd, pid),
+      log: line => log(`[screenshot] ${line}`)
+    })
   })
   handle('text', async (event, requestId): Promise<ScreenshotTextResult> => {
     const job = typeof requestId === 'string' ? textJobs.get(requestId) : undefined

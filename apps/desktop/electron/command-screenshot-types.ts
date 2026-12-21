@@ -15,6 +15,8 @@ export interface AppshotPrompt {
   level: AppshotOptions['level']
 }
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
+/** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
+export type AppshotPresentation = 'front' | 'background' | false
 /** What the Windows helper saw while the sensitive-app prompt was up but not focused: a key, a click outside it, or another window in front. */
 export type ConsentEvent = 'key' | 'outside' | 'away'
 /** The consent card's measured size (CSS px, shadow room included), so the window fits it. */
@@ -113,7 +115,7 @@ export interface ScreenshotApi {
   decide(choice: AppshotDecision): void
   /** The consent window only: its card's size, sent once before main shows it. */
   fit(size: AppshotPromptSize): void
-  present(requestId: string): Promise<boolean>
+  present(requestId: string): Promise<AppshotPresentation>
   openPermissionSettings(kind: 'input' | 'screen'): Promise<void>
   onStatus(callback: (status: ScreenshotStatus) => void): () => void
   onRequest(callback: (requestId: string, route?: AppshotRoute) => void): () => void

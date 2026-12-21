@@ -17,7 +17,7 @@ import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } f
 import { useComposerScreenshot } from './use-composer-screenshot'
 
 const listeners = new Set<Parameters<ScreenshotApi['onRequest']>[0]>()
-const present = vi.fn().mockResolvedValue(true)
+const present = vi.fn<ScreenshotApi['present']>().mockResolvedValue('front')
 const capture = vi.fn<ScreenshotApi['capture']>()
 const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(
@@ -173,6 +173,40 @@ describe('screenshot composer routing', () => {
     expect(parseAppshotText(onAttachText.mock.calls[0]![0])?.links).toEqual(links)
     expect(present).toHaveBeenCalledWith('request')
   })
+  it.each([
+    ['chosen', 'background'],
+    ['fallen back to, because Windows kept Hermes behind', 'forward']
+  ] as const)('says the appshot was attached, with its Open action, when the background is %s', async (_case, after) => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    present.mockResolvedValueOnce('background')
+    await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after })))
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect(present).toHaveBeenCalledExactlyOnceWith('request')
+    expect($notifications.get()[0]).toMatchObject({
+      kind: 'info',
+      message: appshotCopy('en').attached,
+      action: { label: appshotCopy('en').open }
+    })
+  })
+
+  it('says nothing when Hermes came to the front, or when nothing was presented', async () => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
+
+    for (const presented of ['front', false] as const) {
+      present.mockResolvedValueOnce(presented)
+      await act(async () => listeners.forEach(listener => listener(`request-${presented}`, { destination: 'current', after: 'forward' })))
+      await waitFor(() => expect(present).toHaveBeenLastCalledWith(`request-${presented}`))
+    }
+
+    await act(async () => undefined)
+    expect($notifications.get()).toEqual([])
+  })
+
   it('attaches once to the active split composer even without document focus, preserving its draft', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1, 2, 3]) })

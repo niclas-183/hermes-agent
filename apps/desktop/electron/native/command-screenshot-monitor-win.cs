@@ -3,7 +3,8 @@
 // command-screenshot-gesture.cs. It reports which window is in front when the
 // chord fires and never captures pixels; Electron's desktopCapturer does that
 // in the main process. While main shows the sensitive-app prompt it also reports,
-// content-free, whether the person moved on (ConsentWatch).
+// content-free, whether the person moved on (ConsentWatch). Right after a chord it
+// may bring Hermes's own window forward, when main asks (RaiseGate).
 using System;
 using System.Diagnostics;
 using System.Globalization;
@@ -99,6 +100,52 @@ internal sealed class ConsentWatch
     }
 }
 
+// Main's "raise <hwnd> <pid>" after an appshot set to bring Hermes forward. The one
+// exception to Hermes never taking the foreground (window-focus-policy.ts): honoured
+// only within WindowMs of the person's own chord, once per chord. The time is the
+// helper's input clock; a chord counts only when it reported a capture target.
+internal sealed class RaiseGate
+{
+    internal const long WindowMs = 3000;
+    // The reply's reasons, a fixed set: never a title, class or process name.
+    internal const string Ok = "ok", Stale = "stale", WrongWindow = "window", Refused = "refused";
+    private long chordAt;
+    private bool armed;
+
+    internal void Chord(long now)
+    {
+        chordAt = now;
+        armed = true;
+    }
+
+    // Null, and nothing changes, for a line that is not "raise <hwnd> <pid>" (decimal;
+    // hwnd 1..0xffffffff, pid > 0). Stale outside the window or after this chord's raise;
+    // Ok means the raise may run, and uses the chord up.
+    internal string Request(string line, long now, out long window, out uint pid)
+    {
+        window = 0;
+        pid = 0;
+        string[] parts = line.Split(' ');
+        long windowId;
+        uint processId;
+        if (parts.Length != 3 || parts[0] != "raise" ||
+            !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out windowId) ||
+            windowId <= 0 || windowId > 0xffffffffL ||
+            !uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out processId) || processId == 0)
+            return null;
+        if (!armed || now < chordAt || now - chordAt > WindowMs) return Stale;
+        armed = false;
+        window = windowId;
+        pid = processId;
+        return Ok;
+    }
+
+    internal static string Line(string reason)
+    {
+        return "{\"type\":\"raised\",\"ok\":" + (reason == Ok ? "true" : "false") + ",\"reason\":\"" + reason + "\"}";
+    }
+}
+
 // --verify: after "Allow", the prompt hides and Windows hands the foreground back,
 // which can take a moment. Poll for the exact target until the deadline; never
 // accept another window.
@@ -175,6 +222,16 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         uint process, uint thread, uint flags);
     [DllImport("user32.dll")]
     private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint processId);
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, bool doAttach);
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     // GA_ROOT; EVENT_SYSTEM_FOREGROUND; WINEVENT_OUTOFCONTEXT (delivered through this thread's message loop).
     private const uint RootAncestor = 2, ForegroundEvent = 3, OutOfContext = 0;
@@ -190,6 +247,7 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private int lastTick = Environment.TickCount;
     private long clock;
     private readonly ConsentWatch consent = new ConsentWatch();
+    private readonly RaiseGate raise = new RaiseGate();
     // Held while hooked: the hook calls back through this delegate, so it must not be collected.
     private WinEventProc foregroundProc;
     private IntPtr foregroundHook;
@@ -203,8 +261,15 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         long now = clock;
         if (down) gesture.Prune(KeyDown, now);
         int chord = gesture.Update(key, down, synthetic, now);
-        if (chord != 0) Capture(chord == 1 ? "alt" : "ctrl");
+        if (chord != 0 && Capture(chord == 1 ? "alt" : "ctrl")) raise.Chord(now);
         if (consent.Active) Report(consent.Key(key, down, Root(GetForegroundWindow())));
+    }
+
+    // The clock as of a stdin line: the last input's time plus the ticks since, read
+    // without moving the clock, so a command never shifts the chord's own timing.
+    private long CommandTime()
+    {
+        return clock + Math.Max(unchecked(Environment.TickCount - lastTick), 0);
     }
 
     // Ctrl+click multi-select and Ctrl+wheel zoom are not the chord.
@@ -215,10 +280,19 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
             Report(consent.Mouse(buttonFlags, Root(GetForegroundWindow()), RootUnderCursor()));
     }
 
-    // Main's watch/unwatch lines for the sensitive-app prompt. The foreground hook
-    // lives only while a watch does; out of context, it calls back on this thread.
+    // Main's raise line after an appshot, and its watch/unwatch lines for the sensitive-app
+    // prompt. The foreground hook lives only while a watch does; out of context, it calls
+    // back on this thread.
     public void Command(string line)
     {
+        long window;
+        uint pid;
+        string raised = raise.Request(line, CommandTime(), out window, out pid);
+        if (raised != null)
+        {
+            RawInputMonitor.Emit(RaiseGate.Line(raised == RaiseGate.Ok ? Raise(window, pid) : raised));
+            return;
+        }
         if (!consent.Command(line)) return;
         if (!consent.Active)
         {
@@ -246,6 +320,46 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private static void Report(string consentEvent)
     {
         if (consentEvent != null) RawInputMonitor.Emit(ConsentWatch.Line(consentEvent));
+    }
+
+    // Windows lets a process call SetForegroundWindow only when it is the foreground
+    // process, received the last input event, or was granted the right by the foreground
+    // process through AllowSetForegroundWindow. Hermes, in the background when the chord
+    // fires, is none of these, so its own show() and focus() only flash its taskbar button.
+    // It is not documented that a Raw Input sink counts as having received the last input
+    // event, so AllowSetForegroundWindow from here may not help on its own. Attaching this
+    // thread to the foreground window's thread input shares the foreground's input state
+    // for the duration of the call: the widely used and reliable way. It runs only within
+    // RaiseGate.WindowMs of the person's own chord, exactly the user-initiated case the
+    // foreground lock is meant to allow. No synthetic keys (Alt would open menus), no
+    // SendInput, no lock-timeout change, no LockSetForegroundWindow; SetFocus is left to
+    // Electron's focus() on its own thread.
+    private static string Raise(long windowId, uint pid)
+    {
+        // A 32-bit process would overflow on a large handle; HWNDs carry 32 significant bits.
+        IntPtr window = IntPtr.Size == 8 ? new IntPtr(windowId) : new IntPtr(unchecked((int)windowId));
+        uint owner;
+        // Never a stale or foreign window: only the one Hermes named, still owned by Hermes.
+        if (!IsWindow(window) || GetWindowThreadProcessId(window, out owner) == 0 || owner != pid)
+            return RaiseGate.WrongWindow;
+        // Lets Electron's own focus() right after through too, when this helper holds the right.
+        AllowSetForegroundWindow(pid);
+        IntPtr front = GetForegroundWindow();
+        if (front == window) return RaiseGate.Ok;
+        uint frontPid;
+        uint self = GetCurrentThreadId();
+        uint frontThread = front == IntPtr.Zero ? 0 : GetWindowThreadProcessId(front, out frontPid);
+        bool attached = frontThread != 0 && frontThread != self && AttachThreadInput(self, frontThread, true);
+        try
+        {
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(self, frontThread, false);
+        }
+        return GetForegroundWindow() == window ? RaiseGate.Ok : RaiseGate.Refused;
     }
 
     private static long Root(IntPtr window)
@@ -281,7 +395,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         return DwmGetWindowFlag(window, 14, out cloaked, 4) == 0 && cloaked != 0;
     }
 
-    private static void Capture(string chord)
+    // True when a capture line went out.
+    private static bool Capture(string chord)
     {
         // The desktop, the taskbar or a hidden window is not a capture target,
         // and a missed target never broadens into a full-display capture.
@@ -289,22 +404,23 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         long id = window.ToInt64();
         if (id <= 0 || id > 0xffffffffL || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window) ||
             window == GetShellWindow() || window == GetDesktopWindow() || ShellWindow(window) || Cloaked(window))
-            return;
+            return false;
         WindowRect bounds;
         if (DwmGetWindowBounds(window, 9, out bounds, Marshal.SizeOf(typeof(WindowRect))) != 0 &&
             !GetWindowRect(window, out bounds))
-            return;
+            return false;
         int width = bounds.Right - bounds.Left;
         int height = bounds.Bottom - bounds.Top;
         uint pid;
         GetWindowThreadProcessId(window, out pid);
-        if (width <= 0 || height <= 0 || pid == 0) return;
+        if (width <= 0 || height <= 0 || pid == 0) return false;
         // The app a UWP frame hosts, not applicationframehost.exe, so main checks
         // the app itself. A limited process query only: no window content is read.
         WindowOwner owner;
         string process = WindowIdentity.Identify(window, out owner) == WindowLookup.Found ? owner.Process : null;
         RawInputMonitor.Emit(CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid, process,
             owner == null ? 0 : owner.Pid));
+        return true;
     }
 
     // The rect is physical pixels (the helper is per-monitor DPI aware). pid is

@@ -19,6 +19,7 @@ const electron = vi.hoisted(() => ({
   getSources: vi.fn(),
   extractWindowText: vi.fn<(options: { windowId: number }) => Promise<WindowTextResult>>(),
   readSiteUrl: vi.fn<(options: { target: { windowId: number } }) => Promise<string | null>>(),
+  raise: vi.fn<(hwnd: number, pid: number) => Promise<string>>(),
   view: {
     mainFrame: {},
     session: { setDisplayMediaRequestHandler: vi.fn() },
@@ -64,6 +65,9 @@ vi.mock('./command-screenshot-monitor', () => ({
       electron.onCapture = onCapture
     }
     stop() {}
+    raise(hwnd: number, pid: number) {
+      return electron.raise(hwnd, pid)
+    }
   }
 }))
 
@@ -104,6 +108,7 @@ afterEach(() => {
   electron.window = null
   electron.extractWindowText.mockReset()
   electron.readSiteUrl.mockReset()
+  electron.raise.mockReset()
   vi.clearAllMocks()
 })
 
@@ -452,5 +457,103 @@ describe('Windows screenshot window text', () => {
 
     expect(await invoke('settings:get', event)).toEqual({ enabled: false, state: 'disabled' })
     await expect(invoke('settings:options', event, { level: 'full' })).rejects.toThrow()
+  })
+})
+
+describe('Windows appshot presentation', () => {
+  // A subscribed Hermes window that Windows lets come to the front, or keeps behind.
+  function presentable(focusable: boolean) {
+    const { event, sender } = subscribe()
+    let focused = false
+    const win = {
+      webContents: sender,
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(() => {
+        focused = focusable
+      }),
+      isFocused: () => focused,
+      flashFrame: vi.fn(),
+      // A 64-bit HWND buffer: 0x1234, little-endian.
+      getNativeWindowHandle: () => Buffer.from([0x34, 0x12, 0, 0, 0, 0, 0, 0])
+    }
+    electron.window = win
+
+    return { event, sender, win }
+  }
+
+  it('raises natively for a fresh chord and falls back to the flash when Hermes stays behind', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+
+    try {
+      primeImageCapture()
+      installOnWindows()
+      const { event, sender, win } = presentable(false)
+      electron.raise.mockResolvedValue('refused')
+      const requestId = gesture(sender)
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+
+      const presented = invoke('present', event, requestId)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(await presented).toBe('background')
+      expect(electron.raise).toHaveBeenCalledExactlyOnceWith(0x1234, process.pid)
+      expect(win.show).toHaveBeenCalledOnce()
+      expect(win.focus).toHaveBeenCalledOnce()
+      expect(win.flashFrame).toHaveBeenCalledExactlyOnceWith(true)
+      expect(log).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot raise: refused')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(win.flashFrame).toHaveBeenLastCalledWith(false)
+      // Presented once only.
+      expect(await invoke('present', event, requestId)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never raises natively for a chord older than 3 s, and still comes forward when Windows allows it', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+
+    try {
+      primeImageCapture()
+      installOnWindows()
+      const { event, sender, win } = presentable(true)
+      const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
+      vi.setSystemTime(Date.now() + 3001)
+
+      expect(await invoke('present', event, requestId)).toBe('front')
+      expect(electron.raise).not.toHaveBeenCalled()
+      expect(win.show).toHaveBeenCalledOnce()
+      expect(win.focus).toHaveBeenCalledOnce()
+      expect(win.flashFrame).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('background: flashes the taskbar without showing, focusing or raising Hermes', async () => {
+    primeImageCapture()
+    installOnWindows({ enabled: true, chord: 'alt', after: 'background' })
+    const { event, sender, win } = presentable(true)
+    const requestId = gesture(sender)
+    await invoke('capture', event, requestId)
+
+    expect(await invoke('present', event, requestId)).toBe('background')
+    expect(win.flashFrame).toHaveBeenCalledExactlyOnceWith(true)
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+    expect(electron.raise).not.toHaveBeenCalled()
+  })
+
+  it('macOS presents nothing and sends nothing to its helper', async () => {
+    installOnWindows({ enabled: true }, 'darwin')
+    const { event, win } = presentable(true)
+
+    expect(await invoke('present', event, 'request')).toBe(false)
+    expect(electron.raise).not.toHaveBeenCalled()
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.flashFrame).not.toHaveBeenCalled()
   })
 })

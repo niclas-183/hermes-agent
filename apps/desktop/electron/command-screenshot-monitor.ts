@@ -10,9 +10,19 @@ export interface CommandScreenshotCapture extends ScreenshotWindow {
 
 export type CommandScreenshotStatus = NativeGestureStatus
 
-type HelperMessage = CommandScreenshotCapture | { type: 'consent'; event: ConsentEvent }
+/** The helper's answer to a raise line (RaiseGate in command-screenshot-monitor-win.cs). */
+type RaisedReason = 'ok' | 'stale' | 'window' | 'refused'
+
+/** `timeout`: no answer in time; `unavailable`: nothing was sent (not Windows, or no ready helper). */
+export type NativeRaiseResult = RaisedReason | 'timeout' | 'unavailable'
+
+type HelperMessage =
+  | CommandScreenshotCapture
+  | { type: 'consent'; event: ConsentEvent }
+  | { type: 'raised'; reason: RaisedReason }
 
 const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outside', 'away'])
+const RAISED_REASONS: ReadonlySet<unknown> = new Set<RaisedReason>(['ok', 'stale', 'window', 'refused'])
 
 interface MonitorOptions extends NativeGestureOptions {
   appPath?: string
@@ -32,6 +42,14 @@ export function resolveCommandScreenshotMonitorPath(
 function parseMessage(message: Record<string, unknown>): HelperMessage | null {
   if (message.type === 'consent') {
     return CONSENT_EVENTS.has(message.event) ? { type: 'consent', event: message.event as ConsentEvent } : null
+  }
+
+  if (message.type === 'raised') {
+    const { ok, reason } = message
+
+    return typeof ok === 'boolean' && RAISED_REASONS.has(reason) && ok === (reason === 'ok')
+      ? { type: 'raised', reason: reason as RaisedReason }
+      : null
   }
 
   return parseCapture(message)
@@ -104,6 +122,7 @@ function windowsFieldsValid({ chord, pid, ownerPid, process, x, y, width, height
 export class CommandScreenshotMonitor {
   private readonly monitor: NativeGestureMonitor<HelperMessage>
   private consent: { onEvent: (event: ConsentEvent) => void } | undefined
+  private raising: { settle: (result: NativeRaiseResult) => void } | undefined
 
   constructor(private readonly options: MonitorOptions = {}) {
     this.monitor = new NativeGestureMonitor({
@@ -130,7 +149,15 @@ export class CommandScreenshotMonitor {
     }
 
     this.monitor.start(
-      message => (message.type === 'consent' ? this.consent?.onEvent(message.event) : onCapture(message)),
+      message => {
+        if (message.type === 'consent') {
+          this.consent?.onEvent(message.event)
+        } else if (message.type === 'raised') {
+          this.raising?.settle(message.reason)
+        } else {
+          onCapture(message)
+        }
+      },
       onStatus,
       requestPermission
     )
@@ -168,5 +195,42 @@ export class CommandScreenshotMonitor {
       this.consent = undefined
       this.monitor.send('unwatch')
     }
+  }
+
+  /**
+   * Windows: asks the resident helper to bring `hwnd` (Hermes's own window, owned by `pid`) to
+   * the foreground. The helper honours it only shortly after the person's own chord, once per
+   * chord (RaiseGate in command-screenshot-monitor-win.cs). One raise at a time: a newer one
+   * settles the last as `timeout`. Nothing is sent to the macOS helper.
+   */
+  raise(hwnd: number, pid: number, timeoutMs = 250): Promise<NativeRaiseResult> {
+    const platform = this.options.platform ?? process.platform
+
+    if (platform !== 'win32' || !isWindowHandle(hwnd) || !isWindowHandle(pid)) {
+      return Promise.resolve('unavailable')
+    }
+
+    this.raising?.settle('timeout')
+
+    if (!this.monitor.send(`raise ${hwnd} ${pid}`)) {
+      return Promise.resolve('unavailable')
+    }
+
+    return new Promise(resolve => {
+      const raising = {
+        settle: (result: NativeRaiseResult) => {
+          clearTimeout(timer)
+
+          if (this.raising === raising) {
+            this.raising = undefined
+          }
+
+          resolve(result)
+        }
+      }
+
+      const timer = setTimeout(() => raising.settle('timeout'), timeoutMs)
+      this.raising = raising
+    })
   }
 }

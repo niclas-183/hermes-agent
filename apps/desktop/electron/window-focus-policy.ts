@@ -18,6 +18,9 @@
  *   window still pumps the OS SetForegroundWindow path, which is exactly
  *   the ambient steal. When the window already has focus, the call is a
  *   no-op in intent and must be a no-op in effect.
+ *
+ * The one sanctioned exception: an appshot set to "Bring Hermes forward" raises the
+ * window right after the person's own chord, and only then (`appshot-raise.ts`).
  */
 
 export interface FocusPolicyWindow {

@@ -201,9 +201,12 @@ export function useComposerScreenshot({
         if (attached) {
           plan?.remember(destination)
           await attachText()
-          if (!route || !isCurrent() || !imageInDraft() || !(await api.present(requestId)) || !isCurrent()) {return}
+          if (!route || !isCurrent() || !imageInDraft()) {return}
+          const presented = await api.present(requestId)
+          if (!presented || !isCurrent()) {return}
           const reveal = destination?.reveal ?? (() => { if (isCurrent()) {requestComposerFocus(scope.target)} })
-          if (route.after === 'background') {
+          // Background either by choice or because Windows kept Hermes from coming forward.
+          if (presented === 'background') {
             const copy = appshotCopy(locale)
             notify({ title: latest.current.copy.enabledTitle, kind: 'info', message: copy.attached, action: { label: copy.open, onClick: reveal } })
           } else {

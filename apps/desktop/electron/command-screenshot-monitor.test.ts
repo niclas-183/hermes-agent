@@ -244,3 +244,90 @@ test('macOS: the helper never gets a consent watch line', () => {
   monitor.stop()
   child.emit('close', 0, null)
 })
+
+test('Windows: asks the helper to raise Hermes over stdin and settles only on a well-formed reply', async () => {
+  vi.useFakeTimers()
+
+  try {
+    const child = new FakeChild()
+    const write = vi.spyOn(child.stdin, 'write')
+    const written = () => write.mock.calls.map(call => String(call[0]))
+    const captures: CommandScreenshotCapture[] = []
+    const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+    monitor.start(
+      value => captures.push(value),
+      () => undefined
+    )
+
+    // Nothing goes to a helper that is not ready yet.
+    assert.equal(await monitor.raise(0x1234, 42), 'unavailable')
+    child.stdout.write('{"type":"ready"}\n')
+
+    for (const [hwnd, pid] of [[0, 42], [1.5, 42], [0x100000000, 42], [0x1234, 0], [0x1234, -1]]) {
+      assert.equal(await monitor.raise(hwnd, pid), 'unavailable')
+    }
+    assert.deepEqual(written(), [])
+
+    const raised = monitor.raise(0x1234, 42)
+    assert.deepEqual(written(), ['raise 4660 42\n'])
+    child.stdout.write('{"type":"raised","ok":true,"reason":"ok"}\n')
+    assert.equal(await raised, 'ok')
+
+    const refused = monitor.raise(0x1234, 42)
+    child.stdout.write('{"type":"raised","ok":false,"reason":"refused"}\n')
+    assert.equal(await refused, 'refused')
+
+    // Malformed replies are dropped: the raise times out at its deadline.
+    const malformed = monitor.raise(0x1234, 42, 100)
+    let settled: string | undefined
+    void malformed.then(value => (settled = value))
+    for (const line of [
+      { type: 'raised', ok: 'true', reason: 'ok' },
+      { type: 'raised', ok: true, reason: 'stale' },
+      { type: 'raised', ok: false, reason: 'ok' },
+      { type: 'raised', ok: false, reason: 'Notepad' },
+      { type: 'raised', ok: false },
+      { type: 'raised', reason: 'stale' }
+    ]) {
+      child.stdout.write(`${JSON.stringify(line)}\n`)
+    }
+    await vi.advanceTimersByTimeAsync(99)
+    assert.equal(settled, undefined)
+    await vi.advanceTimersByTimeAsync(1)
+    assert.equal(settled, 'timeout')
+
+    // One raise at a time: a newer one settles the last as a timeout.
+    const first = monitor.raise(0x1234, 42)
+    const second = monitor.raise(0x1234, 42)
+    assert.equal(await first, 'timeout')
+    child.stdout.write('{"type":"raised","ok":false,"reason":"stale"}\n')
+    assert.equal(await second, 'stale')
+
+    // An answer nobody waits for changes nothing.
+    child.stdout.write('{"type":"raised","ok":true,"reason":"ok"}\n')
+    assert.deepEqual(captures, [])
+    assert.equal(vi.getTimerCount(), 0)
+
+    monitor.stop()
+    assert.equal(await monitor.raise(0x1234, 42), 'unavailable')
+    child.emit('close', 0, null)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('macOS: the helper never gets a raise line', async () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const monitor = new CommandScreenshotMonitor({ platform: 'darwin', spawn: () => child })
+  monitor.start(
+    () => undefined,
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+
+  assert.equal(await monitor.raise(0x1234, 42), 'unavailable')
+  assert.equal(write.mock.calls.length, 0)
+  monitor.stop()
+  child.emit('close', 0, null)
+})
