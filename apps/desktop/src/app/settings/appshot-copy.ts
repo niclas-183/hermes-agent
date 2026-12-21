@@ -119,6 +119,7 @@ const en = {
   notInFront: (app: string) =>
     `${app} wasn’t in front anymore after you allowed it, so nothing was captured. Click into ${app} and try the shortcut again.`,
   appInfo: 'App info',
+  readingText: 'Reading window text…',
   infoBadge: 'Info',
   linkCount: (count: number, formatted: string) => (count === 1 ? '1 link' : `${formatted} links`),
   includesTip: (parts: string) => `Includes ${parts}`,
@@ -233,6 +234,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `${app} war nach Ihrer Freigabe nicht mehr im Vordergrund, daher wurde nichts aufgenommen. Klicken Sie in ${app} und versuchen Sie die Tastenkombination erneut.`,
     appInfo: 'App-Infos',
+    readingText: 'Fenstertext wird gelesen…',
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 Link' : `${formatted} Links`),
     includesTip: parts => `Enthält ${parts}`,
@@ -343,6 +345,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `${app} ya no estaba en primer plano después de que lo permitieras, así que no se capturó nada. Haz clic en ${app} y vuelve a usar el atajo.`,
     appInfo: 'Datos de la app',
+    readingText: 'Leyendo el texto de la ventana…',
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 enlace' : `${formatted} enlaces`),
     includesTip: parts => `Incluye ${parts}`,
@@ -454,6 +457,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `${app} n’était plus au premier plan après votre autorisation, donc rien n’a été capturé. Cliquez dans ${app} et réessayez le raccourci.`,
     appInfo: 'Infos de l’app',
+    readingText: 'Lecture du texte de la fenêtre…',
     infoBadge: 'Infos',
     linkCount: (count, formatted) => (count <= 1 ? `${formatted} lien` : `${formatted} liens`),
     includesTip: parts => `Contient ${parts}`,
@@ -564,6 +568,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `После вашего разрешения ${app} уже не было на переднем плане, поэтому ничего не снято. Щёлкните в ${app} и нажмите сочетание клавиш ещё раз.`,
     appInfo: 'Данные приложения',
+    readingText: 'Чтение текста окна…',
     infoBadge: 'Инфо',
     linkCount: (count, formatted) => `${formatted} ${RU_PLURAL(count, 'ссылка', 'ссылки', 'ссылок')}`,
     includesTip: parts => `Включает ${parts}`,
@@ -673,6 +678,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `許可した後、${app} が最前面になかったため、何も取り込まれませんでした。${app} をクリックしてから、もう一度ショートカットを押してください。`,
     appInfo: 'アプリ情報',
+    readingText: 'ウィンドウのテキストを読み取り中…',
     infoBadge: '情報',
     linkCount: (_count, formatted) => `リンク ${formatted} 件`,
     includesTip: parts => `${parts}を含みます`,
@@ -777,6 +783,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
     notInFront: app => `你允许后，${app} 已不在最前面，因此未截取任何内容。请点击 ${app}，然后再次使用快捷键。`,
     appInfo: '应用信息',
+    readingText: '正在读取窗口文本…',
     infoBadge: '信息',
     linkCount: (_count, formatted) => `${formatted} 个链接`,
     includesTip: parts => `包含${parts}`,
@@ -881,6 +888,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
     notInFront: app => `你允許後，${app} 已不在最前方，因此未擷取任何內容。請點一下 ${app}，然後再次使用快速鍵。`,
     appInfo: '應用程式資訊',
+    readingText: '正在讀取視窗文字…',
     infoBadge: '資訊',
     linkCount: (_count, formatted) => `${formatted} 個連結`,
     includesTip: parts => `包含${parts}`,
@@ -988,6 +996,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     notInFront: app =>
       `لم يعد ${app} في المقدمة بعد أن سمحت به، لذا لم يُلتقط أي شيء. انقر داخل ${app} ثم جرّب الاختصار مرة أخرى.`,
     appInfo: 'معلومات التطبيق',
+    readingText: 'جارٍ قراءة نص النافذة…',
     infoBadge: 'معلومات',
     linkCount: (count, formatted) => AR_LINKS[new Intl.PluralRules('ar').select(count)](formatted),
     includesTip: parts => `يتضمن ${parts}`,

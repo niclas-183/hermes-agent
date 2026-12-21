@@ -28,7 +28,10 @@ export type ComposerAppshot =
   | {
       id: string
       part: 'image'
-      /** Set once the text attachment is gone, so the chip keeps naming the app. */
+      /**
+       * The app the chip names until the text says it: from main's capture (Windows), or kept from the
+       * text once that is gone. A label only: never part of what the model reads.
+       */
       app?: string
     }
   | {
@@ -176,9 +179,9 @@ const tagOf = (attachment: ComposerAttachment, part: 'image' | 'text') =>
   attachment.appshot?.part === part ? attachment.appshot : undefined
 
 /**
- * A composer's chips. An appshot is one item, in its image's place, once it has
- * a text part or had one (`app`); until then its image is an ordinary image chip.
- * A text part whose image is gone stays its own chip.
+ * A composer's chips. An appshot is one item, in its image's place, from its first
+ * render: with its text part once that arrives, the picture alone until then (or
+ * for good). A text part whose image is gone stays its own chip.
  */
 export function groupComposerAttachments(attachments: readonly ComposerAttachment[]): ComposerAttachmentItem[] {
   const texts = new Map<string, ComposerAttachment>()
@@ -200,9 +203,9 @@ export function groupComposerAttachments(attachments: readonly ComposerAttachmen
     }
 
     const tag = tagOf(attachment, 'image')
-    const text = tag ? texts.get(tag.id) : undefined
 
-    if (tag?.part === 'image' && (text || tag.app)) {
+    if (tag) {
+      const text = texts.get(tag.id)
       items.push({ kind: 'appshot', id: tag.id, image: attachment, ...(text ? { text } : {}) })
 
       if (text) {

@@ -1,85 +1,58 @@
 import { isAppshotId } from '@/lib/appshot'
 
+import { $appshotEntries, setAppshotEntry, setAppshotReading } from './appshot-presence'
+
 /*
  * The chip's half of the capture motion (appshot animation spec, "Recording 2"). On Windows, main's
  * overlay flashes the source window and flies the picture across the desktop onto this chip's
- * thumbnail: the thumbnail (with its "+" badge) and the label wait hidden until the copy lands,
- * then the thumbnail settles with a slight scale-up and the label fades in, ~270ms in all.
- * Cosmetic only: it starts after the chip is in the draft, never holds it, and leaves no node or
- * style behind. Under reduced motion, or without a flight, the chip only fades in.
+ * thumbnail. Whether the chip shows is state (appshot-presence.ts), set before its image attaches:
+ * a chip the copy may land on is `held` from its first render (invisible, its layout kept so its
+ * thumbnail can be measured) until the copy lands; then it settles: the thumbnail scales up slightly
+ * as the chip shows, and the label fades in, ~270ms in all. Every other outcome, and the safety cap,
+ * fades it in. A chip no copy lands on fades in as it first renders. Cosmetic only: it never holds
+ * the draft, and leaves no node or style behind.
  */
 
-// How long to wait for the chip's thumbnail to lay out with its image.
+// How long to wait for the chip's thumbnail to lay out with its decoded image.
 const FIND_MS = 400
 const SETTLE_MS = 120
 const LABEL_MS = 150
 const FADE_MS = 170
-// A held thumbnail shows again by itself after this, whatever happens to the landing.
-const HOLD_MAX_MS = 1000
+// What the window text changes in place once it arrives: the label and the "+".
+const SWAP_MS = 150
 
-interface ChipThumb {
-  chip: HTMLElement
-  /** The thumbnail with its "+" badge: hidden together, so the badge never floats alone. */
-  cover: HTMLElement
-  thumb: HTMLElement
-  label: Element | null
+/**
+ * A held chip fades in by itself after this, whatever happens to the landing. Main flashes and raises
+ * Hermes only once the window text read is done or hit its deadline (extractWindowText's 2 s,
+ * electron/command-screenshot-text.ts); the raise, the flight and the landing need well under 1 s more.
+ */
+export const APPSHOT_HOLD_CAP_MS = 3000
+
+const FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }]
+
+const caps = new Map<string, ReturnType<typeof setTimeout>>()
+
+const chipRoot = (id: string) =>
+  isAppshotId(id) ? document.querySelector<HTMLElement>(`[data-slot="composer-attachments"] [data-appshot-id="${id}"]`) : null
+
+function play(element: Element | null | undefined, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+  if (element && typeof element.animate === 'function') {
+    element.animate(keyframes, options)
+  }
 }
 
-// Hidden parts per appshot, until they land or fade in.
-const holds = new Map<string, Animation[]>()
+/** Ends appshot `id`'s hold; true when it was held (each hold shows once). */
+function release(id: string): boolean {
+  clearTimeout(caps.get(id))
+  caps.delete(id)
 
-function chipThumb(id: string): ChipThumb | null {
-  const chip = document.querySelector<HTMLElement>(`[data-slot="composer-attachments"] [data-appshot-id="${id}"]`)
-  const cover = chip?.querySelector<HTMLElement>('[data-slot="appshot-thumb"]')
-  // The thumbnail of whichever layout is on screen: the wide and flat chips put it in different rects.
-  const thumb = cover?.querySelector<HTMLElement>('[data-slot="attachment-thumb"]')
-  const image = thumb?.querySelector('img')
-
-  return chip && cover && thumb && image?.naturalWidth && thumb.getBoundingClientRect().width
-    ? { chip, cover, thumb, label: cover.nextElementSibling }
-    : null
-}
-
-/** Calls `found` once appshot `id`'s chip is on screen; gives up quietly after FIND_MS. */
-function whenFound(id: string, found: (chip: ChipThumb | null) => void) {
-  if (!isAppshotId(id) || !Element.prototype.animate) {
-    found(null)
-
-    return
+  if ($appshotEntries.get()[id] !== 'held') {
+    return false
   }
 
-  const start = performance.now()
+  setAppshotEntry(id, undefined)
 
-  const look = () => {
-    const chip = chipThumb(id)
-
-    if (chip || performance.now() - start >= FIND_MS) {
-      found(chip)
-    } else {
-      requestAnimationFrame(look)
-    }
-  }
-
-  requestAnimationFrame(look)
-}
-
-// Holding again replaces the hold: a re-render may have put a new chip on screen.
-function hold(id: string, { cover, label }: ChipThumb) {
-  release(id)
-  const parts = [cover, label].filter((part): part is Element => part !== null)
-  const hidden = parts.map(part => part.animate([{ opacity: 0 }, { opacity: 0 }], HOLD_MAX_MS))
-  holds.set(id, hidden)
-  hidden[0]!.onfinish = () => release(id)
-}
-
-function release(id: string) {
-  holds.get(id)?.forEach(animation => animation.cancel())
-  holds.delete(id)
-}
-
-function fadeIn(id: string, chip: ChipThumb | null) {
-  release(id)
-  chip?.chip.animate([{ opacity: 0 }, { opacity: 1 }], FADE_MS)
+  return true
 }
 
 /** Whether the person allows motion (no `prefers-reduced-motion: reduce`). */
@@ -87,57 +60,91 @@ export function appshotMotion(): boolean {
   return typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-/** Hides appshot `id`'s thumbnail and label for its landing, and resolves the thumbnail's rect; null when it never shows. */
-export function findAppshotThumb(id: string): Promise<DOMRect | null> {
-  return new Promise(resolve =>
-    whenFound(id, chip => {
-      if (chip) {
-        hold(id, chip)
-      }
-
-      resolve(chip?.thumb.getBoundingClientRect() ?? null)
-    })
-  )
+/** Before its image attaches: appshot `id`'s chip is drawn invisible until it lands or fades in, at the latest after the cap. */
+export function holdAppshot(id: string) {
+  release(id)
+  setAppshotEntry(id, 'held')
+  caps.set(id, setTimeout(() => fadeInAppshot(id), APPSHOT_HOLD_CAP_MS))
 }
 
-/** The landing: keeps the thumbnail and label hidden until the copy lands in `landsInMs`, then settles them. */
-export function settleAppshot(id: string, landsInMs: number) {
-  const due = performance.now() + Math.max(0, landsInMs)
+/** Before its image attaches, when no copy will land on it: appshot `id`'s chip fades in as it first renders. */
+export function enterAppshot(id: string) {
+  setAppshotEntry(id, 'entering')
+}
 
-  whenFound(id, chip => {
-    if (!chip || !appshotMotion()) {
-      fadeIn(id, chip)
+/** The chip's first commit, before paint: an entering chip starts its fade-in, once. */
+export function playAppshotEntrance(id: string, root: HTMLElement | null) {
+  if ($appshotEntries.get()[id] !== 'entering') {
+    return
+  }
 
-      return
+  setAppshotEntry(id, undefined)
+  play(root, FADE, { duration: FADE_MS, easing: 'ease-out' })
+}
+
+/** The held chip's thumbnail rect once it laid out with its decoded image; null when it does not within FIND_MS. */
+export function findAppshotThumb(id: string): Promise<DOMRect | null> {
+  const start = performance.now()
+
+  const rect = () => {
+    const thumb = chipRoot(id)?.querySelector<HTMLElement>('[data-slot="appshot-thumb"] [data-slot="attachment-thumb"]')
+    const box = thumb?.querySelector('img')?.naturalWidth ? thumb.getBoundingClientRect() : null
+
+    return box?.width ? box : null
+  }
+
+  return new Promise(resolve => {
+    const look = () => {
+      const found = rect()
+
+      if (found || performance.now() - start >= FIND_MS) {
+        resolve(found)
+      } else {
+        requestAnimationFrame(look)
+      }
     }
 
-    hold(id, chip)
-
-    setTimeout(
-      () => {
-        release(id)
-        // The redesign's one easing (a quick settle), when its tokens are on the page.
-        const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
-        chip.cover.animate(
-          [
-            { opacity: 0, transform: 'scale(0.92)' },
-            { opacity: 1, transform: 'scale(1)' }
-          ],
-          { duration: SETTLE_MS, easing: ease }
-        )
-        chip.label?.animate([{ opacity: 0 }, { opacity: 1 }], {
-          delay: SETTLE_MS,
-          duration: LABEL_MS,
-          easing: 'ease-out',
-          fill: 'backwards'
-        })
-      },
-      Math.max(0, due - performance.now())
-    )
+    look()
   })
 }
 
-/** No landing (reduced motion, or the overlay could not fly): the chip only fades in. */
+/** The landing: the held chip shows as the copy lands in `landsInMs`, its thumbnail settling, then its label. */
+export function settleAppshot(id: string, landsInMs: number) {
+  setTimeout(
+    () => {
+      if (!release(id)) {
+        return
+      }
+
+      const root = chipRoot(id)
+      const cover = root?.querySelector('[data-slot="appshot-thumb"]')
+      // The redesign's one easing (a quick settle), when its tokens are on the page.
+      const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
+      play(root, FADE, { duration: SETTLE_MS, easing: ease })
+      play(cover, [{ transform: 'scale(0.92)' }, { transform: 'scale(1)' }], { duration: SETTLE_MS, easing: ease })
+      play(cover?.nextElementSibling, FADE, { delay: SETTLE_MS, duration: LABEL_MS, easing: 'ease-out', fill: 'backwards' })
+    },
+    Math.max(0, landsInMs)
+  )
+}
+
+/** No landing (Hermes stayed behind, the overlay could not fly, or anything failed): a held chip fades in. */
 export function fadeInAppshot(id: string) {
-  whenFound(id, chip => fadeIn(id, chip))
+  if (release(id)) {
+    play(chipRoot(id), FADE, { duration: FADE_MS, easing: 'ease-out' })
+  }
+}
+
+/** The appshot left the draft (or never reached it): nothing of its presentation stays behind. */
+export function forgetAppshot(id: string) {
+  release(id)
+  setAppshotEntry(id, undefined)
+  setAppshotReading(id, false)
+}
+
+/** What the window text changed in place (the label, the "+"): a short fade, none under reduced motion. */
+export function fadeAppshotSwap(element: Element | null) {
+  if (appshotMotion()) {
+    play(element, FADE, { duration: SWAP_MS, easing: 'ease-out' })
+  }
 }

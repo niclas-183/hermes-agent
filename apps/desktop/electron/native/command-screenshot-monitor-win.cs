@@ -9,6 +9,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 // What the sensitive-app prompt's watch reports while the prompt is up but not in
@@ -237,6 +238,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private const uint RootAncestor = 2, ForegroundEvent = 3, OutOfContext = 0;
 
     private const int MaxProcessChars = 260;
+    // The app name is a label for the chip: short, and main drops a longer one.
+    internal const int MaxAppChars = 128;
     private static readonly string[] ShellClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd" };
     private static readonly Func<int, bool> KeyDown = RawInput.IsKeyDown;
 
@@ -417,23 +420,52 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // The app a UWP frame hosts, not applicationframehost.exe, so main checks
         // the app itself. A limited process query only: no window content is read.
         WindowOwner owner;
-        string process = WindowIdentity.Identify(window, out owner) == WindowLookup.Found ? owner.Process : null;
-        RawInputMonitor.Emit(CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid, process,
-            owner == null ? 0 : owner.Pid));
+        bool found = WindowIdentity.Identify(window, out owner) == WindowLookup.Found;
+        RawInputMonitor.Emit(CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid,
+            found ? owner.Process : null, owner == null ? 0 : owner.Pid, found ? owner.App : null));
         return true;
     }
 
     // The rect is physical pixels (the helper is per-monitor DPI aware). pid is
     // the window's own owner; process, the resolved app, is left out when
-    // unidentified or not a plain name.
+    // unidentified or not a plain name. app, the owner's display name (the chip's
+    // label in Hermes, never sent to a model), is left out when unidentified or empty.
     internal static string CaptureLine(string chord, long windowId, int x, int y, int width, int height, uint pid,
-        string process, uint ownerPid)
+        string process, uint ownerPid, string app)
     {
         string line = string.Format(CultureInfo.InvariantCulture,
             "{{\"type\":\"capture\",\"chord\":\"{0}\",\"windowId\":{1},\"x\":{2},\"y\":{3},\"width\":{4},\"height\":{5},\"pid\":{6}",
             chord, windowId, x, y, width, height, pid);
         if (ownerPid > 0) line += ",\"ownerPid\":" + ownerPid.ToString(CultureInfo.InvariantCulture);
-        return line + (PlainProcessName(process) ? ",\"process\":\"" + process + "\"}" : "}");
+        if (PlainProcessName(process)) line += ",\"process\":\"" + process + "\"";
+        string name = AppJson(app);
+        return line + (name == null ? "}" : ",\"app\":" + name + "}");
+    }
+
+    // An app name as a JSON string, or null when nothing is left of it. Control chars are
+    // dropped, it is trimmed and cut at MaxAppChars (never between a surrogate pair), and
+    // '"', '\\' and everything outside printable ASCII is escaped, so the line stays ASCII
+    // whatever the console code page.
+    internal static string AppJson(string app)
+    {
+        if (app == null) return null;
+        StringBuilder kept = new StringBuilder();
+        foreach (char c in app)
+            if (!char.IsControl(c)) kept.Append(c);
+        string name = kept.ToString().Trim();
+        if (name.Length > MaxAppChars)
+            name = name.Substring(0, char.IsHighSurrogate(name[MaxAppChars - 1]) ? MaxAppChars - 1 : MaxAppChars).TrimEnd();
+        if (name.Length == 0) return null;
+        StringBuilder json = new StringBuilder(name.Length + 2);
+        json.Append('"');
+        foreach (char c in name)
+        {
+            if (c == '"') json.Append("\\\"");
+            else if (c == '\\') json.Append("\\\\");
+            else if (c >= 0x7F) json.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            else json.Append(c);
+        }
+        return json.Append('"').ToString();
     }
 
     // What main accepts (^[\w .-]{1,260}$ in ASCII), so it never needs JSON escaping.

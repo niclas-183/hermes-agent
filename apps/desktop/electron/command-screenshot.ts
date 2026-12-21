@@ -12,6 +12,7 @@ import { createScreenshotCapture } from './command-screenshot-capture'
 import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
 import {
   extractWindowText,
+  isWindowNameDenied,
   readSiteUrl,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
@@ -23,12 +24,19 @@ import type { AppshotOptions, ScreenshotChord, ScreenshotStatus, ScreenshotTextR
 import { sendToEveryWindow } from './presence'
 // Shared with the Quick Entry window picker.
 import { captureSelectedWindow } from './quick-entry-capture-win32'
+import { redactSecrets } from './redact-secrets'
 
 // A text read is offered for one renderer read shortly after its gesture, then dropped.
 const TEXT_JOB_TTL_MS = 10_000
 const TEXT_JOBS_MAX = 4
 
 const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'] as const
+
+/**
+ * The app name the chip shows from the image alone, under the text path's rules for an app name:
+ * redacted, and none at all for a password manager or sign-in window (its name is withheld there too).
+ */
+const chipAppName = (app: string | undefined) => (app && !isWindowNameDenied(app) ? redactSecrets(app).text : undefined)
 
 /** The capture overlay's Electron side; tests inject their own. */
 function electronOverlayDeps(log: (line: string) => void): AppshotOverlayDeps {
@@ -119,8 +127,8 @@ export function installCommandScreenshot({
   let presentation:
     | { id: string; owner: number; ready: Promise<void>; chordAt: number | undefined; png: Uint8Array }
     | undefined
-  // When the latest gesture's chord reached main (a raise is honoured only right after it), and its window rect.
-  let chordSeen: { id: string; at: number; bounds: unknown } | undefined
+  // When the latest gesture's chord reached main (a raise is honoured only right after it), its window rect and app.
+  let chordSeen: { id: string; at: number; bounds: unknown; app?: string } | undefined
   const overlay = windows ? createAppshotOverlay(overlayDeps ?? electronOverlayDeps(log)) : undefined
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
@@ -272,7 +280,7 @@ export function installCommandScreenshot({
         if (requestId) {
           presentation = undefined
           overlay?.cancel()
-          chordSeen = { id: requestId, at: Date.now(), bounds: window.bounds }
+          chordSeen = { id: requestId, at: Date.now(), bounds: window.bounds, app: window.app }
           const { destination, after } = options
           recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
         }
@@ -413,11 +421,14 @@ export function installCommandScreenshot({
   })
   handle('capture', async (event, requestId) => {
     const owner = event.sender.id
-    const result = await capture.take(owner, requestId, lifetime.signal)
+    let result = await capture.take(owner, requestId, lifetime.signal)
     if (windows && typeof requestId === 'string') {
       const job = textJobs.get(requestId)
       if (result.ok) {
         const seen = chordSeen?.id === requestId ? chordSeen : undefined
+        const app = chipAppName(seen?.app)
+        // The chip names the app and says the text is coming from its first frame, before the read is done.
+        result = { ...result, ...(app ? { app } : {}), ...(job ? { text: true as const } : {}) }
         presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve(), chordAt: seen?.at, png: result.png }
         // Hidden until `present`: creating a window never covers the one whose text is being read.
         const host = trustedWindow(event)

@@ -81,7 +81,7 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     return null
   }
 
-  const { chord, pid, ownerPid, process, x, y } = message
+  const { app, chord, pid, ownerPid, process, x, y } = message
 
   return {
     type: 'capture',
@@ -92,11 +92,18 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     ...(typeof pid === 'number' ? { pid } : {}),
     ...(typeof ownerPid === 'number' ? { ownerPid } : {}),
     ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
+    ...(isAppName(app) ? { app } : {}),
     ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {})
   }
 }
 
 const PROCESS_NAME = /^[\w .-]{1,260}$/
+const APP_NAME_MAX = 128
+const CONTROL_CHAR = /\p{Cc}/u
+
+// Only a label: a bad one is dropped on its own and never rejects the capture.
+const isAppName = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= APP_NAME_MAX && /\S/.test(value) && !CONTROL_CHAR.test(value)
 
 const isWindowHandle = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff
 

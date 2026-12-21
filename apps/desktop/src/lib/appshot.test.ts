@@ -196,8 +196,9 @@ describe('groupComposerAttachments', () => {
     ])
   })
 
-  it('keeps a screenshot whose text has not arrived an ordinary image chip, and one that had text an appshot', () => {
-    expect(groupComposerAttachments([image('0a1b2c3d')])).toEqual([{ kind: 'attachment', attachment: image('0a1b2c3d') }])
+  it('makes a tagged screenshot an appshot from the first, never a plain image chip, with or without text or app', () => {
+    const bare = image('0a1b2c3d')
+    expect(groupComposerAttachments([bare])).toEqual([{ kind: 'appshot', id: '0a1b2c3d', image: bare }])
 
     const named = image('0a1b2c3d', { appshot: { app: 'Helium', id: '0a1b2c3d', part: 'image' } })
     expect(groupComposerAttachments([named])).toEqual([{ kind: 'appshot', id: '0a1b2c3d', image: named }])
@@ -207,7 +208,12 @@ describe('groupComposerAttachments', () => {
     const untagged = { ...image('0a1b2c3d'), appshot: undefined }
     const items = groupComposerAttachments([text('11111111'), untagged, image('22222222'), text('0a1b2c3d')])
 
-    expect(items.map(item => item.kind)).toEqual(['attachment', 'attachment', 'attachment', 'attachment'])
+    expect(items).toEqual([
+      { kind: 'attachment', attachment: text('11111111') },
+      { kind: 'attachment', attachment: untagged },
+      { kind: 'appshot', id: '22222222', image: image('22222222') },
+      { kind: 'attachment', attachment: text('0a1b2c3d') }
+    ])
   })
 })
 

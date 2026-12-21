@@ -256,7 +256,9 @@ describe('Windows screenshot gesture', () => {
       const { event, sender } = subscribe()
       confirm.mockResolvedValueOnce('always')
 
-      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual({ ok: true, png })
+      // A text read started at info and full: the result says one is coming.
+      const captured = level === 'image' ? { ok: true, png } : { ok: true, png, text: true }
+      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
       expect(electron.readSiteUrl).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ target: expect.objectContaining({ windowId: 42, process: 'chrome.exe' }) })
       )
@@ -266,10 +268,10 @@ describe('Windows screenshot gesture', () => {
       expect(JSON.parse(saved)).toMatchObject({ sensitiveVersion: 2, allowed: ['web.whatsapp.com'] })
       expect(JSON.parse(saved).sensitive).toEqual(expect.arrayContaining(['signal.exe', 'web.whatsapp.com']))
 
-      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual({ ok: true, png })
+      expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
       expect(confirm).toHaveBeenCalledOnce()
       // Nothing else asks for a plain app, and nothing probes it.
-      expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: true, png })
+      expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual(captured)
       expect(electron.readSiteUrl).toHaveBeenCalledTimes(2)
 
       const status = await invoke('settings:get', event)
@@ -359,11 +361,49 @@ describe('Windows screenshot window text', () => {
     const { event, sender } = subscribe()
     const requestId = gesture(sender)
 
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, text: true })
     expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level: 'info' }))
     expect(electron.extractWindowText.mock.calls[0]![0]).toMatchObject({
       helperPath: expect.stringMatching(/command-screenshot-text\.exe$/)
     })
+  })
+
+  it('names the app on the image result for the chip alone, redacted, and never a sign-in window', async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
+    installOnWindows()
+    const { event, sender } = subscribe()
+    const take = (app: string) => {
+      electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1, ...identity, app })
+      return invoke('capture', event, sender.send.mock.calls.at(-1)![1])
+    }
+
+    expect(await take('Notepad')).toEqual({ ok: true, png, app: 'Notepad' })
+    // The text path's rules for an app name: a credential is redacted, a password manager or sign-in name withheld.
+    expect(await take('Notes ghp_0123456789abcdefghijklmnopqrstuvwxyzAB')).toEqual({
+      ok: true,
+      png,
+      app: 'Notes «redacted:github-token»'
+    })
+    for (const denied of ['1Password', 'Bitwarden']) {
+      expect(await take(denied)).toEqual({ ok: true, png })
+    }
+    // Without a name from the helper (macOS, an unidentified owner), none.
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png })
+  })
+
+  it('says a text read is coming only when main started one for this gesture', async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
+    installOnWindows()
+    const { event, sender } = subscribe()
+
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png })
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+
+    await invoke('settings:options', event, { level: 'full' })
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png, text: true })
+    expect(electron.extractWindowText).toHaveBeenCalledOnce()
   })
 
   it("hands the text once, to the gesture's own window only, and logs a skip without the text", async () => {
@@ -627,7 +667,7 @@ describe('Windows appshot presentation', () => {
       })
 
       const requestId = gesture(sender)
-      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, text: true })
       // Pre-warmed: created hidden, never shown.
       expect(overlay.windows).toHaveLength(1)
       const [layer] = overlay.windows

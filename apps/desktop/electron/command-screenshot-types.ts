@@ -58,6 +58,8 @@ export interface ScreenshotWindow {
   ownerPid?: number
   /** Windows helper only: lower-case exe of the resolved owner (a UWP frame's hosted app); absent when unidentified. */
   process?: string
+  /** Windows helper only: the resolved owner's display name (FileDescription, else the exe stem), 1..128 chars, no control chars. */
+  app?: string
   /** Windows helper only: the window rect in physical screen pixels. */
   bounds?: ScreenshotBounds
 }
@@ -70,7 +72,17 @@ export interface ScreenshotBounds {
 }
 
 export type ScreenshotResult =
-  | { ok: true; png: Uint8Array }
+  | {
+      ok: true
+      png: Uint8Array
+      /**
+       * Windows only: the window's app, for the chip's label alone (never model-facing). Redacted as the text
+       * path redacts it; absent when unidentified or when it names a password manager or sign-in window.
+       */
+      app?: string
+      /** Windows only: main started reading this window's text, which `captureText` hands over once done. */
+      text?: true
+    }
   | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
   /** The person allowed the sensitive app (`app`: the list entry asked about), but it was not back in front in time. */
   | { ok: false; reason: 'not-in-front'; app: string }

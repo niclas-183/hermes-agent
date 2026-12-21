@@ -165,6 +165,31 @@ test('runs the unpacked Windows helper and keeps only a valid chord and owner pi
   child.emit('close', 0, null)
 })
 
+test("keeps the window's app name only as a bounded label: a bad one is dropped, the capture kept", () => {
+  const child = new FakeChild()
+  const captures: CommandScreenshotCapture[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes\\app', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+  const apps = ['Helium', 'Caf\u00e9 \u65e5\u672c \ud83d\ude00', 'a'.repeat(128), 'a'.repeat(129), '', '   ', 'Bad\u0007App', 'Tab\tApp', 'C1\u0085', 42, null]
+  for (const app of apps) {
+    child.stdout.write(`${JSON.stringify({ type: 'capture', windowId: 9, width: 10, height: 20, pid: 7, app })}\n`)
+  }
+
+  assert.equal(captures.length, apps.length)
+  assert.deepEqual(
+    captures.map(capture => capture.app),
+    ['Helium', 'Caf\u00e9 \u65e5\u672c \ud83d\ude00', 'a'.repeat(128), ...Array(8).fill(undefined)]
+  )
+  assert.deepEqual(captures[0], { type: 'capture', windowId: 9, width: 10, height: 20, pid: 7, app: 'Helium' })
+  assert.equal(Object.hasOwn(captures[3]!, 'app'), false)
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
 test('reports the gesture unavailable on platforms without a helper', () => {
   const spawn = vi.fn()
   const statuses: CommandScreenshotStatus[] = []

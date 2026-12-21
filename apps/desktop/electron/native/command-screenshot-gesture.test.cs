@@ -276,6 +276,27 @@ internal static class CommandScreenshotGestureTest
         Expect("EOF without input reads nothing", "", Lines(""));
     }
 
+    // The app name on a capture line: a JSON string main parses, ASCII only, or nothing.
+    private static void AppNameCases()
+    {
+        Expect("quotes and backslashes are escaped", "\"A \\\"B\\\" \\\\ C\"",
+            CommandScreenshotInput.AppJson("A \"B\" \\ C"));
+        Expect("non-ASCII is escaped, a surrogate pair as two escapes", "\"\\u65e5\\u672c \\ud83d\\ude00\"",
+            CommandScreenshotInput.AppJson("\u65e5\u672c \ud83d\ude00"));
+        Expect("control chars are dropped and the name trimmed", "\"MyApp\"",
+            CommandScreenshotInput.AppJson(" My\tApp\r\n\u0000\u007f\u0085 "));
+        Expect("an empty name is left out", "null", CommandScreenshotInput.AppJson("") ?? "null");
+        Expect("a name of only control chars and spaces is left out", "null",
+            CommandScreenshotInput.AppJson(" \t\u0001 ") ?? "null");
+        Expect("no name is left out", "null", CommandScreenshotInput.AppJson(null) ?? "null");
+        Expect("128 chars are kept", "\"" + new string('a', 128) + "\"",
+            CommandScreenshotInput.AppJson(new string('a', 128)));
+        Expect("a longer name is cut at 128 chars", "\"" + new string('a', 128) + "\"",
+            CommandScreenshotInput.AppJson(new string('a', 129)));
+        Expect("the cut never splits a surrogate pair", "\"" + new string('a', 127) + "\"",
+            CommandScreenshotInput.AppJson(new string('a', 127) + "\ud83d\ude00"));
+    }
+
     private static int Main()
     {
         Expect("both Alt fires once, at the second press", "1@1",
@@ -416,13 +437,19 @@ internal static class CommandScreenshotGestureTest
             RunRaw(Press(InjectedLeftCtrl, 0), Release(InjectedLeftCtrl, 50), Press(LeftCtrlKey, 200),
                 Press(RightCtrlKey, 230), Release(RightCtrlKey, 300), Release(LeftCtrlKey, 320)));
 
-        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43);
-        Expect("the capture line carries the rect and the resolved process",
+        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43,
+            "Notepad");
+        Expect("the capture line carries the rect, the resolved process and its app name",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
-            "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\"}", line);
-        Expect("an unidentified owner leaves process out",
+            "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"}", line);
+        Expect("an unidentified owner leaves process and app out",
             "{\"type\":\"capture\",\"chord\":\"ctrl\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
-            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0));
+            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0, null));
+        Expect("an app name is kept when the process is not a plain name",
+            "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
+            "\"height\":1,\"pid\":1,\"app\":\"Caf\\u00e9\"}",
+            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "caf\u00e9.exe", 0, "Caf\u00e9"));
+        AppNameCases();
         Expect("a name needing escaping is left out", "False",
             CommandScreenshotInput.PlainProcessName("a\"b.exe").ToString());
         Expect("a non-ASCII name is left out", "False",

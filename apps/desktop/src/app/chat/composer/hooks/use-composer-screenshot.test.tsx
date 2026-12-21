@@ -1,4 +1,5 @@
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { useStore } from '@nanostores/react'
+import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react'
 import type { PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,13 +11,19 @@ import { $notifications } from '@/store/notifications'
 
 import type { ScreenshotApi } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
-import type { PastedTextOptions } from '../../hooks/use-composer-actions'
+import type { ImageBlobOptions, PastedTextOptions } from '../../hooks/use-composer-actions'
+import type * as MotionModule from '../appshot-motion'
+import { APPSHOT_HOLD_CAP_MS } from '../appshot-motion'
+import { $appshotEntries, $readingAppshots, type AppshotEntry } from '../appshot-presence'
+import { AttachmentList } from '../attachments'
 import { markActiveComposer } from '../focus'
 import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
 import { useComposerScreenshot } from './use-composer-screenshot'
 
-// The chip's DOM half of the capture motion is its own module (appshot-motion.test.ts); here it is the seam.
+// The chip's DOM half of the capture motion is its own module (appshot-motion.test.ts). Here the
+// person's motion setting and the thumbnail's measurement are the seams; the hold, the settle and the
+// fade are the real ones, watched.
 const motion = vi.hoisted(() => ({
   allowed: true,
   findAppshotThumb: vi.fn(async (_id: string): Promise<DOMRect | null> => new DOMRect(40, 600, 52, 32)),
@@ -24,12 +31,19 @@ const motion = vi.hoisted(() => ({
   fadeInAppshot: vi.fn<(id: string) => void>()
 }))
 
-vi.mock('../appshot-motion', () => ({
-  appshotMotion: () => motion.allowed,
-  findAppshotThumb: motion.findAppshotThumb,
-  settleAppshot: motion.settleAppshot,
-  fadeInAppshot: motion.fadeInAppshot
-}))
+vi.mock('../appshot-motion', async importOriginal => {
+  const actual = await importOriginal<typeof MotionModule>()
+  motion.settleAppshot.mockImplementation(actual.settleAppshot)
+  motion.fadeInAppshot.mockImplementation(actual.fadeInAppshot)
+
+  return {
+    ...actual,
+    appshotMotion: () => motion.allowed,
+    findAppshotThumb: motion.findAppshotThumb,
+    settleAppshot: motion.settleAppshot,
+    fadeInAppshot: motion.fadeInAppshot
+  }
+})
 
 const listeners = new Set<Parameters<ScreenshotApi['onRequest']>[0]>()
 const present = vi.fn<ScreenshotApi['present']>().mockResolvedValue('front')
@@ -37,7 +51,7 @@ const land = vi.fn<ScreenshotApi['land']>().mockResolvedValue({ landsInMs: 230 }
 const capture = vi.fn<ScreenshotApi['capture']>()
 const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(
-  async (_blob: Blob, isCurrent?: () => boolean, _options?: { appshotId?: string }) => isCurrent?.() ?? true
+  async (_blob: Blob, isCurrent?: () => boolean, _options?: ImageBlobOptions) => isCurrent?.() ?? true
 )
 
 const onAttachText = vi.fn(
@@ -48,26 +62,40 @@ const onAttachText = vi.fn(
 )
 
 const copy = en.settings.screenshot
+const THUMB = 'data:image/png;base64,dGh1bWI='
+const png = new Uint8Array([1])
 const notepad = { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' }
 
 function mount(target: string, surfaceId: string, key = 'draft-a') {
   const scope = { ...MAIN_COMPOSER_SCOPE, target, attachments: createComposerAttachmentScope() }
 
-  // What the composer's attachImageBlob does with an appshot screenshot: a chip tagged with its id.
-  const attachImage = async (blob: Blob, isCurrent?: () => boolean, options?: { appshotId?: string }) => {
+  // What the composer's attachImageBlob does with an appshot screenshot: a chip tagged with its id (and app).
+  const attachImage = async (blob: Blob, isCurrent?: () => boolean, options?: ImageBlobOptions) => {
     const attached = await onAttach(blob, isCurrent, options)
 
     if (attached && options?.appshotId) {
       scope.attachments.add({
-        appshot: { id: options.appshotId, part: 'image' },
+        appshot: { id: options.appshotId, part: 'image', ...(options.appshotApp ? { app: options.appshotApp } : {}) },
         id: `image:${options.appshotId}`,
         kind: 'image',
-        label: (blob as File).name
+        label: (blob as File).name,
+        thumbnailUrl: THUMB
       })
     }
 
     return attached
   }
+
+  // The draft's chips, as the composer shows them beside the hook.
+  const Chips = () => (
+    <div
+      ref={element => {
+        chipList = element
+      }}
+    >
+      <AttachmentList attachments={useStore(scope.attachments.$attachments)} portal />
+    </div>
+  )
 
   const Wrapper = ({ children }: PropsWithChildren) => (
     <I18nProvider configClient={null}>
@@ -75,6 +103,7 @@ function mount(target: string, surfaceId: string, key = 'draft-a') {
         <ComposerSurfaceProvider value={surfaceId}>
           <div data-composer-surface-id={surfaceId} data-composer-target={target}>
             {children}
+            <Chips />
           </div>
         </ComposerSurfaceProvider>
       </ComposerScopeProvider>
@@ -130,9 +159,27 @@ afterEach(() => {
   vi.clearAllMocks()
   delete window.hermesDesktop.screenshot
   markActiveComposer('main')
+  $appshotEntries.set({})
+  $readingAppshots.set({})
 })
 
 const fire = (requestId: string) => act(() => listeners.forEach(listener => listener(requestId)))
+const forward = { destination: 'current', after: 'forward' } as const
+
+// The mounted draft's chip list (the composer's attachment row, beside the hook).
+let chipList: HTMLElement | null = null
+const chipRoots = () => [...(chipList?.querySelectorAll<HTMLElement>('[data-slot="composer-attachments"] > *') ?? [])]
+const heldRoots = () => chipRoots().filter(root => root.hasAttribute('data-appshot-held'))
+// Everything the person can see of the draft's chips: buttons outside a held chip.
+const visibleEntries = () => screen.queryAllByRole('button')
+
+/** Every state the one appshot of a test passes through, from now on (undefined: shown as it is). */
+function watchEntry() {
+  const seen: Array<AppshotEntry | undefined> = []
+  const off = $appshotEntries.listen(entries => seen.push(Object.values(entries)[0]))
+
+  return { seen, off }
+}
 
 describe('screenshot composer routing', () => {
   it('cancels silently and never presents or attaches a cancelled gesture', async () => {
@@ -177,19 +224,116 @@ describe('screenshot composer routing', () => {
     expect(present).not.toHaveBeenCalled()
   })
 
-  it('attaches the image before a slow read; waits to present and keeps links with the draft', async () => {
+  it('attaches the image and presents it before a slow read, which keeps its links with the draft', async () => {
     bridge()
     mount('main', 'primary')
     const pending = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['captureText']>>>()
-    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    capture.mockResolvedValueOnce({ ok: true, png, text: true })
     captureText.mockReturnValueOnce(pending.promise)
     await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'background' })))
     expect(onAttach).toHaveBeenCalledOnce()
-    expect(present).not.toHaveBeenCalled()
+    expect(present).toHaveBeenCalledExactlyOnceWith('request', true)
+    expect(captureText).toHaveBeenCalledOnce()
+    expect(onAttachText).not.toHaveBeenCalled()
+
     const links = [{ name: 'Docs', url: 'https://example.test/' }]
     await act(async () => pending.resolve({ ok: true, context: notepad, text: 'Notes', redactions: 0, truncated: false, links }))
     expect(parseAppshotText(onAttachText.mock.calls[0]![0])?.links).toEqual(links)
-    expect(present).toHaveBeenCalledWith('request', true)
+    expect(present).toHaveBeenCalledOnce()
+  })
+
+  it('holds the chip from its first render until the copy lands, then settles it: nothing visible before', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    const landing = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['land']>>>()
+    const attached = Promise.withResolvers<boolean>()
+    let entryAtAttach: AppshotEntry | undefined
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', text: true })
+    land.mockReturnValueOnce(landing.promise)
+    onAttach.mockImplementationOnce(async (_blob, _isCurrent, options) => {
+      entryAtAttach = $appshotEntries.get()[options!.appshotId!]
+      expect(chipRoots()).toEqual([])
+
+      return attached.promise
+    })
+
+    await act(async () => listeners.forEach(listener => listener('request', forward)))
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce())
+    const id = onAttach.mock.calls[0]![2]!.appshotId!
+    // Held before the image is in the draft, so the chip's first render is already invisible.
+    expect(entryAtAttach).toBe('held')
+
+    await act(async () => attached.resolve(true))
+    expect(hook.scope.attachments.$attachments.get()[0]!.appshot).toEqual({ id, part: 'image', app: 'Helium' })
+    await waitFor(() => expect(land).toHaveBeenCalledOnce())
+    expect(chipRoots()).toHaveLength(1)
+    expect(heldRoots()).toEqual(chipRoots())
+    expect(visibleEntries()).toEqual([])
+    expect(chipRoots()[0]!.dataset.appshotId).toBe(id)
+    expect(motion.settleAppshot).not.toHaveBeenCalled()
+    expect(motion.fadeInAppshot).not.toHaveBeenCalled()
+
+    await act(async () => landing.resolve({ landsInMs: 0 }))
+    expect(motion.settleAppshot).toHaveBeenCalledExactlyOnceWith(id, 0)
+    await waitFor(() => expect(heldRoots()).toEqual([]))
+    expect(screen.getByRole('button', { name: /^Appshot from Helium/ })).toBeDefined()
+    expect(screen.queryByRole('button', { name: /^Preview/ })).toBeNull()
+    expect(motion.fadeInAppshot).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Stay in background is chosen', { after: 'background' as const, presented: 'background' as const }, false],
+    ['the person asks for reduced motion', { reduced: true }, false],
+    ['Windows kept Hermes behind', { presented: 'background' as const }, true],
+    ['nothing was presented', { presented: false as const }, true],
+    ['main refuses the landing', { landing: null }, true]
+  ])('shows the chip without waiting when %s', async (_case, arrange, held) => {
+    bridge()
+    motion.allowed = !('reduced' in arrange)
+    if ('presented' in arrange) {present.mockResolvedValueOnce(arrange.presented)}
+    if ('landing' in arrange) {land.mockResolvedValueOnce(arrange.landing)}
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium' })
+    const entries = watchEntry()
+
+    await act(async () => listeners.forEach(listener => listener('request', { ...forward, ...('after' in arrange ? { after: arrange.after } : {}) })))
+    await waitFor(() => expect(present).toHaveBeenCalledOnce())
+    const id = onAttach.mock.calls[0]![2]!.appshotId
+    await waitFor(() => expect(motion.fadeInAppshot).toHaveBeenCalledExactlyOnceWith(id))
+    entries.off()
+
+    // Held only while a landing could still come; then shown, never left hidden.
+    expect(entries.seen.includes('held')).toBe(held)
+    expect(entries.seen.at(-1)).toBeUndefined()
+    expect(heldRoots()).toEqual([])
+    expect(screen.getByRole('button', { name: /^Appshot from Helium/ })).toBeDefined()
+    expect(motion.settleAppshot).not.toHaveBeenCalled()
+  })
+
+  it('shows a held chip by itself after the safety cap when no landing ever comes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      bridge()
+      mount('main', 'primary')
+      capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium' })
+      present.mockReturnValueOnce(new Promise(() => undefined))
+      await act(async () => listeners.forEach(listener => listener('request', forward)))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+
+      expect(present).toHaveBeenCalledOnce()
+      expect(chipRoots()).toHaveLength(1)
+      expect(heldRoots()).toEqual(chipRoots())
+
+      await act(() => vi.advanceTimersByTimeAsync(APPSHOT_HOLD_CAP_MS - 1))
+      expect(heldRoots()).toHaveLength(1)
+
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(heldRoots()).toEqual([])
+      expect(screen.getByRole('button', { name: /^Appshot from Helium/ })).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it.each([
     ['chosen', 'background'],
@@ -467,6 +611,41 @@ describe('screenshot window text', () => {
     await act(async () => undefined)
     expect(messages()).toHaveLength(3)
     expect(onAttachText).not.toHaveBeenCalled()
+  })
+
+  it('says the window text is coming while main reads it, and stops saying so when the read fails', async () => {
+    bridge()
+    mount('main', 'primary')
+    const read = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['captureText']>>>()
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', text: true })
+    captureText.mockReturnValueOnce(read.promise)
+    fire('gesture')
+
+    await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
+    const id = onAttach.mock.calls[0]![2]!.appshotId!
+    expect($readingAppshots.get()[id]).toBe(true)
+    expect(screen.getByRole('button', { name: /^Appshot from Helium/ }).textContent).toContain('Reading window text…')
+
+    await act(async () => read.resolve({ ok: false, reason: 'unavailable' }))
+    expect($readingAppshots.get()).toEqual({})
+    const chip = screen.getByRole('button', { name: /^Appshot from Helium/ })
+    expect(chip.textContent).not.toContain('Reading window text…')
+    expect(chip.textContent).toContain('Screenshot only')
+  })
+
+  it('never says the window text is coming when main started no read', async () => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium' })
+    const reading = vi.fn()
+    const off = $readingAppshots.listen(reading)
+    fire('gesture')
+
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+    off()
+    expect(reading).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^Appshot from Helium/ }).textContent).toContain('Screenshot only')
   })
 
   it('tags the screenshot and its text with one appshot id, carried in the screenshot file name', async () => {

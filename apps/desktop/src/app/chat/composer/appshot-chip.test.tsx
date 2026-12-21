@@ -14,6 +14,8 @@ import { $routeRequest } from '@/store/recovery-requests'
 import { resetTips } from '@/store/tips'
 
 import { AppshotRefChip } from './appshot-chip'
+import { fadeInAppshot, holdAppshot } from './appshot-motion'
+import { $appshotEntries, $readingAppshots, setAppshotReading } from './appshot-presence'
 import { AttachmentList } from './attachments'
 import { type FocusDetail, onComposerFocusRequest } from './focus'
 import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './scope'
@@ -90,6 +92,8 @@ afterEach(() => {
   vi.restoreAllMocks()
   setPortalDensity('comfortable')
   resetTips()
+  $appshotEntries.set({})
+  $readingAppshots.set({})
 })
 
 describe('composer appshot chip', () => {
@@ -105,11 +109,20 @@ describe('composer appshot chip', () => {
     expect(screen.queryByText(/window text \(/)).toBeNull()
   })
 
-  it('stays an ordinary image chip until its window text arrives', async () => {
-    await renderComposer([image])
+  it('is the appshot chip from the first, before its window text: never a file chip named for the file', async () => {
+    const { view } = await renderComposer([pictureOnly])
 
-    expect(screen.queryByRole('button', { name: /^Appshot/ })).toBeNull()
-    expect(screen.getByRole('button', { name: /^Preview appshot_0a1b2c3d_abcdef\.png/ })).toBeDefined()
+    expect(chip().textContent).toContain('Screenshot only')
+    expect(screen.queryByRole('button', { name: /^Preview/ })).toBeNull()
+    cleanup()
+
+    // No app to name (macOS, or a sign-in window's name withheld): the picture alone, still no file name.
+    await renderComposer([image])
+    const bare = screen.getByRole('button', { name: 'Screenshot only' })
+    expect(bare.closest(`[data-appshot-id="${ID}"]`)).not.toBeNull()
+    expect(bare.textContent).toBe('Screenshot only')
+    expect(view.container.textContent).not.toContain('appshot_')
+    expect(screen.getByRole('button', { name: 'Remove: Screenshot only' })).toBeDefined()
   })
 
   it('opens its detail from the keyboard: a labelled dialog listing each part with its size', async () => {
@@ -328,6 +341,70 @@ describe('composer appshot chip', () => {
     )
     expect(scope.$attachments.get().find(attachment => attachment.appshot?.part === 'text')?.path).toBe(OLD_PATH)
     expect(deletePastedText).not.toHaveBeenCalled()
+  })
+})
+
+describe('composer appshot chip while it is captured', () => {
+  const root = (view: { container: HTMLElement }) =>
+    view.container.querySelector<HTMLElement>(`[data-slot="composer-attachments"] [data-appshot-id="${ID}"]`)!
+
+  it('is held with no visible entry from its first render, its layout kept, and shows when released', async () => {
+    holdAppshot(ID)
+    const { view } = await renderComposer([pictureOnly])
+
+    const held = root(view)
+    expect(held.hasAttribute('data-appshot-held')).toBe(true)
+    expect(held.classList.contains('opacity-0')).toBe(true)
+    expect(held.getAttribute('aria-hidden')).toBe('true')
+    expect(held.hasAttribute('inert')).toBe(true)
+    // Out of the accessibility tree, but laid out: its thumbnail is still there to be measured.
+    expect(screen.queryByRole('button', { name: /^Appshot from Helium/ })).toBeNull()
+    expect(held.hidden).toBe(false)
+    expect(held.querySelector('[data-slot="appshot-thumb"] img')?.getAttribute('src')).toBe(THUMB)
+
+    act(() => fadeInAppshot(ID))
+
+    expect(root(view)).toBe(held)
+    expect(held.hasAttribute('data-appshot-held')).toBe(false)
+    expect(held.classList.contains('opacity-0')).toBe(false)
+    expect(held.hasAttribute('aria-hidden')).toBe(false)
+    expect(held.hasAttribute('inert')).toBe(false)
+    expect(chip()).toBeDefined()
+  })
+
+  it('says the window text is being read, without a +, and turns into the picture alone when the read ends without text', async () => {
+    setAppshotReading(ID, true)
+    await renderComposer([pictureOnly])
+
+    expect(summaryLine(within(chip()).getByText('Reading window text…'))).toBe('Reading window text…')
+    expect(extrasMark(chip())).toBeNull()
+    expect(chip().getAttribute('aria-busy')).toBe('true')
+
+    act(() => setAppshotReading(ID, false))
+
+    expect(within(chip()).queryByText('Reading window text…')).toBeNull()
+    expect(within(chip()).getByText('Screenshot only')).toBeDefined()
+    expect(chip().hasAttribute('aria-busy')).toBe(false)
+  })
+
+  it('takes its window text in place once revealed: the same chip and picture, a new label and a +', async () => {
+    setAppshotReading(ID, true)
+    const { scope, view } = await renderComposer([pictureOnly])
+    const before = root(view)
+    const button = chip()
+    const picture = before.querySelector('[data-slot="appshot-thumb"] img')
+
+    await act(async () => {
+      scope.add(text)
+      setAppshotReading(ID, false)
+    })
+
+    expect(root(view)).toBe(before)
+    expect(chip()).toBe(button)
+    expect(before.querySelector('[data-slot="appshot-thumb"] img')).toBe(picture)
+    expect(within(button).getByText('Helium · youtube.com')).toBeDefined()
+    expect(summaryLine(within(button).getByText('Window text'))).toBe('Window text · 12,400 characters')
+    expect(extrasMark(button)).not.toBeNull()
   })
 })
 

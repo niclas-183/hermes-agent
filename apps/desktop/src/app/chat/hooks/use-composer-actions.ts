@@ -138,6 +138,8 @@ export interface ImageBlobOptions {
   destination?: { attachments: () => ComposerAttachmentScope }
   silent?: boolean
   appshotId?: string
+  /** The app the appshot's chip names until its text arrives (main's capture, Windows): a label only. */
+  appshotApp?: string
 }
 
 export interface DroppedFile {
@@ -652,7 +654,11 @@ export function useComposerActions({
   )
 
   const attachImagePath = useCallback(
-    async (filePath: string, previewSource?: Blob | null, { appshotId, destination, silent }: ImageBlobOptions = {}) => {
+    async (
+      filePath: string,
+      previewSource?: Blob | null,
+      { appshotApp, appshotId, destination, silent }: ImageBlobOptions = {}
+    ) => {
       if (!filePath) {
         return false
       }
@@ -664,7 +670,9 @@ export function useComposerActions({
         label: pathLabel(filePath),
         detail: filePath,
         path: filePath,
-        ...(appshotId ? { appshot: { id: appshotId, part: 'image' as const } } : {})
+        ...(appshotId
+          ? { appshot: { id: appshotId, part: 'image' as const, ...(appshotApp ? { app: appshotApp } : {}) } }
+          : {})
       }
 
       const target = destination?.attachments() ?? scope

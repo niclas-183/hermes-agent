@@ -8,10 +8,24 @@ import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
-import type { ScreenshotApi, ScreenshotFailure, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
+import type {
+  ScreenshotApi,
+  ScreenshotFailure,
+  ScreenshotResult,
+  ScreenshotTextResult
+} from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
 import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
-import { appshotMotion, fadeInAppshot, findAppshotThumb, settleAppshot } from '../appshot-motion'
+import {
+  appshotMotion,
+  enterAppshot,
+  fadeInAppshot,
+  findAppshotThumb,
+  forgetAppshot,
+  holdAppshot,
+  settleAppshot
+} from '../appshot-motion'
+import { setAppshotReading } from '../appshot-presence'
 import { getActiveComposer, getVisibleComposerSurfaceId, requestComposerFocus } from '../focus'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
@@ -24,6 +38,7 @@ interface ScreenshotComposerOptions {
 }
 
 type ScreenshotCopy = Translations['settings']['screenshot']
+type CapturedAppshot = Extract<ScreenshotResult, { ok: true }>
 
 // A function replacement: `$` in an app name (any exe author picks it) is not a pattern.
 const withApp = (template: string, app: string) => template.replace('{app}', () => app)
@@ -118,9 +133,9 @@ export function useComposerScreenshot({
 
       busy = true
 
-      // Window text (main reads it in parallel) is attached after the image, outside busy:
-      // a slow read never holds the image or the next gesture.
-      const attachText = async () => {
+      // Window text (main reads it in parallel) is attached after the image, outside busy and
+      // without holding the landing: a slow read never holds the image, the chip or the next gesture.
+      const readText = async () => {
         let result: ScreenshotTextResult
 
         try {
@@ -178,15 +193,23 @@ export function useComposerScreenshot({
         }
       }
 
-      // Create a draft only after approval and successful image capture. Never front
-      // any window until both reads have finished or the text helper timed out.
-      const attachAppshot = async (png: Uint8Array) => {
+      // Whatever the read comes to, the chip stops saying the text is being read.
+      const attachText = () => readText().finally(() => setAppshotReading(appshotId, false))
+
+      // Create a draft only after approval and successful image capture. Main fronts no window
+      // before the text read is done or timed out; the chip waits for that landing, not for the text.
+      const attachAppshot = async ({ png, app, text }: CapturedAppshot) => {
         let attached = false
+        const motion = appshotMotion()
 
         try {
           if (plan) {destination = await plan.resolve()}
           if (isCurrent()) {
-            attached = (await attachAppshotImage(attach, png, appshotId, isCurrent, destination, Boolean(route))) && isCurrent()
+            // Before the image attaches, so the chip's first render already knows how it shows: held for
+            // the overlay's copy when one may land on it (Windows, Bring Hermes forward, motion), else fading in.
+            if (route?.after === 'forward' && motion) {holdAppshot(appshotId)} else {enterAppshot(appshotId)}
+            if (text) {setAppshotReading(appshotId, true)}
+            attached = (await attachAppshotImage(attach, png, { app, id: appshotId }, isCurrent, destination, Boolean(route))) && isCurrent()
           }
 
           if (!isCurrent()) {
@@ -198,11 +221,18 @@ export function useComposerScreenshot({
           busy = false
         }
 
-        if (attached) {
-          plan?.remember(destination)
-          await attachText()
+        if (!attached) {
+          forgetAppshot(appshotId)
+
+          return
+        }
+
+        plan?.remember(destination)
+        void attachText().catch(() => report(latest.current.copy.textUnavailable))
+        let landed = false
+
+        try {
           if (!route || !isCurrent() || !imageInDraft()) {return}
-          const motion = appshotMotion()
           const presented = await api.present(requestId, motion)
           if (!presented || !isCurrent()) {return}
           const reveal = destination?.reveal ?? (() => { if (isCurrent()) {requestComposerFocus(scope.target)} })
@@ -212,13 +242,16 @@ export function useComposerScreenshot({
             notify({ title: latest.current.copy.enabledTitle, kind: 'info', message: copy.attached, action: { label: copy.open, onClick: reveal } })
           } else {
             reveal()
-            await landAppshot(api, requestId, appshotId, motion, isCurrent)
+            landed = await landAppshot(api, requestId, appshotId, motion, isCurrent)
           }
+        } finally {
+          // A held chip never waits for a landing that is not coming.
+          if (!landed) {fadeInAppshot(appshotId)}
         }
       }
 
       void (async () => {
-        let png: Uint8Array | undefined
+        let captured: CapturedAppshot | undefined
 
         try {
           const result = await api.capture(requestId)
@@ -233,14 +266,14 @@ export function useComposerScreenshot({
               report(notice)
             }
           } else {
-            png = result.png
+            captured = result
           }
         } catch {
           report(latest.current.copy.captureFailed)
         }
 
-        if (png) {
-          await attachAppshot(png).catch(() => report(latest.current.copy.textUnavailable))
+        if (captured) {
+          await attachAppshot(captured).catch(() => report(latest.current.copy.textUnavailable))
         } else {
           busy = false
         }
@@ -257,8 +290,8 @@ export function useComposerScreenshot({
 }
 
 /**
- * Hermes came to the front: with motion, main's overlay flies the picture onto the chip's thumbnail
- * (its rect, sent once) and the chip settles as it lands; otherwise, or when it cannot land, the chip fades in.
+ * Hermes came to the front: with motion, main's overlay flies the picture onto the held chip's thumbnail
+ * (its rect, sent once) and the chip settles as it lands. False when it cannot land: the caller fades it in.
  */
 async function landAppshot(
   api: Pick<ScreenshotApi, 'land'>,
@@ -266,18 +299,20 @@ async function landAppshot(
   appshotId: string,
   motion: boolean,
   isCurrent: () => boolean
-) {
+): Promise<boolean> {
   const rect = motion ? await findAppshotThumb(appshotId) : null
   const landing =
     rect && isCurrent()
       ? await api.land(requestId, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }).catch(() => null)
       : null
 
-  if (landing) {
-    settleAppshot(appshotId, landing.landsInMs)
-  } else {
-    fadeInAppshot(appshotId)
+  if (!landing) {
+    return false
   }
+
+  settleAppshot(appshotId, landing.landsInMs)
+
+  return true
 }
 
 /**
@@ -288,12 +323,13 @@ async function landAppshot(
 async function attachAppshotImage(
   attach: NonNullable<ChatBarProps['onAttachImageBlob']>,
   png: Uint8Array,
-  appshotId: string,
+  appshot: { app?: string; id: string },
   isCurrent: () => boolean,
   destination: AppshotDraft | undefined,
   silent: boolean
 ): Promise<boolean> {
-  const file = new File([new Uint8Array(png)], appshotImageFileName(appshotId), { type: 'image/png' })
+  const file = new File([new Uint8Array(png)], appshotImageFileName(appshot.id), { type: 'image/png' })
+  const options = { appshotId: appshot.id, ...(appshot.app ? { appshotApp: appshot.app } : {}), ...(silent ? { destination, silent } : {}) }
 
-  return (await attach(file, isCurrent, { appshotId, ...(silent ? { destination, silent } : {}) })) !== false
+  return (await attach(file, isCurrent, options)) !== false
 }

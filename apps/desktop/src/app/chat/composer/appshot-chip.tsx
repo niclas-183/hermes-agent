@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { SETTINGS_ROUTE } from '@/app/routes'
@@ -38,6 +38,8 @@ import { requestRoute } from '@/store/recovery-requests'
 import { $retiredTips, $tipsEnabled, $tipShownAt, retireTips } from '@/store/tips'
 
 import { removeAppshotTextPart } from './appshot-actions'
+import { fadeAppshotSwap, forgetAppshot, playAppshotEntrance } from './appshot-motion'
+import { $appshotEntries, $readingAppshots } from './appshot-presence'
 import { PILL_LABEL_CLASS, pillButtonClass, PillRemoveButton, PillThumb, useAttachmentImageLightbox } from './attachment-pill'
 import { requestComposerFocus } from './focus'
 import { useComposerScope } from './scope'
@@ -52,6 +54,11 @@ import { useComposerScope } from './scope'
  * Two layouts, picked by the spacing setting (no setting of its own): wide (two
  * lines at an image chip's height) by default, flat (one line at a file chip's
  * height) under compact spacing. Both mark extra parts with a "+" on the thumbnail.
+ *
+ * In the composer a fresh appshot is this chip from its first render: held invisible
+ * for the capture overlay's landing, or fading in (appshot-motion.ts), and saying the
+ * window text is still being read until it is. The text then changes the label and
+ * the "+" in place: the same chip, never a remount.
  */
 
 type AppshotCopy = Translations['composer']['appshot']
@@ -77,6 +84,8 @@ interface AppshotModel {
   uploadState?: ComposerAttachment['uploadState']
   /** Credential-like values main redacted in the parts still included. */
   redactions: number
+  /** Composer only: main is still reading the window text. */
+  reading?: boolean
 }
 
 const NO_PARTS: AppshotIncludedParts = { text: undefined, title: undefined, url: undefined }
@@ -89,6 +98,8 @@ const worstUploadState = (...attachments: Array<ComposerAttachment | undefined>)
 
 interface AppshotChipProps {
   model: AppshotModel
+  /** Composer only: drawn invisible, its layout kept, until the capture overlay's copy lands on it. */
+  held?: boolean
   surface: 'composer' | 'transcript'
   lightbox: ReactNode
   onOpenImage: () => void
@@ -100,6 +111,16 @@ interface AppshotChipProps {
   textFallback?: ReactNode
   /** The chip's button: where focus returns from the lightbox. */
   triggerRef: RefObject<HTMLButtonElement | null>
+}
+
+/**
+ * What the chip calls its appshot. Without an app (macOS, or a window whose name is withheld as a
+ * sign-in page's) it is the picture alone, never the file's name.
+ */
+function appshotNames(copy: AppshotCopy, c: ChipCopy, app: string) {
+  return app
+    ? { app, title: copy.title(app), remove: copy.removeAppshot(app) }
+    : { app: c.image, title: c.image, remove: `${c.remove}: ${c.image}` }
 }
 
 const listFormat = (locale: string, names: Array<string | false | undefined>) =>
@@ -114,7 +135,7 @@ function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncluded
     parts.title && copy.includesTitle
   ])
 
-  return names ? copy.chipLabel(app, names) : copy.title(app)
+  return names && app ? copy.chipLabel(app, names) : appshotNames(copy, c, app).title
 }
 
 /** The chip's tooltip: "Includes window text, link targets and the address"; none for the picture alone. */
@@ -130,10 +151,13 @@ function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): 
 }
 
 /** The wide chip's second line, most important first: "Window text", "12,150 characters", "3 links";
- *  "App info"; or "Screenshot only". */
-function wideSummary(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, locale: string): string[] {
+ *  "App info"; "Reading window text…" while main still reads it; or "Screenshot only" (none when that
+ *  is already the chip's name). */
+function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string): string[] {
+  const { parts } = model
+
   if (!hasAppshotParts(parts)) {
-    return [c.image]
+    return model.reading ? [c.readingText] : model.app ? [c.image] : []
   }
 
   const format = new Intl.NumberFormat(locale).format
@@ -267,9 +291,26 @@ function AppshotHint({ triggerRef }: { triggerRef: RefObject<HTMLButtonElement |
 // The chip
 // ---------------------------------------------------------------------------
 
+/** A ref whose element fades in again each time `signature` changes after the first render: what changed in place. */
+function useSwapFade<T extends Element>(signature: string) {
+  const ref = useRef<T>(null)
+  const shown = useRef(signature)
+
+  useLayoutEffect(() => {
+    if (shown.current !== signature) {
+      shown.current = signature
+      fadeAppshotSwap(ref.current)
+    }
+  }, [signature])
+
+  return ref
+}
+
 function ChipThumb({ extras, model, variant }: { extras: boolean; model: AppshotModel; variant: ChipVariant }) {
+  const extrasRef = useSwapFade<HTMLSpanElement>(String(extras))
+
   return (
-    // The capture motion hides this whole slot until the overlay's copy lands on it, then settles it (appshot-motion.ts).
+    // The landing settles this slot with a slight scale-up (appshot-motion.ts).
     <span className="relative shrink-0" data-slot="appshot-thumb">
       <PillThumb alt="" box={THUMB_BOX[variant]} icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
       {/* Bottom corner: the chip's remove sits at its top end. The name and the tooltip say what it means. */}
@@ -281,6 +322,7 @@ function ChipThumb({ extras, model, variant }: { extras: boolean; model: Appshot
             EXTRAS_BOX[variant]
           )}
           data-slot="appshot-extras"
+          ref={extrasRef}
         >
           <Plus />
         </span>
@@ -299,16 +341,18 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
   const { locale, t } = useI18n()
   const copy = t.composer.appshot
   const c = appshotCopy(locale)
-  const { app, detail } = appshotLabel(model.app, model.parts)
+  const { app, detail } = appshotLabel(appshotNames(copy, c, model.app).app, model.parts)
   const name = detail ? `${app} · ${detail}` : app
+  const markers = variant === 'flat' && !model.reading ? flatMarkers(copy, c, model.parts) : undefined
+  const summary = variant === 'wide' ? wideSummary(copy, c, model, locale) : []
+  const ref = useSwapFade<HTMLSpanElement>([name, markers, model.reading, ...summary].join('\n'))
 
   if (variant === 'flat') {
-    const markers = flatMarkers(copy, c, model.parts)
-
     return (
-      <span className="min-w-0">
+      <span className="min-w-0" ref={ref}>
         <span className={cn(PILL_LABEL_CLASS, 'flex min-w-0 items-center gap-1.5')}>
           <span className="min-w-0 truncate font-semibold">{name}</span>
+          {model.reading && <span className="min-w-0 truncate text-muted-foreground">{c.readingText}</span>}
           {markers && (
             // Restated: the size's font-size class drops the badge's own `leading-none` in the merge,
             // and the inherited line would make the chip taller than a file chip.
@@ -322,13 +366,13 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
   }
 
   return (
-    <span className="min-w-0">
+    <span className="min-w-0" ref={ref}>
       <span className="flex min-w-0 flex-col">
         <span className="block truncate text-xs leading-4 font-semibold text-foreground/90">{name}</span>
         {/* One line high: a segment that no longer fits wraps out of sight, so a narrow chip drops
             "· 3 links" whole, then the count, instead of cutting a word. The name and tooltip keep all. */}
         <span className="flex h-4 flex-wrap overflow-hidden text-xs leading-4 text-muted-foreground">
-          {wideSummary(copy, c, model.parts, locale).map((segment, index) =>
+          {summary.map((segment, index) =>
             index ? (
               <span className="whitespace-pre" key={segment}>
                 {` · ${segment}`}
@@ -346,6 +390,7 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
 }
 
 function AppshotChip({
+  held = false,
   lightbox,
   model,
   onOpenImage,
@@ -363,22 +408,42 @@ function AppshotChip({
   const variant: ChipVariant = useStore($portalDensity) === 'compact' ? 'flat' : 'wide'
   const extras = hasAppshotParts(model.parts)
   const visible = usePaneVisible()
-  const hint = useAppshotHint(model.id, surface === 'composer' && extras && visible)
+  const hint = useAppshotHint(model.id, surface === 'composer' && extras && visible && !held)
   const hasUploadError = model.uploadState === 'error'
+  const names = appshotNames(copy, c, model.app)
+  const tip = includesTip(c, model.parts, locale)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (surface === 'composer') {
+      playAppshotEntrance(model.id, rootRef.current)
+    }
+  }, [model.id, surface])
 
   return (
     <>
+      {/* Held: no visible entry, out of the accessibility tree and the tab order, its box still laid out. */}
       <div
-        className="group/attachment relative min-w-0 max-w-full shrink-0"
+        aria-hidden={held || undefined}
+        className={cn('group/attachment relative min-w-0 max-w-full shrink-0', held && 'opacity-0')}
+        data-appshot-held={held ? '' : undefined}
         data-appshot-id={model.id}
         data-appshot-variant={variant}
+        inert={held}
+        ref={rootRef}
       >
         <Popover onOpenChange={setOpen} open={open}>
-          {/* The hint already says what an appshot carries; the tooltip waits until it is gone. */}
-          <Tip label={includesTip(c, model.parts, locale)} onOpenChange={setTipOpen} open={tipOpen && !hint}>
+          {/* The hint already says what an appshot carries; the tooltip waits until it is gone. Always a Tip,
+              disabled without a label, so the window text arriving never remounts the chip's button. */}
+          <Tip
+            disabled={!tip || hint}
+            label={tip ?? names.title}
+            onOpenChange={setTipOpen}
+            open={tipOpen}
+          >
             <PopoverTrigger asChild>
               <button
-                aria-busy={model.uploadState === 'uploading' || undefined}
+                aria-busy={model.uploadState === 'uploading' || model.reading || undefined}
                 aria-label={appshotChipLabel(copy, c, model.parts, model.app, locale)}
                 className={cn(
                   pillButtonClass(hasUploadError),
@@ -411,7 +476,7 @@ function AppshotChip({
           />
         </Popover>
         {hint && !open && <AppshotHint triggerRef={triggerRef} />}
-        {onRemove && <PillRemoveButton label={copy.removeAppshot(model.app)} onClick={onRemove} />}
+        {onRemove && <PillRemoveButton label={names.remove} onClick={onRemove} />}
       </div>
       {lightbox}
     </>
@@ -550,11 +615,12 @@ function AppshotDetail({
 
   const format = new Intl.NumberFormat(locale).format
   const characters = parts.text ? copy.characters(parts.text.length, format(parts.text.length)) : ''
+  const names = appshotNames(copy, c, model.app)
 
   return (
     <PopoverContent
       align="start"
-      aria-label={copy.title(model.app)}
+      aria-label={names.title}
       className="flex max-h-(--radix-popover-content-available-height) flex-col gap-2 overflow-y-auto"
       data-appshot-id={model.id}
       // Radix's focus scope makes the content itself focusable (tabIndex -1).
@@ -584,7 +650,7 @@ function AppshotDetail({
         <PartRow
           label={copy.screenshot}
           onRemove={onRemove}
-          removeLabel={copy.removeAppshot(model.app)}
+          removeLabel={names.remove}
           value={model.imageIsFull ? size : undefined}
         />
         {parts.text ? (
@@ -702,6 +768,8 @@ export function ComposerAppshotChip({
   const id = image.appshot?.id ?? ''
   const textTag = text?.appshot?.part === 'text' ? text.appshot : undefined
   const app = textTag?.read.context.app ?? (image.appshot?.part === 'image' ? image.appshot.app : undefined) ?? ''
+  const held = useStore($appshotEntries)[id] === 'held'
+  const reading = Boolean(useStore($readingAppshots)[id]) && !textTag
 
   const model: AppshotModel = {
     id,
@@ -712,12 +780,14 @@ export function ComposerAppshotChip({
     image: image.previewUrl || image.thumbnailUrl,
     imageIsFull: Boolean(image.previewUrl),
     uploadState: worstUploadState(image, text),
-    redactions: textTag ? appshotRedactions(textTag.read, textTag.removed) : 0
+    redactions: textTag ? appshotRedactions(textTag.read, textTag.removed) : 0,
+    reading
   }
 
   // The chip and its detail go with it: focus goes back to where the person writes.
   const removeAll = onRemove
     ? () => {
+        forgetAppshot(id)
         onRemove(image.id)
 
         if (text) {
@@ -740,6 +810,7 @@ export function ComposerAppshotChip({
 
   return (
     <AppshotChip
+      held={held}
       lightbox={lightbox.lightbox}
       model={model}
       onOpenImage={() => void lightbox.open()}
