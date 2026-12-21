@@ -1,9 +1,9 @@
 /**
- * The appshot capture motion on the desktop (Windows): after the image grab and the text read,
- * a click-through, never-activated overlay window per covered display flashes the source window's
- * real screen rect, then, when Hermes came to the front, flies the captured picture into the real
- * screen rect of the composer's attachment slot ("Recording 3 (side-by-side)" in the appshot animation
- * spec).
+ * The appshot capture motion on the desktop (Windows): as soon as the image is grabbed, without
+ * waiting for the text read, a click-through, never-activated overlay window per covered display
+ * flashes the source window's real screen rect, then, when Hermes came to the front, flies the
+ * captured picture into the real screen rect of the composer's attachment slot ("Recording 3
+ * (side-by-side)" in the appshot animation spec).
  *
  * Cosmetic only: nothing here blocks or delays the attachment, the raise or the notice. Every
  * overlay is gone at most CAP_MS after it was shown, and at once on abort, a display change, the

@@ -115,9 +115,7 @@ export function installCommandScreenshot({
   log,
   platform = process.platform,
   overlay: overlayDeps,
-  decodeImage = decodePng,
-  // Temporary A/B switch for measuring on Windows: remove before upstreaming.
-  flashAfterText = process.env.HERMES_APPSHOT_FLASH_AFTER_TEXT === '1'
+  decodeImage = decodePng
 }: {
   rendererUrl: string
   preload?: string
@@ -132,11 +130,6 @@ export function installCommandScreenshot({
   overlay?: AppshotOverlayDeps
   /** Windows: an early grab's pixel size, null when it does not decode; defaults to Electron's nativeImage. */
   decodeImage?: AppshotGrabsDeps['decode']
-  /**
-   * Windows: the flash and the raise wait for the text read, the order before the early flash
-   * (`HERMES_APPSHOT_FLASH_AFTER_TEXT=1`). A temporary A/B switch, to be removed before upstreaming.
-   */
-  flashAfterText?: boolean
 }): () => void {
   const mac = platform === 'darwin'
   const windows = platform === 'win32'
@@ -571,10 +564,10 @@ export function installCommandScreenshot({
 
   /**
    * The image is ready and allowed, whichever path made it: main starts the flash and the raise now,
-   * without waiting for the renderer's `present` or for the text read. With `flashAfterText` it waits
-   * for the text first, the order before. The flash and the raise start together, at t = 0: Recording
-   * 2 shows the target raised in the flash's first frame, and the 130 ms ramp is the time the raise
-   * needs to report whether Hermes came forward and the composer needs to lay out.
+   * without waiting for the renderer's `present` or for the text read. The flash and the raise start
+   * together, at t = 0: Recording 2 shows the target raised in the flash's first frame, and the 130 ms
+   * ramp is the time the raise needs to report whether Hermes came forward and the composer needs to
+   * lay out.
    */
   const startPresentation = (
     id: string,
@@ -582,16 +575,13 @@ export function installCommandScreenshot({
     win: BrowserWindow,
     png: Uint8Array,
     motion: boolean,
-    seen: ChordSeen | undefined,
-    text: Promise<unknown> | undefined
+    seen: ChordSeen | undefined
   ) => {
-    const { signal } = lifetime
     // Hidden until played: creating a window never covers the one whose text is being read.
     if (seen && !seen.warm) {overlay?.prewarm(id, owner, seen.bounds, win)}
 
-    const run = async (entry: Presentation): Promise<AppshotPresentation> => {
-      if (flashAfterText) {await text}
-      if (signal.aborted || presentation !== entry || win.isDestroyed() || !recipients.has(owner)) {
+    const run = async (): Promise<AppshotPresentation> => {
+      if (!recipients.has(owner)) {
         overlay?.cancel(id)
         timing?.flightDone(id)
         return false
@@ -623,7 +613,7 @@ export function installCommandScreenshot({
     const entry: Presentation = { id, owner, outcome: Promise.resolve(false), collected: false }
     presentation = entry
     // Nobody may ever collect it: a failure is no presentation, never an unhandled rejection.
-    entry.outcome = run(entry).catch(() => {
+    entry.outcome = run().catch(() => {
       overlay?.cancel(id)
       return false as const
     })
@@ -645,7 +635,7 @@ export function installCommandScreenshot({
         // The chip names the app and says the text is coming from its first frame, before the read is done.
         result = { ...result, ...(app ? { app } : {}), ...(job ? { text: true as const } : {}) }
         timing?.mark(requestId, 'image')
-        startPresentation(requestId, owner, win, result.png, motion === true, seen, job?.promise)
+        startPresentation(requestId, owner, win, result.png, motion === true, seen)
       }
       else if (!result.ok && result.reason !== 'expired') {
         if (job?.owner === owner) {textJobs.delete(requestId)}

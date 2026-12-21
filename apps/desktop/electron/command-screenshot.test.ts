@@ -170,7 +170,7 @@ function installOnWindows(
   saved: object = { enabled: true, chord: 'alt' },
   platformName: NodeJS.Platform = 'win32',
   overlay: AppshotOverlayDeps = overlayFake().deps,
-  { flashAfterText = false, before }: { flashAfterText?: boolean; before?: (dir: string) => void } = {}
+  { before }: { before?: (dir: string) => void } = {}
 ) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-screenshot-'))
   writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
@@ -184,8 +184,7 @@ function installOnWindows(
     verify,
     confirm,
     overlay,
-    decodeImage,
-    flashAfterText
+    decodeImage
   })
   cleanup = () => {
     dispose()
@@ -750,13 +749,11 @@ describe('Windows appshot presentation', () => {
   describe('capture overlay', () => {
     const SLOT = { x: 40, y: 600, width: 52, height: 32 }
 
-    it('with the A/B switch, shows and raises nothing before the text read; then shows the overlay inactive and raises in the same tick', async () => {
+    it('shows the overlay inactive and raises in the same tick, without waiting for the text read', async () => {
       primeImageCapture()
-      const read = Promise.withResolvers<WindowTextResult>()
-      electron.extractWindowText.mockReturnValue(read.promise)
+      // Never answers: nothing below may depend on it.
+      electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
       const overlay = overlayFake({ animations: true })
-      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
-      const { event, sender, win } = presentable(true)
       let sameTick = false
       let raisedInFlashTick: boolean | undefined
       electron.raise.mockImplementation(async () => {
@@ -765,24 +762,24 @@ describe('Windows appshot presentation', () => {
         return 'ok'
       })
 
+      const createWindow = (options: AppshotOverlayWindowOptions) => {
+        const created = overlay.deps.createWindow(options)
+        overlay.windows.at(-1)!.showInactive.mockImplementation(() => {
+          sameTick = true
+          queueMicrotask(() => (sameTick = false))
+        })
+
+        return created
+      }
+
+      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', { ...overlay.deps, createWindow })
+      const { event, sender } = presentable(true)
+
       const requestId = gesture(sender)
       expect(await invoke('capture', event, requestId, true)).toEqual({ ok: true, png, text: true })
-      // Pre-warmed: created hidden, never shown.
+      expect(await invoke('present', event, requestId, true)).toBe('front')
       expect(overlay.windows).toHaveLength(1)
       const [layer] = overlay.windows
-      layer!.showInactive.mockImplementation(() => {
-        sameTick = true
-        queueMicrotask(() => (sameTick = false))
-      })
-
-      const presented = invoke('present', event, requestId, true)
-      await new Promise(resolve => setTimeout(resolve, 20))
-      expect(layer!.showInactive).not.toHaveBeenCalled()
-      expect(electron.raise).not.toHaveBeenCalled()
-      expect(win.show).not.toHaveBeenCalled()
-
-      read.resolve(notepad)
-      expect(await presented).toBe('front')
       expect(layer!.showInactive).toHaveBeenCalledOnce()
       expect(raisedInFlashTick).toBe(true)
       expect(layer!.show).not.toHaveBeenCalled()
@@ -852,21 +849,35 @@ describe('Windows appshot presentation', () => {
     })
 
     it.each([
-      ['a new chord', (sender: { send: ReturnType<typeof vi.fn> }) => void gesture(sender)],
+      [
+        'a new chord',
+        (sender: { send: ReturnType<typeof vi.fn> }) => {
+          // A chord nobody captured blocks the next one for 5 s; its overlay lives longer.
+          vi.setSystemTime(Date.now() + 5_001)
+          gesture(sender)
+        }
+      ],
       ['an abort', (_sender: unknown, event: unknown) => invoke('settings:set', event, false)],
       ['a display change', (_sender: unknown, _event: unknown, overlay: ReturnType<typeof overlayFake>) => overlay.displayChanged()]
     ])('destroys a pre-warmed overlay on %s', async (_case, act) => {
-      primeImageCapture()
-      // With the A/B switch, an overlay waits pre-warmed for the text read after the image is in.
-      electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
-      const overlay = overlayFake({ animations: true })
-      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
-      const { event, sender } = presentable(true)
-      await invoke('capture', event, gesture(sender), true)
-      expect(overlay.windows[0]!.isDestroyed()).toBe(false)
+      vi.useFakeTimers({ toFake: ['Date'] })
 
-      await act(sender, event, overlay)
-      expect(overlay.windows[0]!.isDestroyed()).toBe(true)
+      try {
+        const overlay = overlayFake({ animations: true })
+        installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+        ready()
+        const { event, sender } = presentable(true)
+        // Pre-warmed at the chord, before its grab is in.
+        chord(sender, { seq: 1 })
+        expect(overlay.windows).toHaveLength(1)
+        expect(overlay.windows[0]!.isDestroyed()).toBe(false)
+
+        await act(sender, event, overlay)
+        expect(overlay.windows[0]!.isDestroyed()).toBe(true)
+        expect(overlay.windows[0]!.showInactive).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('destroys an overlay pre-warmed at the chord that nobody captured once its request expires', async () => {
@@ -1035,29 +1046,6 @@ describe('Windows early grab', () => {
     expect(overlay.windows).toEqual([])
     expect(decodeImage).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
-  })
-
-  it('with the A/B switch, the flash and the raise wait for the text read', async () => {
-    const overlay = overlayFake({ animations: true })
-    installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
-    ready()
-    const read = Promise.withResolvers<WindowTextResult>()
-    electron.extractWindowText.mockReturnValue(read.promise)
-    const { event, sender } = subscribe()
-    const requestId = chord(sender, { seq: 2 })
-    const captured = invoke('capture', event, requestId, true)
-    electron.onGrab!({ type: 'grab', seq: 2, file: writeGrab() })
-    expect(await captured).toMatchObject({ ok: true, text: true })
-
-    const presented = invoke('present', event, requestId, true)
-    await new Promise(resolve => setTimeout(resolve, 20))
-    expect(overlay.windows[0]!.showInactive).not.toHaveBeenCalled()
-    expect(electron.raise).not.toHaveBeenCalled()
-
-    read.resolve(notepad)
-    expect(await presented).toBe('front')
-    expect(overlay.windows[0]!.showInactive).toHaveBeenCalledOnce()
-    expect(electron.raise).toHaveBeenCalledOnce()
   })
 
   it('asks for a sensitive app on a consent line before any picture, and never uses a grab for it', async () => {

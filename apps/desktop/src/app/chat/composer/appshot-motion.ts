@@ -26,8 +26,8 @@ const SWAP_MS = 150
 
 /**
  * A held chip fades in by itself after this, whatever happens to the landing. Main flashes and raises
- * Hermes only once the window text read is done or hit its deadline (extractWindowText's 2 s,
- * electron/command-screenshot-text.ts); the raise, the flight and the landing need well under 1 s more.
+ * Hermes as soon as the image is ready, without waiting for the window text; the raise, the flight
+ * and the landing need well under 1 s, so this is a generous backstop.
  */
 export const APPSHOT_HOLD_CAP_MS = 3000
 
