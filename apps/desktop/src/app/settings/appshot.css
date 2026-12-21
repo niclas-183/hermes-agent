@@ -1,15 +1,23 @@
 /* The Appshots explainer (appshot-settings.tsx AppshotDemo): one scene on one stage. Both keys
    press, the app window flashes, a copy of it flies into the small Hermes window's composer and
-   becomes the appshot chip, the chip's "+" and the level's context rows rise from it, hold, and clear.
+   becomes the appshot chip while Hermes comes to the front and the app recedes, the chip's "+" and
+   the level's context rows rise from it, hold, and clear, and the windows go back.
 
-   The CSS base is the composed scene (chip, "+" and rows in place; no ghost, no flash), so a paused
-   loop or reduced motion shows everything; only `data-appshot-demo='playing'` animates. The
-   geometry is in container units of the stage, so the flight lands on the chip's slot at any stage
-   width; only transform and opacity animate.
+   `data-demo-front` is the setting "After capture": 'hermes' (Bring Hermes forward) is the scene
+   above; 'app' (Stay in background) keeps the app in front, has no flight (the real one only
+   flashes), and pulses Hermes' title-bar dot as the chip appears.
+
+   The CSS base is the composed scene of the chosen ending (chip, "+" and rows in place, the front
+   window in front; no ghost, no flash), so a paused loop or reduced motion shows everything; only
+   `data-appshot-demo='playing'` animates, and its 0% frames are the idle layout (app in front).
+   The geometry is in container units of the stage, so the flight lands on the chip's slot at any
+   stage width; only transform and opacity animate, plus one z-index step each way.
 
    One loop is 4600ms (--appshot-loop); the keyframe percentages below are of that:
      0–600 idle · 600–900 keys · 760–940 flash · 900–1500 fly · 1450–1600 land (ghost → chip)
-     1650 "+" · 1700–2120 rows, 120ms apart · hold to 3900 · 3900–4300 clear · 4300–4600 idle */
+     900 Hermes above the app · 900–1250 Hermes forward, app recedes · 1450–1900 dot pulse ('app')
+     1650 "+" · 1700–2120 rows, 120ms apart · hold to 3900 · 3900–4300 clear
+     4000 app above Hermes · 4000–4500 windows back · 4500–4600 idle */
 
 [data-appshot-stage] {
   container-type: size;
@@ -34,8 +42,14 @@
   --composer-h: calc(var(--thumb-h) + 10px);
   --slot-x: calc(var(--hermes-x) + 12px);
   --slot-y: calc(var(--hermes-y) + var(--hermes-h) - 7px - var(--composer-h) + 5px);
+  /* In front, Hermes grows about the thumbnail's corner, so the slot stays put and the copy lands
+     on it at the thumbnail's grown size. */
+  --hermes-front: 1.04;
   --appshot-fly-to: translate(calc(var(--slot-x) - var(--app-x)), calc(var(--slot-y) - var(--app-y)))
-    scale(var(--shot));
+    scale(calc(var(--shot) * var(--hermes-front)));
+  /* Behind Hermes the app stays faintly visible as a background window. */
+  --app-recede: 0.3;
+  --app-recede-scale: 0.92;
 }
 
 /* Off screen (useInView) or in a hidden window (main.tsx's root flag) the loop sleeps where it is. */
@@ -63,10 +77,49 @@
 
 [data-demo-hermes] {
   position: absolute;
+  z-index: 0;
   left: var(--hermes-x);
   top: var(--hermes-y);
   width: var(--hermes-w);
   height: var(--hermes-h);
+  transform-origin: calc(var(--slot-x) - var(--hermes-x)) calc(var(--slot-y) - var(--hermes-y));
+}
+
+/* The focused window's shadow; it fades in and out, the shadow itself never animates. */
+[data-demo-hermes]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  opacity: 0;
+}
+
+[data-demo-mock='window'] {
+  transform-origin: 0 0;
+}
+
+/* The copy in flight and the capture light stay above both windows. */
+[data-demo-mock='ghost'],
+[data-demo-flash] {
+  z-index: 2;
+}
+
+[data-demo-front='hermes'] {
+  & [data-demo-hermes] {
+    z-index: 1;
+    transform: scale(var(--hermes-front));
+  }
+
+  & [data-demo-hermes]::before {
+    opacity: 1;
+  }
+
+  & [data-demo-mock='window'] {
+    opacity: var(--app-recede);
+    transform: scale(var(--app-recede-scale));
+  }
 }
 
 [data-demo-composer] {
@@ -177,6 +230,24 @@
 
   & [data-demo-row]:nth-child(3) {
     animation-delay: 240ms;
+  }
+
+  &[data-demo-front='hermes'] {
+    & [data-demo-hermes] {
+      animation: appshot-hermes var(--appshot-loop) infinite var(--appshot-play);
+    }
+
+    & [data-demo-hermes]::before {
+      animation: appshot-focus var(--appshot-loop) infinite var(--appshot-play);
+    }
+
+    & [data-demo-mock='window'] {
+      animation: appshot-recede var(--appshot-loop) infinite var(--appshot-play);
+    }
+  }
+
+  &[data-demo-front='app'] [data-demo-dot] {
+    animation: appshot-dot var(--appshot-loop) infinite var(--appshot-play);
   }
 }
 
@@ -323,5 +394,100 @@
   100% {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* Hermes rises above the app as the copy leaves and drops back under it as the windows go back,
+   while the app is still dim; the z-index pairs 0.01% apart are those two steps. */
+@keyframes appshot-hermes {
+  0%,
+  19.56% {
+    z-index: 0;
+    transform: scale(1);
+  }
+
+  19.57% /* 900ms */ {
+    z-index: 1;
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  27.17% /* 1250ms */,
+  86.95% {
+    z-index: 1;
+    transform: scale(var(--hermes-front));
+  }
+
+  86.96% /* 4000ms */ {
+    z-index: 0;
+    transform: scale(var(--hermes-front));
+    animation-timing-function: ease-in-out;
+  }
+
+  97.83% /* 4500ms */,
+  100% {
+    z-index: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes appshot-focus {
+  0%,
+  19.57% /* 900ms */ {
+    opacity: 0;
+  }
+
+  27.17% /* 1250ms */,
+  86.96% /* 4000ms */ {
+    opacity: 1;
+  }
+
+  97.83% /* 4500ms */,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes appshot-recede {
+  0%,
+  19.57% /* 900ms */ {
+    opacity: 1;
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  27.17% /* 1250ms */,
+  86.96% /* 4000ms */ {
+    opacity: var(--app-recede);
+    transform: scale(var(--app-recede-scale));
+    animation-timing-function: ease-in-out;
+  }
+
+  97.83% /* 4500ms */,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* "Stay in background": Hermes only signals the new chip. */
+@keyframes appshot-dot {
+  0%,
+  31.52% /* 1450ms */ {
+    opacity: 1;
+    transform: scale(1);
+    animation-timing-function: ease-out;
+  }
+
+  35.87% /* 1650ms */ {
+    opacity: 0.6;
+    transform: scale(2.2);
+    animation-timing-function: ease-in-out;
+  }
+
+  41.3% /* 1900ms */,
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
 }

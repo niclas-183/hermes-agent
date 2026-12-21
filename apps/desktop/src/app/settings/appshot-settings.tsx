@@ -40,6 +40,7 @@ const CAPTION =
 const WRAPPING_SEGMENTS = 'w-full [&_button]:min-h-7 [&_button]:whitespace-normal'
 
 type Level = AppshotOptions['level']
+type After = AppshotOptions['after']
 type Part = 'image' | 'info' | 'text' | 'links'
 
 const LEVEL_PARTS: Record<Level, readonly Part[]> = {
@@ -143,59 +144,62 @@ function WindowMock({ children, kind }: { children?: ReactNode; kind: MockKind }
 }
 
 /** The small Hermes window the appshot lands in: two messages, the level's context card rising from
- *  the chip, and the composer holding the chip (the real chip's thumbnail, label and "+"). */
+ *  the chip, and the composer holding the chip (the real chip's thumbnail, label and "+"). The outer
+ *  box moves and carries the focus shadow, which the inner box's clipping would cut off. */
 function HermesMock({ level }: { level: Level }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const rows = CONTEXT_ROWS[level]
 
   return (
-    <div className="overflow-hidden rounded-md border bg-background shadow-sm" data-demo-hermes="">
-      <div className="flex h-3.5 items-center justify-end bg-muted px-1.5">
-        <i className="size-1.5 rounded-full bg-primary" />
-      </div>
-      <div className="grid gap-1.5 p-1.5">
-        <i className="ms-auto h-4 w-3/5 rounded-lg bg-primary/15" />
-        <i className="h-7 w-4/5 rounded-lg bg-muted" />
-      </div>
-      {rows.length > 0 && (
-        <div
-          className="grid gap-0.5 rounded-md border bg-background px-1.5 py-1 text-[0.625rem] text-muted-foreground shadow-sm"
-          data-demo-context=""
-        >
-          {rows.map(part => {
-            const Icon = PART_ICONS[part]
-
-            return (
-              <span className="flex min-w-0 items-center gap-1" data-demo-row={part} key={part}>
-                <Icon className="size-2.5 shrink-0 text-primary" />
-                <span className="truncate">{c.partsShort[part]}</span>
-              </span>
-            )
-          })}
+    <div data-demo-hermes="">
+      <div className="relative size-full overflow-hidden rounded-md border bg-background shadow-sm">
+        <div className="flex h-3.5 items-center justify-end bg-muted px-1.5">
+          <i className="size-1.5 rounded-full bg-primary" data-demo-dot="" />
         </div>
-      )}
-      <div className="rounded-md border bg-background" data-demo-composer="">
-        <span className="flex min-w-0 items-center gap-1.5" data-demo-chip="">
-          <span className="relative shrink-0" data-demo-thumb="">
-            <span className="absolute inset-0 overflow-hidden rounded-sm">
-              <WindowMock kind="thumb" />
-            </span>
-            {rows.length > 0 && (
-              <span
-                className="absolute -end-1 -bottom-1 grid size-3.5 place-items-center rounded-full border border-background bg-primary text-primary-foreground [&>svg]:size-2.5"
-                data-demo-badge=""
-              >
-                <Plus />
+        <div className="grid gap-1.5 p-1.5">
+          <i className="ms-auto h-4 w-3/5 rounded-lg bg-primary/15" />
+          <i className="h-7 w-4/5 rounded-lg bg-muted" />
+        </div>
+        {rows.length > 0 && (
+          <div
+            className="grid gap-0.5 rounded-md border bg-background px-1.5 py-1 text-[0.625rem] text-muted-foreground shadow-sm"
+            data-demo-context=""
+          >
+            {rows.map(part => {
+              const Icon = PART_ICONS[part]
+
+              return (
+                <span className="flex min-w-0 items-center gap-1" data-demo-row={part} key={part}>
+                  <Icon className="size-2.5 shrink-0 text-primary" />
+                  <span className="line-clamp-2">{c.partsShort[part]}</span>
+                </span>
+              )
+            })}
+          </div>
+        )}
+        <div className="rounded-md border bg-background" data-demo-composer="">
+          <span className="flex min-w-0 items-center gap-1.5" data-demo-chip="">
+            <span className="relative shrink-0" data-demo-thumb="">
+              <span className="absolute inset-0 overflow-hidden rounded-sm">
+                <WindowMock kind="thumb" />
               </span>
-            )}
+              {rows.length > 0 && (
+                <span
+                  className="absolute -end-1 -bottom-1 grid size-3.5 place-items-center rounded-full border border-background bg-primary text-primary-foreground [&>svg]:size-2.5"
+                  data-demo-badge=""
+                >
+                  <Plus />
+                </span>
+              )}
+            </span>
+            <span className="grid min-w-0 flex-1 gap-1">
+              <i className="h-1.5 w-4/5 rounded-full bg-muted-foreground/40" />
+              <i className="h-1.5 w-1/2 rounded-full bg-muted-foreground/25" />
+            </span>
           </span>
-          <span className="grid min-w-0 flex-1 gap-1">
-            <i className="h-1.5 w-4/5 rounded-full bg-muted-foreground/40" />
-            <i className="h-1.5 w-1/2 rounded-full bg-muted-foreground/25" />
-          </span>
-        </span>
-        <i className="absolute end-1 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary/50" />
+          <i className="absolute end-1 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary/50" />
+        </div>
       </div>
     </div>
   )
@@ -220,10 +224,15 @@ function useInView(ref: RefObject<HTMLElement | null>) {
   return inView
 }
 
+/** Which window the scene ends with in front: Hermes comes forward, or the app keeps the front and
+ *  Hermes only pulses (the real "Stay in background" flashes, with no flight). */
+const FRONT: Record<After, 'hermes' | 'app'> = { forward: 'hermes', background: 'app' }
+
 /** One scene (appshot.css): the keys press, the app window flashes, a copy of it flies into the
- *  Hermes window's composer and becomes the chip, and the chip shows what the level reads. Paused or
- *  under reduced motion it rests on that composed scene. */
-function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
+ *  Hermes window's composer and becomes the chip while Hermes comes forward (or, in the background,
+ *  the chip appears and Hermes pulses), and the chip shows what the level reads. Paused or under
+ *  reduced motion it rests on that composed scene. */
+function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: string; level: Level }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const [paused, setPaused] = useState(false)
@@ -239,8 +248,15 @@ function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
       data-demo-offscreen={inView ? undefined : ''}
       ref={stageRef}
     >
-      {/* Keyed by level so a new choice replays from the key press. */}
-      <div aria-hidden className="absolute inset-0" data-appshot-demo={state} key={level}>
+      {/* Keyed by level and ending so a new choice replays from the key press. Isolated so the
+          windows' stacking stays under the pause button. */}
+      <div
+        aria-hidden
+        className="absolute inset-0 isolate"
+        data-appshot-demo={state}
+        data-demo-front={FRONT[after]}
+        key={`${level}-${after}`}
+      >
         <HermesMock level={level} />
         <div className="flex justify-center gap-2" data-demo-keys="">
           {[0, 1].map(side => (
@@ -250,14 +266,12 @@ function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
           ))}
         </div>
         <WindowMock kind="window" />
-        {state === 'playing' && (
-          <>
-            <WindowMock kind="ghost">
-              <i data-demo-tint="" />
-            </WindowMock>
-            <i data-demo-flash="" />
-          </>
+        {state === 'playing' && after === 'forward' && (
+          <WindowMock kind="ghost">
+            <i data-demo-tint="" />
+          </WindowMock>
         )}
+        {state === 'playing' && <i data-demo-flash="" />}
       </div>
       {/* WCAG 2.2.2: the loop runs past five seconds, so it can be stopped. */}
       {!still && (
@@ -281,10 +295,11 @@ export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
   const c = appshotCopy(locale)
   const keyLabel = status.chord ? c.keys[status.chord] : c.keys.command
   const level = status.appshots?.level ?? 'image'
+  const after = status.appshots?.after ?? 'forward'
 
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-4 py-4">
-      <AppshotDemo keyLabel={keyLabel} level={level} />
+      <AppshotDemo after={after} keyLabel={keyLabel} level={level} />
       <div className="min-w-0 flex-1 basis-64 space-y-3">
         <p className="text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
           {status.appshots ? c.explainerTitle : c.explainerTitleMac}

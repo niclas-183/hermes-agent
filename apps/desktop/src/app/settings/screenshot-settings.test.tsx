@@ -383,8 +383,10 @@ describe('Appshots page', () => {
     expect(view.container.querySelector('[data-demo-composer] [data-demo-chip]')).toBeTruthy()
   })
 
-  /** The composed scene: the chip in the composer with the level's "+" and rows, no copy in flight, no flash. */
+  /** The composed scene: Hermes brought forward over the receding app, the chip in the composer with
+   *  the level's "+" and rows, no copy in flight, no flash. */
   function expectFinalScene(container: HTMLElement) {
+    expect(container.querySelector('[data-appshot-demo]')?.getAttribute('data-demo-front')).toBe('hermes')
     expect(container.querySelector('[data-demo-composer] [data-demo-chip] [data-demo-badge]')).toBeTruthy()
     expect(container.querySelectorAll('[data-demo-context] [data-demo-row]')).toHaveLength(1)
     expect(container.querySelector('[data-demo-mock="ghost"]')).toBeNull()
@@ -418,6 +420,22 @@ describe('Appshots page', () => {
     expectFinalScene(view.container)
     expect(screen.queryByRole('button', { name: c.pause })).toBeNull()
     expect(screen.queryByRole('button', { name: c.play })).toBeNull()
+  })
+
+  it('keeps the app in front and flies nothing when Hermes stays in the background', async () => {
+    const { api, view } = await renderWindows()
+    const demo = () => view.container.querySelector('[data-appshot-demo]')!
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, after: 'background' } })
+    await click(screen.getByRole('button', { name: c.background }))
+
+    expect(demo().getAttribute('data-appshot-demo')).toBe('playing')
+    expect(demo().getAttribute('data-demo-front')).toBe('app')
+    // The real one only flashes: the chip and its rows still appear in Hermes' composer.
+    expect(demo().querySelector('[data-demo-flash]')).toBeTruthy()
+    expect(demo().querySelector('[data-demo-mock="ghost"]')).toBeNull()
+    expect(demo().querySelector('[data-demo-composer] [data-demo-chip] [data-demo-badge]')).toBeTruthy()
+    expect(demo().querySelectorAll('[data-demo-context] [data-demo-row]')).toHaveLength(1)
   })
 
   it('sleeps while scrolled out of view and resumes where it was', async () => {
