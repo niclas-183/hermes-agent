@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { ComposerAttachment } from '@/store/composer'
 
+import { countRedactionSentinels, redactLinkTarget } from '../../electron/redact-secrets'
+
 import {
   appshotIdFromPath,
   appshotIncludedParts,
@@ -14,7 +16,7 @@ import {
   isAppshotId,
   newAppshotId
 } from './appshot'
-import { type AppshotText, parseAppshotText } from './appshot-context'
+import { type AppshotText, formatAppshotText, parseAppshotText } from './appshot-context'
 
 const helium: AppshotText = {
   context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
@@ -145,6 +147,42 @@ describe('appshot parts', () => {
 
     expect(parseAppshotText(formatAppshotWithout(read, ['text']))?.redactions).toBe(2)
     expect(formatAppshotWithout(read, ['text', 'title', 'url'])).not.toContain('redacted.')
+  })
+
+  // Main sums each link's count into the read's (command-screenshot-text.ts `redactedRead`).
+  const linkRead = (urls: string[], text = ''): AppshotText => {
+    const redacted = urls.map(url => redactLinkTarget(url))
+
+    return {
+      ...helium,
+      text,
+      links: redacted.map(({ text: url }) => ({ name: 'Open', url })),
+      redactions: countRedactionSentinels(text) + redacted.reduce((sum, { count }) => sum + count, 0)
+    }
+  }
+
+  it('never counts a link path token as a hidden secret, before or after a removal, nor notes it to the model', () => {
+    const read = linkRead(['https://example.com/reset/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'])
+
+    expect(read.links?.[0]?.url).toBe('https://example.com/reset/«redacted:path-token»')
+    expect(appshotRedactions(read)).toBe(0)
+    expect(formatAppshotText(read)).not.toContain('credential-like')
+
+    const withKey = linkRead(read.links!.map(link => link.url), 'key «redacted:api-key»')
+    expect(appshotRedactions(withKey)).toBe(1)
+    expect(appshotRedactions(withKey, ['url'])).toBe(1)
+    expect(appshotRedactions(withKey, ['text'])).toBe(0)
+    expect(parseAppshotText(formatAppshotWithout(withKey, ['url']))?.redactions).toBe(1)
+  })
+
+  it('still counts a real credential in a link', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9' + '.eyJzdWIiOiIxMjM0NTY3ODkwIn0' + '.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
+    const read = linkRead([`https://deploy:Hunter22@ci.example.com/job/42`, `https://example.com/auth/${jwt}`])
+
+    expect(appshotRedactions(read)).toBe(2)
+    expect(appshotRedactions(read, ['text'])).toBe(2)
+    expect(appshotRedactions(read, ['links'])).toBe(0)
+    expect(formatAppshotText(read)).toContain('Note: 2 credential-like values were redacted.')
   })
 })
 

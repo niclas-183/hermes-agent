@@ -100,7 +100,8 @@ describe('parseWindowTextResult', () => {
         { name: 'Docs', url: 'https://example.test/docs/getting-started' },
         { name: 'Product', url: 'https://shop.example.test/en-US/products/42' }
       ],
-      redactions: 2
+      // Path tokens only: hidden because they might be tokens, so not counted as secrets.
+      redactions: 0
     })
     expect(JSON.stringify(result)).not.toMatch(/9f86d0|Xk3pQ9|af0ifj|ST-1856339|9b1c|493021|ya29/)
   })

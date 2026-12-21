@@ -418,32 +418,100 @@ function AppshotChip({
   )
 }
 
+type AppshotLinkTarget = NonNullable<AppshotIncludedParts['links']>[number]
+
+// What a row shows of an address: the host first, so the ellipsis cuts the path, not the domain.
+const withoutScheme = (url: string) => url.replace(/^https?:\/\//i, '')
+
+/** One line, cut with an ellipsis: the whole text stays in the DOM, and `tip` shows it in full. */
 function PartRow({
   action,
+  children,
   label,
   onRemove,
   removeLabel,
+  tip,
   value
 }: {
   /** A control of the row's own, before its remove. */
   action?: ReactNode
+  /** What the row's disclosure opens, in place under it. */
+  children?: ReactNode
   label: ReactNode
   onRemove?: () => void
   removeLabel?: string
+  tip?: ReactNode
   value?: ReactNode
 }) {
   return (
-    <li className="flex min-h-6 items-start gap-1 text-xs leading-6" data-slot="appshot-part">
-      <span className="min-w-0 flex-1">
-        <span className="text-foreground">{label}</span>
-        {value && <span className="wrap-anywhere text-muted-foreground"> · {value}</span>}
-      </span>
-      {action}
-      {onRemove && (
-        <Button aria-label={removeLabel} onClick={onRemove} size="icon-xs" variant="ghost">
-          <X />
-        </Button>
-      )}
+    <li className="flex flex-col text-xs leading-6" data-slot="appshot-part">
+      <div className="flex min-h-6 min-w-0 items-center gap-1">
+        <Tip label={tip}>
+          <span className="min-w-0 flex-1 truncate">
+            <span className="text-foreground">{label}</span>
+            {value && <span className="text-muted-foreground"> · {value}</span>}
+          </span>
+        </Tip>
+        {action}
+        {onRemove && (
+          <Button aria-label={removeLabel} onClick={onRemove} size="icon-xs" variant="ghost">
+            <X />
+          </Button>
+        )}
+      </div>
+      {children}
+    </li>
+  )
+}
+
+/** A disclosure named by what it shows; `aria-expanded` says which way it is. */
+function DisclosureButton({
+  controls,
+  label,
+  onToggle,
+  open
+}: {
+  controls: string
+  label: string
+  onToggle: () => void
+  open: boolean
+}) {
+  return (
+    <Button
+      aria-controls={controls}
+      aria-expanded={open}
+      aria-label={label}
+      onClick={onToggle}
+      size="icon-xs"
+      variant="ghost"
+    >
+      <DisclosureCaret open={open} />
+    </Button>
+  )
+}
+
+// A disclosure's content, opened in place under its row and ruled off from the next one; about
+// eight lines, then it scrolls.
+const DISCLOSED_REGION_CLASS =
+  'mb-1 max-h-48 overflow-y-auto border-y border-(--ui-stroke-tertiary) py-1 text-xs text-muted-foreground'
+
+/** A link target as one line: its name, then where it goes. Read only, never followed from here. */
+function LinkLine({ link }: { link: AppshotLinkTarget }) {
+  return (
+    <li className="leading-6">
+      <Tip
+        label={
+          <>
+            {link.name && <bdi className="block">{link.name}</bdi>}
+            <bdi className="block">{link.url}</bdi>
+          </>
+        }
+      >
+        <span className="flex min-w-0 gap-1.5">
+          {link.name && <bdi className="min-w-0 truncate text-foreground">{link.name}</bdi>}
+          <bdi className="min-w-[40%] flex-1 truncate">{withoutScheme(link.url)}</bdi>
+        </span>
+      </Tip>
     </li>
   )
 }
@@ -463,8 +531,10 @@ function AppshotDetail({
   side: 'bottom' | 'top'
 }) {
   const [textOpen, setTextOpen] = useState(false)
+  const [linksOpen, setLinksOpen] = useState(false)
   const [size, setSize] = useState<string>()
   const textId = useId()
+  const linksId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
   const { parts } = model
   const c = appshotCopy(locale)
@@ -494,7 +564,7 @@ function AppshotDetail({
       {model.image && (
         <button
           aria-label={copy.openScreenshot}
-          className="block cursor-pointer overflow-hidden rounded-md border border-(--ui-stroke-tertiary)"
+          className="block shrink-0 cursor-pointer overflow-hidden rounded-md border border-(--ui-stroke-tertiary)"
           onClick={onOpenImage}
           type="button"
         >
@@ -510,7 +580,6 @@ function AppshotDetail({
           />
         </button>
       )}
-      {model.process && <p className="wrap-anywhere text-xs text-muted-foreground"><bdi>{model.process}</bdi></p>}
       <ul className="flex flex-col">
         <PartRow
           label={copy.screenshot}
@@ -521,58 +590,91 @@ function AppshotDetail({
         {parts.text ? (
           <PartRow
             action={
-              // A disclosure named by what it shows; `aria-expanded` says which way it is.
-              <Button
-                aria-controls={textId}
-                aria-expanded={textOpen}
-                aria-label={copy.windowText}
-                onClick={() => setTextOpen(value => !value)}
-                size="icon-xs"
-                variant="ghost"
-              >
-                <DisclosureCaret open={textOpen} />
-              </Button>
+              <DisclosureButton
+                controls={textId}
+                label={copy.windowText}
+                onToggle={() => setTextOpen(value => !value)}
+                open={textOpen}
+              />
             }
             label={copy.windowText}
             onRemove={removePart('text')}
             removeLabel={copy.removeWindowText}
             value={characters}
-          />
+          >
+            {textOpen && (
+              <div
+                aria-label={copy.windowText}
+                className={cn(DISCLOSED_REGION_CLASS, 'whitespace-pre-wrap wrap-anywhere')}
+                id={textId}
+                role="region"
+                tabIndex={0}
+              >
+                {parts.text}
+              </div>
+            )}
+          </PartRow>
         ) : (
           textFallback
         )}
         {parts.url && (
-          <PartRow label={copy.url} onRemove={removePart('url')} removeLabel={copy.removeUrl} value={parts.url} />
+          <PartRow
+            label={copy.url}
+            onRemove={removePart('url')}
+            removeLabel={copy.removeUrl}
+            tip={<bdi>{parts.url}</bdi>}
+            value={<bdi>{withoutScheme(parts.url)}</bdi>}
+          />
         )}
         {parts.links && (
-          <PartRow label={c.links} onRemove={removePart('links')} removeLabel={`${c.remove}: ${c.links}`} value={
-            <>{format(parts.links.length)}{parts.links.map(link => <bdi className="block wrap-anywhere" key={link.url}>{link.name && `${link.name} → `}{link.url}</bdi>)}</>
-          } />
+          <PartRow
+            action={
+              <DisclosureButton
+                controls={linksId}
+                label={c.links}
+                onToggle={() => setLinksOpen(value => !value)}
+                open={linksOpen}
+              />
+            }
+            label={c.links}
+            onRemove={removePart('links')}
+            removeLabel={`${c.remove}: ${c.links}`}
+            value={format(parts.links.length)}
+          >
+            {linksOpen && (
+              <div aria-label={c.links} className={DISCLOSED_REGION_CLASS} id={linksId} role="region" tabIndex={0}>
+                <ul>
+                  {parts.links.map((link, index) => (
+                    <LinkLine key={`${index}:${link.url}`} link={link} />
+                  ))}
+                </ul>
+              </div>
+            )}
+          </PartRow>
         )}
         {parts.title && (
           <PartRow
             label={copy.windowTitle}
             onRemove={removePart('title')}
             removeLabel={copy.removeWindowTitle}
-            value={parts.title}
+            // The process only says which program drew the window: kept to the title's tooltip.
+            tip={
+              <>
+                <bdi className="block">{parts.title}</bdi>
+                {model.process && <bdi className="block opacity-55">{model.process}</bdi>}
+              </>
+            }
+            value={<bdi>{parts.title}</bdi>}
           />
         )}
       </ul>
       {model.redactions > 0 && (
-        <p className="text-xs text-muted-foreground" data-slot="appshot-redactions">
+        <p
+          className="border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
+          data-slot="appshot-redactions"
+        >
           {copy.secretsHidden(model.redactions, format(model.redactions))}
         </p>
-      )}
-      {parts.text && textOpen && (
-        <div
-          aria-label={copy.windowText}
-          className="max-h-48 shrink-0 overflow-y-auto whitespace-pre-wrap wrap-anywhere border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
-          id={textId}
-          role="region"
-          tabIndex={0}
-        >
-          {parts.text}
-        </div>
       )}
     </PopoverContent>
   )

@@ -272,13 +272,15 @@ describe('redactLinkTarget', () => {
   const RESET_TOKEN = '9f86d081884c7d659a2feaa0c55ad015' + 'a3bf4f1b2b0b822cd15d6c15b0f00a08'
   const INVITE_ID = 'Xk3pQ9vLmN2r' + 'T7wB'
 
+  // A path token is hidden because it might be one, not because it is: like the dropped query, it
+  // is not counted. A credential `redactSecrets` finds in the link still is.
   it('leaves no token in a path segment, a query or a fragment', () => {
     for (const [url, text, count] of [
-      [`https://example.com/reset/${RESET_TOKEN}`, `https://example.com/reset/${s('path-token')}`, 1],
+      [`https://example.com/reset/${RESET_TOKEN}`, `https://example.com/reset/${s('path-token')}`, 0],
       [
         `https://chat.example.com/invite/${INVITE_ID}/accept`,
         `https://chat.example.com/invite/${s('path-token')}/accept`,
-        1
+        0
       ],
       [
         'https://sso.example.com/callback?state=af0ifjsldkj&ticket=ST-1856339-aA5Yuvrxzpv8Tau1cYQ7&t=9b1c&otp=493021',
@@ -289,10 +291,11 @@ describe('redactLinkTarget', () => {
       [
         `https://deploy:Hunter22@ci.example.com/job/${RESET_TOKEN}?x=1`,
         `https://deploy:${s('url-password')}@ci.example.com/job/${s('path-token')}`,
-        2
+        1
       ],
+      [`https://example.com/auth/${JWT}/${RESET_TOKEN}`, `https://example.com/auth/${s('jwt')}/${s('path-token')}`, 1],
       [`https://api.telegram.org/${TELEGRAM}/getMe`, `https://api.telegram.org/${s('telegram-token')}/getMe`, 1],
-      ['https://share.example.com/s/kQzRmPwTxYvBnHjL', `https://share.example.com/s/${s('path-token')}`, 1]
+      ['https://share.example.com/s/kQzRmPwTxYvBnHjL', `https://share.example.com/s/${s('path-token')}`, 0]
     ] as const) {
       const result = redactLinkTarget(url)
 
@@ -308,7 +311,8 @@ describe('redactLinkTarget', () => {
         '9b1c',
         '493021',
         'ya29',
-        'Hunter22'
+        'Hunter22',
+        JWT
       ]) {
         expect(result.text).not.toContain(secret)
       }

@@ -206,6 +206,88 @@ describe('composer appshot chip', () => {
     expect(parseAppshotText(savePastedText.mock.calls[0]![0])?.redactions).toBe(2)
   })
 
+  it('keeps its links behind a disclosure: "Links · N", opened in place and closed again, still removable', async () => {
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => NEW_PATH)
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { deletePastedText: vi.fn(async () => true), savePastedText }
+    })
+    const withLinks = [...links, { name: '', url: 'https://linear.app/changelog' }]
+    await renderComposer(appshot({ ...read, links: withLinks }))
+    const dialog = await openDetail()
+    const linksRow = within(dialog).getByText('Links').closest('li')!
+
+    expect(linksRow.textContent).toBe('Links · 4')
+    expect(within(dialog).queryByRole('region', { name: 'Links' })).toBeNull()
+    expect(within(dialog).queryByText(/linear\.app\/docs/)).toBeNull()
+
+    // A native button: Enter and Space dispatch exactly this click (the existing Window text toggle relies on it).
+    const toggle = within(dialog).getByRole('button', { name: 'Links' })
+    expect(toggle.tagName).toBe('BUTTON')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    toggle.focus()
+    fireEvent.click(toggle)
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(dialog.ownerDocument.activeElement).toBe(toggle)
+    const region = within(dialog).getByRole('region', { name: 'Links' })
+    expect(toggle.getAttribute('aria-controls')).toBe(region.id)
+    // In place: under the Links row, not after the list.
+    expect(linksRow.contains(region)).toBe(true)
+    // One line each: the name, then where it goes without the scheme; a nameless link is its target alone.
+    expect(within(region).getAllByRole('listitem').map(line => line.textContent)).toEqual([
+      'Pricinglinear.app/pricing',
+      'Docslinear.app/docs',
+      'Bloglinear.app/blog',
+      'linear.app/changelog'
+    ])
+    expect(within(region).queryByRole('link')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(within(dialog).queryByRole('region', { name: 'Links' })).toBeNull()
+    expect(dialog.ownerDocument.activeElement).toBe(toggle)
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove: Links' }))
+    })
+
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: 'Links' })).toBeNull())
+    expect(parseAppshotText(savePastedText.mock.calls[0]![0])?.links).toBeUndefined()
+  })
+
+  it('shows each row on one line, the URL without its scheme, and no line of its own for the process', async () => {
+    await renderComposer(appshot({ ...read, context: { ...read.context, url: 'https://www.youtube.com/watch?v=abc' } }))
+    const dialog = await openDetail()
+
+    expect(within(dialog).getByText('URL').closest('li')!.textContent).toBe('URL · www.youtube.com/watch?v=abc')
+    expect(within(dialog).queryByText('helium.exe')).toBeNull()
+  })
+
+  it('ends with the hidden-secrets line only when there are any, a link path token not among them', async () => {
+    const pathTokenOnly: AppshotText = {
+      ...read,
+      links: [{ name: 'Reset', url: 'https://example.test/reset/«redacted:path-token»' }],
+      redactions: 0
+    }
+    const footer = (dialog: HTMLElement) => dialog.querySelector('[data-slot="appshot-redactions"]')
+
+    await renderComposer(appshot(pathTokenOnly))
+    expect(footer(await openDetail())).toBeNull()
+    cleanup()
+
+    await renderComposer(appshot({ ...pathTokenOnly, text: 'key «redacted:api-key»', redactions: 1 }))
+    const dialog = await openDetail()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Links' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Window text' }))
+
+    expect(footer(dialog)?.textContent).toBe('1 secret hidden')
+    // Last (bar the popover's arrow), under both open regions.
+    const children = [...dialog.children].filter(child => !child.querySelector('[data-slot="popover-arrow"]'))
+    expect(children.at(-1)).toBe(footer(dialog))
+    expect(children.at(-2)!.contains(within(dialog).getByRole('region', { name: 'Links' }))).toBe(true)
+  })
+
   it('drops the text attachment and its file once text, URL and title are all gone, keeping the app on the chip', async () => {
     const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => NEW_PATH)
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText } })

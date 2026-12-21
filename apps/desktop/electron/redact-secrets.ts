@@ -31,11 +31,14 @@ type Mark = (label: string) => string
 type Rule = (text: string, mark: Mark) => string
 
 const SENTINEL_PREFIX = '«redacted'
+const PATH_TOKEN = `${SENTINEL_PREFIX}:path-token»`
 // Labels are short (`query:x-amz-security-token` is the longest), so the bound stops a page full
 // of `«redacted:` from making the count rescan to the end of the text from every one of them.
-const SENTINEL_RE = /«redacted:[^»«\s]{0,64}»/g
+// A link's path token is skipped: `redactLinkTarget` does not count it either.
+const SENTINEL_RE = /«redacted:(?!path-token»)[^»«\s]{0,64}»/g
 
-/** How many redaction sentinels a string carries (what survives of a redacted read). */
+/** How many redacted secrets a string carries (what survives of a redacted read): every
+ *  sentinel but a link's path token. */
 export const countRedactionSentinels = (text: string) => text.match(SENTINEL_RE)?.length ?? 0
 
 // A value that already holds a sentinel was redacted by an earlier rule (or an earlier run).
@@ -695,8 +698,10 @@ function readablePathSegment(segment: string): boolean {
  *   the path counterpart of `url-token`;
  * - and whatever `redactSecrets` finds in the rest (userinfo, vendor keys, JWTs).
  * A segment made only of readable words stays (`readablePathSegment`).
- * The count is the sentinels written. A dropped query or fragment is not counted: it goes
- * whether or not it held a secret, so counting it would report secrets on every `?page=2`.
+ * The count is only what `redactSecrets` found. A dropped query or fragment is not counted: it
+ * goes whether or not it held a secret, so counting it would report secrets on every `?page=2`.
+ * Nor, likewise, is a path token: an opaque segment is hidden because it might be a token, not
+ * because it is one.
  */
 export function redactLinkTarget(url: string): Redacted {
   const cut = url.search(/[?#]/)
@@ -707,22 +712,14 @@ export function redactLinkTarget(url: string): Redacted {
     return { text, count }
   }
 
-  let hidden = 0
-
   const path = text
     .slice(pathStart)
     .split('/')
     .map(segment => {
       const plain = decoded(segment)
 
-      if (held(segment) || !looksOpaque(plain) || readablePathSegment(plain)) {
-        return segment
-      }
-
-      hidden += 1
-
-      return `${SENTINEL_PREFIX}:path-token»`
+      return held(segment) || !looksOpaque(plain) || readablePathSegment(plain) ? segment : PATH_TOKEN
     })
 
-  return { text: text.slice(0, pathStart) + path.join('/'), count: count + hidden }
+  return { text: text.slice(0, pathStart) + path.join('/'), count }
 }
