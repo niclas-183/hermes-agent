@@ -370,10 +370,10 @@ internal sealed class ChordTarget
 
 // matchSite (appshot-policy.ts) for the gate: the site entry an address bar's value is on, or
 // null. The scheme is optional and only http(s) can match; the host must equal the entry's
-// (case-folded, one trailing dot ignored, no subdomain wildcard), and an entry's one path
-// segment the URL's first (case-folded). plain is false when the value is one this small parser
-// may read differently from a browser's URL parser (a host that is not plain ASCII, a port that
-// is not a number, an escape or dot segment first): the gate then never grabs early.
+// (case-folded, one trailing dot and one leading "www." ignored, no other subdomain wildcard), and
+// an entry's one path segment the URL's first (case-folded). plain is false when the value is one
+// this small parser may read differently from a browser's URL parser (a host that is not plain
+// ASCII, a port that is not a number, an escape or dot segment first): the gate then never grabs early.
 // site-match.samples.tsv holds the cases both implementations are checked against.
 internal static class SiteMatch
 {
@@ -397,14 +397,21 @@ internal static class SiteMatch
         string host, segment;
         plain = Parse(url, out host, out segment);
         if (host == null) return null;
+        string bare = Bare(host);
         foreach (string entry in entries)
         {
             if (!IsSite(entry)) continue;
             int slash = entry.IndexOf('/');
             string entryHost = slash < 0 ? entry : entry.Substring(0, slash);
-            if (entryHost == host && (slash < 0 || entry.Substring(slash + 1) == segment)) return entry;
+            if (Bare(entryHost) == bare && (slash < 0 || entry.Substring(slash + 1) == segment)) return entry;
         }
         return null;
+    }
+
+    // Chrome's address bar hides a leading "www.", so an entry with one must match without it.
+    private static string Bare(string host)
+    {
+        return host.StartsWith("www.", StringComparison.Ordinal) ? host.Substring(4) : host;
     }
 
     // host null: nothing can match (another scheme, or not plain).
@@ -532,7 +539,8 @@ internal sealed class AddressBarReader
 {
     private int busy;
 
-    // The URL, or null: no browser or address bar, a password field, an error, or not done in timeoutMs.
+    // The URL, or null: no browser or address bar, one being edited, a password field, an error, or not
+    // done in timeoutMs.
     internal string Read(IntPtr window, int timeoutMs)
     {
         string windowClass = WindowIdentity.ClassName(window);

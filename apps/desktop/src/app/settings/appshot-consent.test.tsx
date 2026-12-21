@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buttonVariants } from '@/components/ui/button'
 import { I18nProvider } from '@/i18n'
 
-import type { AppshotDecision, AppshotPromptSize } from '../../../electron/command-screenshot-types'
+import type { AppshotDecision, AppshotPrompt, AppshotPromptSize } from '../../../electron/command-screenshot-types'
 
 import { AppshotConsent } from './appshot-consent'
 import { appshotCopy } from './appshot-copy'
@@ -22,12 +22,17 @@ afterEach(() => {
 const c = appshotCopy('en')
 const LEVELS = ['image', 'info', 'full'] as const
 
-function renderPrompt(level: (typeof LEVELS)[number], app = 'signal.exe', fit = vi.fn<(size: AppshotPromptSize) => void>()) {
+function renderPrompt(
+  level: (typeof LEVELS)[number],
+  app = 'signal.exe',
+  fit = vi.fn<(size: AppshotPromptSize) => void>(),
+  kind: AppshotPrompt['kind'] = 'sensitive'
+) {
   const decide = vi.fn<(choice: AppshotDecision) => void>()
 
   render(
     <I18nProvider configClient={null}>
-      <AppshotConsent decide={decide} fit={fit} prompt={{ app, level }} />
+      <AppshotConsent decide={decide} fit={fit} prompt={{ kind, app, level }} />
     </I18nProvider>
   )
 
@@ -145,6 +150,22 @@ describe('AppshotConsent', () => {
 
     expect(screen.getByRole('alertdialog', { name: c.consentTitle('mytool') })).toBeTruthy()
     expect(screen.getByRole('button', { name: c.alwaysFor('mytool') })).toBeTruthy()
+  })
+
+  it.each(LEVELS)('says why it asks about an unknown site, and offers only this once (%s)', level => {
+    const decide = renderPrompt(level, 'Google Chrome', undefined, 'unknown-site')
+    const prompt = screen.getByRole('alertdialog', { name: c.unknownSiteTitle })
+
+    for (const text of [c.unknownSiteReason('Google Chrome'), c.consentScope[level], c.consentAsk]) {
+      expect(prompt.textContent).toContain(text)
+    }
+
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.once])
+    expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
+
+    act(() => void vi.advanceTimersByTime(500))
+    fireEvent.click(screen.getByRole('button', { name: c.once }))
+    expect(decide).toHaveBeenCalledExactlyOnceWith('once')
   })
 
   it('names a sensitive site by the site, the entry Always allow stores', () => {

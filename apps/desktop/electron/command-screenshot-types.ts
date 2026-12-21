@@ -10,10 +10,12 @@ export interface AppshotOptions {
 }
 export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
   { add: string } | { remove: string } | { allow: string } | { ask: string }
-export interface AppshotPrompt {
-  app: string
-  level: AppshotOptions['level']
-}
+/** What main asks before anything is captured, picture included; `app` is what the card names. */
+export type AppshotPrompt =
+  /** `app`: the sensitive-list entry (an exe name or a site), which Always allow stores. */
+  | { kind: 'sensitive'; app: string; level: AppshotOptions['level'] }
+  /** A known browser whose address could not be read. `app`: its display name. There is nothing to always allow. */
+  | { kind: 'unknown-site'; app: string; level: AppshotOptions['level'] }
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
 /** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
 export type AppshotPresentation = 'front' | 'background' | false
@@ -84,7 +86,7 @@ export type ScreenshotResult =
       text?: true
     }
   | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
-  /** The person allowed the sensitive app (`app`: the list entry asked about), but it was not back in front in time. */
+  /** The person allowed it (`app`: the list entry asked about, or the browser's name), but it was not back in front in time. */
   | { ok: false; reason: 'not-in-front'; app: string }
 export type ScreenshotFailure = Extract<ScreenshotResult, { ok: false }>
 

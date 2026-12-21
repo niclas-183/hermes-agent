@@ -454,6 +454,7 @@ describe('readSiteUrl', () => {
 
   it.each([
     ['no address bar', line({ status: 'site' })],
+    ['an empty address', line({ status: 'site', url: '' })],
     ['a denied window', line({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' })],
     ['an unavailable window', line({ status: 'unavailable', reason: 'elevated' })],
     ['a text read instead', line(ok)],
@@ -469,11 +470,16 @@ describe('readSiteUrl', () => {
     await expect(pending).resolves.toBeNull()
   })
 
-  it('finds no URL when the helper cannot start or is killed at its short deadline', async () => {
+  it('finds no URL when the helper cannot start, errors or is killed at its short deadline', async () => {
     const throwing = vi.fn(() => {
       throw new Error('EACCES')
     })
     await expect(readSiteUrl({ target, helperPath: 'text.exe', spawn: throwing })).resolves.toBeNull()
+
+    const broken = helper()
+    const failed = readSiteUrl({ target, helperPath: 'text.exe', spawn: broken.spawn })
+    broken.child.emit('error', new Error('ENOENT'))
+    await expect(failed).resolves.toBeNull()
 
     vi.useFakeTimers()
     const { child, spawn } = helper()

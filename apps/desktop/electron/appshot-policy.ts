@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 
-import type { AppshotDecision, AppshotOptions, ScreenshotWindow } from './command-screenshot-types'
+import type { AppshotDecision, AppshotOptions, AppshotPrompt, ScreenshotWindow } from './command-screenshot-types'
 
 /**
  * The sensitive list's defaults, one list: apps by lower-case exe name, and their web versions by
@@ -97,27 +97,62 @@ function names(value: unknown): string[] | null {
   return list && list.every(Boolean) ? [...new Set(list as string[])] : null
 }
 
-/**
- * The site entry `url` is on, or null. `url` is an address bar's value, with or without a scheme
- * (`web.whatsapp.com/` as Chrome shows it). The host must equal the entry's (no subdomain
- * wildcard; one trailing dot ignored) and, when the entry has a path segment, the URL's first
- * path segment must equal it (case-folded: a miss would skip a prompt, a false match only asks).
- */
-export function matchSite(url: string, entries: readonly string[]): string | null {
-  let parsed: URL
+const SCHEME = /^[a-z][a-z\d+.-]*:\/\//i
+
+/** An address bar's value as a URL: a scheme is optional, except that `about:` has no `//`. Null when it is none. */
+function parseAddress(value: string): URL | null {
   try {
-    parsed = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url) ? url : `https://${url}`)
+    return new URL(SCHEME.test(value) || /^about:/i.test(value) ? value : `https://${value}`)
   } catch {
     return null
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {return null}
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
-  const segment = parsed.pathname.split('/')[1]?.toLowerCase() ?? ''
+}
+
+const isWeb = ({ protocol }: URL) => protocol === 'https:' || protocol === 'http:'
+
+/** The first path segment, unescaped and lower-case ('' when there is none); null for a malformed escape. */
+function firstSegment({ pathname }: URL): string | null {
+  try {
+    return decodeURIComponent(pathname.split('/')[1] ?? '').toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/** Chrome's address bar hides a leading `www.`, so an entry with one must match without it. */
+const bareHost = (host: string) => host.replace(/^www\./, '')
+
+/**
+ * The site entry `url` is on, or null. `url` is an address bar's value, with or without a scheme
+ * (`web.whatsapp.com/` as Chrome shows it). The host must equal the entry's (one trailing dot and one
+ * leading `www.` ignored; no other subdomain wildcard) and, when the entry has a path segment, the
+ * URL's first path segment must equal it (unescaped and case-folded: a miss would skip a prompt, a
+ * false match only asks).
+ */
+export function matchSite(url: string, entries: readonly string[]): string | null {
+  const parsed = parseAddress(url)
+  if (!parsed || !isWeb(parsed)) {return null}
+  const host = bareHost(parsed.hostname.toLowerCase().replace(/\.$/, ''))
+  const segment = firstSegment(parsed)
   return entries.find(item => {
     if (!site(item)) {return false}
     const [entryHost, entryPath] = item.split('/')
-    return entryHost === host && (entryPath === undefined || entryPath === segment)
+    return bareHost(entryHost!) === host && (entryPath === undefined || entryPath === segment)
   }) ?? null
+}
+
+/**
+ * Whether `url` parses as the browser would parse it, so that no match on it means something. False
+ * when it is no URL, or when its first path segment can't be decoded. It says nothing about where the
+ * value came from: the helper leaves out a bar that is being edited (address-bar-win.cs). A `chrome:`,
+ * `about:` or `file:` page is readable and never a site. `new URL` maps an international or escaped
+ * host, a dot segment and a backslash as the browser does, so those are plain here. SiteMatch
+ * (command-screenshot-monitor-win.cs) has no such parser and is stricter on purpose: what only it
+ * doubts skips the early grab, and this decides.
+ */
+export function isPlainAddress(url: string): boolean {
+  const parsed = parseAddress(url)
+  return parsed !== null && (!isWeb(parsed) || firstSegment(parsed) !== null)
 }
 
 /** Only a fresh install defaults to info. Old text consent did not cover link targets. */
@@ -191,9 +226,15 @@ export function verifyForeground(helper: string, target: ScreenshotWindow): Prom
   })
 }
 
+/** What people call the target's app: its display name, else its exe's stem. Never empty for an identified window. */
+export function targetName({ app, process = '' }: ScreenshotWindow): string {
+  return app || process.replace(/\.exe$/, '')
+}
+
 /**
  * `entry` is the sensitive-list entry the question was about (a site entry or the process name),
- * so "Always allow" stores exactly that; null when nothing was asked.
+ * so "Always allow" stores exactly that; null when nothing was asked, or when the question was
+ * about an unknown site: that answer is never remembered.
  */
 export interface AppshotApproval {
   /** `not-in-front`: the person allowed it, but the target was not back in front in time. */
@@ -203,14 +244,19 @@ export interface AppshotApproval {
 
 /**
  * Asks before a sensitive window is captured at all, at every level: the picture is covered too.
- * A known browser showing a sensitive site that is not allowed asks by that site; `probe` reads its
- * address bar (null on failure, timeout or a denied window: the process rules still apply). The
- * URL is matched here and dropped: it is never logged, stored or put in the question.
+ * While a sensitive site still asks, `probe` reads a known browser's address bar (null when it can't).
+ * The first that applies asks:
+ * 1. the sensitive site it is on;
+ * 2. `unknown-site`, when the address can't be read: it may be such a site. A website
+ *    installed as an app has no address bar, and its app id can't stand in for one: the process is
+ *    plain chrome.exe or msedge.exe, and the window's own id is a hash that names no site;
+ * 3. the process. Asked last, because allowing a browser never covers a site shown in it.
+ * The URL is matched here and dropped: it is never logged, stored or put in the question.
  */
 export async function approveAppshot(
   target: ScreenshotWindow,
   options: AppshotOptions,
-  confirm: (app: string) => Promise<AppshotDecision>,
+  confirm: (question: AppshotPrompt) => Promise<AppshotDecision>,
   verify: (target: ScreenshotWindow) => Promise<boolean>,
   probe: (target: ScreenshotWindow) => Promise<string | null> = async () => null
 ): Promise<AppshotApproval> {
@@ -218,12 +264,21 @@ export async function approveAppshot(
   if (!target.pid || !target.ownerPid || !name || !target.bounds || name === 'applicationframehost.exe')
     {return { decision: 'unavailable', entry: null }}
   const pending = options.sensitive.filter(item => site(item) && !options.allowed.includes(item))
-  const url = BROWSERS.has(name) && pending.length ? await probe(target) : null
+  const probed = BROWSERS.has(name) && pending.length > 0
+  const url = probed ? await probe(target) : null
   const matched = url ? matchSite(url, pending) : null
-  const ask = matched ?? (options.sensitive.includes(name) && !options.allowed.includes(name) ? name : null)
-  const choice = ask ? await confirm(ask) : 'once'
-  if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry: ask }}
-  if (await verify(target)) {return { decision: choice, entry: ask }}
+  const unknown = probed && !matched && !(url && isPlainAddress(url))
+  const asksByName = !unknown && options.sensitive.includes(name) && !options.allowed.includes(name)
+  const entry = matched ?? (asksByName ? name : null)
+  const { level } = options
+  const question: AppshotPrompt | null = unknown
+    ? { kind: 'unknown-site', app: targetName(target), level }
+    : entry
+      ? { kind: 'sensitive', app: entry, level }
+      : null
+  const choice = question ? await confirm(question) : 'once'
+  if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry }}
+  if (await verify(target)) {return { decision: choice, entry }}
   // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
-  return { decision: ask ? 'not-in-front' : 'unavailable', entry: ask }
+  return { decision: question ? 'not-in-front' : 'unavailable', entry }
 }

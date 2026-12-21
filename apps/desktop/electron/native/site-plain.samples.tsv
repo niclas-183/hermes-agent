@@ -1,0 +1,41 @@
+# Which address-bar values main can read (isPlainAddress in appshot-policy.ts): <plain or unsure><TAB><value>.
+# A plain value that matches no entry does not ask; an unsure one does (unknown-site).
+# TypeScript only, read by appshot-policy.test.ts. SiteMatch (command-screenshot-monitor-win.cs) is stricter
+# (an international host or a dot segment is not plain there), which only skips the early grab: main then
+# decides. The cases both must agree on are in site-match.samples.tsv.
+plain	example.com
+plain	https://example.com/
+plain	WWW.Example.com./News
+plain	example.com?q=a%20b
+plain	example.com/wiki/M%C3%BCnchen
+plain	example.com/%C3%BCber
+plain	example.com/wiki/../news
+plain	example.com/news/%E0%A4%A
+plain	localhost:5173/app
+plain	example.com:443
+plain	example.com:/
+plain	192.168.0.1/admin
+plain	[::1]:3000
+plain	https://someone@example.com/inbox
+plain	müller.de
+plain	bücher.example
+plain	xn--bcher-kva.example
+plain	my_host.example
+plain	https://web.whatsapp。com/
+plain	web%2ewhatsapp.com
+plain	https:///web.whatsapp.com
+plain	discord.com/%61pp
+plain	discord.com/./app
+plain	discord.com/../app
+plain	discord.com\..\app
+plain	chrome://newtab
+plain	chrome://settings/privacy
+plain	edge://settings
+plain	about:blank
+plain	file:///C:/web.whatsapp.com
+unsure	https://
+unsure	web.whatsapp.com:bad
+unsure	example.com:99999
+unsure	search for web.whatsapp.com
+unsure	view-source:https://web.whatsapp.com
+unsure	example.com/%E0%A4%A

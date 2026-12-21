@@ -12,12 +12,17 @@ mail.proton.me	mail.proton.me/u/0/inbox
 proton.me/mail	proton.me/mail/
 outlook.office.com	outlook.office.com/mail/inbox?x=1
 mail.google.com	https://someone@mail.google.com/mail/u/0
+www.messenger.com	messenger.com/t/1
+www.messenger.com	https://www.messenger.com/
+web.whatsapp.com	www.web.whatsapp.com
 -	discord.com/
 -	discord.com
 -	discord.com/application
 -	evil-web.whatsapp.com.example
 -	web.whatsapp.com.evil.com
 -	whatsapp.com
+-	wwwmessenger.com
+-	www.www.messenger.com
 -	my.web.whatsapp.com
 -	proton.me/pass
 -	proton.me

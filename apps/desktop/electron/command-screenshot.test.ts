@@ -400,7 +400,7 @@ describe('Windows screenshot gesture', () => {
       expect(electron.readSiteUrl).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ target: expect.objectContaining({ windowId: 42, process: 'chrome.exe' }) })
       )
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42, bounds: identity.bounds }), { app: 'web.whatsapp.com', level }, expect.anything())
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42, bounds: identity.bounds }), { kind: 'sensitive', app: 'web.whatsapp.com', level }, expect.anything())
       const saved = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
       // The list saved before sites existed gained them once; the site, not the browser, is allowed.
       expect(JSON.parse(saved)).toMatchObject({ sensitiveVersion: 2, allowed: ['web.whatsapp.com'] })
@@ -420,19 +420,35 @@ describe('Windows screenshot gesture', () => {
     }
   )
 
-  it('falls back to the process rules when the site probe finds nothing', async () => {
-    installOnWindows()
-    primeImageCapture()
-    electron.readSiteUrl.mockResolvedValue(null)
-    const { event, sender } = subscribe()
+  it.each(['image', 'info', 'full'])(
+    'takes no picture and no text of a browser whose site is unknown before the person agrees (%s)',
+    async level => {
+      installOnWindows({ enabled: true, level })
+      primeImageCapture()
+      electron.extractWindowText.mockResolvedValue({ status: 'unavailable', reason: 'timeout' })
+      electron.readSiteUrl.mockResolvedValue(null)
+      const { event, sender } = subscribe()
+      const settings = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
 
-    expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: true, png })
-    expect(electron.readSiteUrl).toHaveBeenCalledOnce()
-    expect(confirm).not.toHaveBeenCalled()
-    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'cancelled' })
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42, bounds: identity.bounds }), { app: 'signal.exe', level: 'image' }, expect.anything())
-    expect(electron.readSiteUrl).toHaveBeenCalledOnce()
-  })
+      expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'cancelled' })
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42 }), { kind: 'unknown-site', app: 'msedge', level }, expect.anything())
+      expect(electron.getSources).not.toHaveBeenCalled()
+      expect(electron.extractWindowText).not.toHaveBeenCalled()
+
+      // Allowed, but the browser was not back in front: the notice still names it.
+      confirm.mockResolvedValueOnce('once')
+      verify.mockResolvedValueOnce(false)
+      expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'msedge' })
+      expect(electron.getSources).not.toHaveBeenCalled()
+
+      // Even a stray "always" captures this once and remembers nothing: the next one asks again.
+      confirm.mockResolvedValueOnce('always')
+      expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toMatchObject({ ok: true })
+      expect(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')).toBe(settings)
+      expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'cancelled' })
+      expect(electron.getSources).toHaveBeenCalledOnce()
+    }
+  )
 
   it('captures only the gesture window, without rendering a thumbnail of any window', async () => {
     const selected = { id: 'window:42:0' }

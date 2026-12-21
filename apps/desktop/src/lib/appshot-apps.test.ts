@@ -12,6 +12,7 @@ describe('appshotAppName', () => {
     ['notepad.exe', 'notepad'],
     ['My Tool.EXE', 'My Tool'],
     ['web.whatsapp.com', 'web.whatsapp.com'],
+    ['Google Chrome', 'Google Chrome'],
     ['discord.com/channels', 'discord.com/channels']
   ])('names %s as %s', (entry, name) => {
     expect(appshotAppName(entry)).toBe(name)

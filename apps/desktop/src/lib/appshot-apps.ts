@@ -51,11 +51,11 @@ export function isAppshotSite(entry: string): boolean {
   return !EXE_NAME.test(entry)
 }
 
-/** What people call the entry: an app's product name or file stem, or the site itself. */
+/** What people call the entry: an app's product name or file stem, or the site itself. A browser's display name stays as it is. */
 export function appshotAppName(entry: string): string {
   const name = entry.toLowerCase()
 
-  return isAppshotSite(name) ? name : (APP_NAMES[name] ?? entry.replace(/\.exe$/i, ''))
+  return isAppshotSite(name) ? entry : (APP_NAMES[name] ?? entry.replace(/\.exe$/i, ''))
 }
 
 /** The product a default site belongs to ("WhatsApp Web"), or undefined. */

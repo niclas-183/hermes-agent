@@ -46,7 +46,12 @@ export type AppshotConfirm = (
 
 // The window's largest size; the renderer's card is fitted inside it before the first show.
 const MAX_WIDTH = 420
-const MAX_HEIGHT = 264
+/** Per question: how tall its card may get, and whether it offers Always allow. */
+const PROMPTS: Record<AppshotPrompt['kind'], { maxHeight: number; always: boolean }> = {
+  sensitive: { maxHeight: 264, always: true },
+  // Also says why it asks: with a wide interface font that is taller than 264, and the card would scroll.
+  'unknown-site': { maxHeight: 340, always: false }
+}
 const TIMEOUT_MS = 30_000
 /** Allow once / Always allow ignore clicks and Enter this long after the show, as browser permission prompts do. */
 export const APPSHOT_ARM_MS = 500
@@ -66,7 +71,7 @@ function windowHandle(buffer: Buffer): number | null {
 }
 
 /**
- * The sensitive-app question in its own frameless window, anchored over the target. Only that
+ * The question before a capture in its own frameless window, anchored over the target. Only that
  * window's main frame may answer its one-shot question. Never put a process name, title or
  * captured content in a URL or notification.
  *
@@ -93,7 +98,8 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
     const dip = displays.screenToDipRect(null, target.bounds)
     const area = displays.getDisplayMatching(dip).workArea
     const maxWidth = Math.min(MAX_WIDTH, area.width)
-    const maxHeight = Math.min(MAX_HEIGHT, area.height)
+    const { always, maxHeight: cardHeight } = PROMPTS[prompt.kind]
+    const maxHeight = Math.min(cardHeight, area.height)
 
     // Centered over the target, a little below its top edge, always on the work area.
     const place = (width: number, height: number) => ({
@@ -165,7 +171,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
           return
         }
 
-        if (choice !== 'once' && choice !== 'always') {
+        if (choice !== 'once' && !(always && choice === 'always')) {
           return cancel()
         }
 

@@ -44,16 +44,21 @@ internal static class AddressBar
         return value;
     }
 
+    // The page's address under the bar, or null. While the bar has keyboard focus, its value may be
+    // text the person typed but never opened, over a page that is somewhere else: no address then.
+    // The limit: an edit left behind in a bar without focus still reads as the page's address. That
+    // is rare: the browser puts the page's address back on Escape and on navigation.
     internal static string Value(AutomationElement bar)
     {
+        if (bar.Current.HasKeyboardFocus) return null;
         object pattern;
         return bar.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)
             ? Url(((ValuePattern)pattern).Current.Value)
             : null;
     }
 
-    // The window's URL, or null: not a browser, no address bar, or a password field
-    // (never read). UI Automation errors (a dead or hung target) reach the caller.
+    // The window's URL, or null: not a browser, no address bar, one being edited, or a password
+    // field (never read). UI Automation errors (a dead or hung target) reach the caller.
     internal static string Read(IntPtr window, string windowClass)
     {
         if (!Browser(windowClass)) return null;

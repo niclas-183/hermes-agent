@@ -98,7 +98,7 @@ const en = {
     'The picture itself is never changed. Anything visible on screen is in it, so check it before you send.',
   learnAdmin: 'Apps running as administrator give only the picture.',
   learnSites:
-    'To spot a sensitive website, Hermes checks the browser’s address before it asks, even with Screenshot only. The address never leaves your PC and is not stored.',
+    'To spot a sensitive website, Hermes checks the browser’s address before it asks, even with Screenshot only. The address never leaves your PC and is not stored. If it can’t read the address, for example because a website is installed as an app, it asks every time and offers only Allow once.',
   consentTitle: (app: string) => `${app} is marked as sensitive`,
   consentScope: {
     image: 'An appshot takes only the picture of this window.',
@@ -106,6 +106,9 @@ const en = {
     full: 'An appshot reads the picture and the content of this window, including messages outside the visible area.'
   },
   consentAsk: 'Capture anyway?',
+  unknownSiteTitle: 'Hermes couldn’t check which website this is',
+  unknownSiteReason: (app: string) =>
+    `Hermes couldn’t read the address in this ${app} window, so it can’t tell whether it shows a sensitive site like a messenger or email.`,
   once: 'Allow once',
   cancel: 'Cancel',
   remove: 'Remove',
@@ -217,7 +220,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Das Bild selbst wird nie verändert. Was auf dem Bildschirm zu sehen ist, ist auch im Bild. Prüfen Sie es deshalb vor dem Senden.',
     learnAdmin: 'Apps, die als Administrator laufen, liefern nur das Bild.',
     learnSites:
-      'Um eine sensible Website zu erkennen, prüft Hermes vor der Frage die Adresse im Browser, auch bei „Nur Screenshot“. Die Adresse verlässt Ihren PC nicht und wird nicht gespeichert.',
+      'Um eine sensible Website zu erkennen, prüft Hermes vor der Frage die Adresse im Browser, auch bei „Nur Screenshot“. Die Adresse verlässt Ihren PC nicht und wird nicht gespeichert. Kann Hermes die Adresse nicht lesen, zum Beispiel bei einer als App installierten Website, fragt es jedes Mal nach und bietet nur „Einmal erlauben“ an.',
     consentTitle: app => `${app} ist als sensibel markiert`,
     consentScope: {
       image: 'Ein Appshot nimmt nur das Bild dieses Fensters auf.',
@@ -225,6 +228,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Ein Appshot liest das Bild und den Inhalt dieses Fensters, auch Nachrichten außerhalb des sichtbaren Bereichs.'
     },
     consentAsk: 'Trotzdem aufnehmen?',
+    unknownSiteTitle: 'Hermes konnte nicht prüfen, welche Website das ist',
+    unknownSiteReason: app =>
+      `Hermes konnte die Adresse in diesem Fenster von ${app} nicht lesen und kann daher nicht erkennen, ob es eine sensible Website zeigt, etwa einen Messenger oder ein E-Mail-Postfach.`,
     once: 'Einmal erlauben',
     cancel: 'Abbrechen',
     remove: 'Entfernen',
@@ -332,7 +338,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'La imagen nunca se modifica. Lo que se ve en pantalla está en ella, así que revísala antes de enviar.',
     learnAdmin: 'Las apps que se ejecutan como administrador solo dan la imagen.',
     learnSites:
-      'Para reconocer una web sensible, Hermes mira la dirección del navegador antes de preguntar, incluso con Solo captura. La dirección no sale de tu PC y no se guarda.',
+      'Para reconocer una web sensible, Hermes mira la dirección del navegador antes de preguntar, incluso con Solo captura. La dirección no sale de tu PC y no se guarda. Si no puede leer la dirección, por ejemplo porque la web está instalada como app, pregunta cada vez y solo ofrece Permitir una vez.',
     consentTitle: app => `${app} está marcada como sensible`,
     consentScope: {
       image: 'Un Appshot toma solo la imagen de esta ventana.',
@@ -340,6 +346,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Un Appshot lee la imagen y el contenido de esta ventana, incluidos los mensajes fuera de la zona visible.'
     },
     consentAsk: '¿Capturar de todos modos?',
+    unknownSiteTitle: 'Hermes no pudo comprobar qué web es esta',
+    unknownSiteReason: app =>
+      `Hermes no pudo leer la dirección en esta ventana de ${app}, así que no sabe si muestra una web sensible, como una de mensajería o de correo.`,
     once: 'Permitir una vez',
     cancel: 'Cancelar',
     remove: 'Quitar',
@@ -448,7 +457,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'L’image elle-même n’est jamais modifiée. Tout ce qui est visible à l’écran s’y trouve : vérifiez-la avant l’envoi.',
     learnAdmin: 'Les applis exécutées en tant qu’administrateur ne donnent que l’image.',
     learnSites:
-      'Pour repérer un site sensible, Hermes vérifie l’adresse du navigateur avant de demander, même avec Capture seule. L’adresse ne quitte pas votre PC et n’est pas conservée.',
+      'Pour repérer un site sensible, Hermes vérifie l’adresse du navigateur avant de demander, même avec Capture seule. L’adresse ne quitte pas votre PC et n’est pas conservée. S’il ne peut pas lire l’adresse, par exemple parce qu’un site est installé comme appli, il demande à chaque fois et propose seulement Autoriser une fois.',
     consentTitle: app => `${app} est marquée comme sensible`,
     consentScope: {
       image: 'Un Appshot prend seulement l’image de cette fenêtre.',
@@ -456,6 +465,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Un Appshot lit l’image et le contenu de cette fenêtre, y compris les messages hors de la zone visible.'
     },
     consentAsk: 'Capturer quand même ?',
+    unknownSiteTitle: 'Hermes n’a pas pu vérifier de quel site il s’agit',
+    unknownSiteReason: app =>
+      `Hermes n’a pas pu lire l’adresse dans cette fenêtre ${app} et ne peut donc pas savoir si elle affiche un site sensible, comme une messagerie ou des courriels.`,
     once: 'Autoriser une fois',
     cancel: 'Annuler',
     remove: 'Retirer',
@@ -563,7 +575,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Само изображение никогда не изменяется. Всё, что видно на экране, попадёт в него, поэтому проверьте его перед отправкой.',
     learnAdmin: 'Приложения, запущенные от имени администратора, дают только изображение.',
     learnSites:
-      'Чтобы распознать конфиденциальный сайт, Hermes перед вопросом проверяет адрес в браузере, даже в режиме «Только снимок». Адрес не покидает ваш ПК и не сохраняется.',
+      'Чтобы распознать конфиденциальный сайт, Hermes перед вопросом проверяет адрес в браузере, даже в режиме «Только снимок». Адрес не покидает ваш ПК и не сохраняется. Если адрес прочитать не удаётся, например когда сайт установлен как приложение, Hermes спрашивает каждый раз и предлагает только «Разрешить один раз».',
     consentTitle: app => `${app} отмечено как конфиденциальное`,
     consentScope: {
       image: 'Appshot сохранит только изображение этого окна.',
@@ -571,6 +583,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Appshot прочитает изображение и содержимое этого окна, включая сообщения за пределами видимой области.'
     },
     consentAsk: 'Всё равно сделать снимок?',
+    unknownSiteTitle: 'Hermes не удалось проверить, какой это сайт',
+    unknownSiteReason: app =>
+      `Hermes не удалось прочитать адрес в этом окне ${app}, поэтому неизвестно, открыт ли в нём конфиденциальный сайт, например мессенджер или почта.`,
     once: 'Разрешить один раз',
     cancel: 'Отмена',
     remove: 'Удалить',
@@ -677,7 +692,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       '画像自体は加工されません。画面に表示されているものはすべて画像に含まれるため、送信前に確認してください。',
     learnAdmin: '管理者として実行中のアプリからは画像のみ取得します。',
     learnSites:
-      '機密の Web サイトを見分けるため、Hermes は確認の前にブラウザーのアドレスを調べます（「画像のみ」でも同様）。アドレスが PC の外に出ることはなく、保存もされません。',
+      '機密の Web サイトを見分けるため、Hermes は確認の前にブラウザーのアドレスを調べます（「画像のみ」でも同様）。アドレスが PC の外に出ることはなく、保存もされません。アドレスを読み取れない場合（Web サイトをアプリとしてインストールしている場合など）は、毎回確認し、選べる許可は「今回のみ許可」だけです。',
     consentTitle: app => `${app} は機密アプリに指定されています`,
     consentScope: {
       image: 'Appshot はこのウィンドウの画像だけを撮影します。',
@@ -685,6 +700,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Appshot はこのウィンドウの画像と内容を読み取ります。表示範囲外のメッセージも含まれます。'
     },
     consentAsk: 'それでも撮影しますか？',
+    unknownSiteTitle: 'どの Web サイトか確認できませんでした',
+    unknownSiteReason: app =>
+      `この ${app} ウィンドウのアドレスを読み取れなかったため、メッセージやメールなどの機密サイトが表示されているかどうかを判断できません。`,
     once: '今回のみ許可',
     cancel: 'キャンセル',
     remove: '削除',
@@ -787,7 +805,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: '图片本身不会被修改。屏幕上可见的内容都会出现在图片中，请在发送前检查。',
     learnAdmin: '以管理员身份运行的应用只提供图片。',
     learnSites:
-      '为了识别敏感网站，Hermes 会在询问前检查浏览器中的地址，即使选择了“仅截图”也是如此。地址不会离开你的电脑，也不会被保存。',
+      '为了识别敏感网站，Hermes 会在询问前检查浏览器中的地址，即使选择了“仅截图”也是如此。地址不会离开你的电脑，也不会被保存。如果无法读取地址（例如网站已安装为应用），Hermes 每次都会询问，并且只提供“允许一次”。',
     consentTitle: app => `${app} 已被标记为敏感应用`,
     consentScope: {
       image: 'Appshot 只会截取此窗口的图片。',
@@ -795,6 +813,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Appshot 会读取此窗口的图片和内容，包括可视区域外的消息。'
     },
     consentAsk: '仍要截取吗？',
+    unknownSiteTitle: 'Hermes 无法确认这是哪个网站',
+    unknownSiteReason: app =>
+      `Hermes 无法读取此 ${app} 窗口中的地址，因此无法判断其中是否显示聊天或邮件等敏感网站。`,
     once: '允许一次',
     cancel: '取消',
     remove: '移除',
@@ -896,7 +917,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: '圖片本身不會被修改。螢幕上可見的內容都會出現在圖片中，請在傳送前檢查。',
     learnAdmin: '以系統管理員身分執行的應用程式只提供圖片。',
     learnSites:
-      '為了辨識敏感網站，Hermes 會在詢問前檢查瀏覽器中的網址，即使選擇「僅截圖」也一樣。網址不會離開你的電腦，也不會被儲存。',
+      '為了辨識敏感網站，Hermes 會在詢問前檢查瀏覽器中的網址，即使選擇「僅截圖」也一樣。網址不會離開你的電腦，也不會被儲存。如果無法讀取網址（例如網站已安裝為應用程式），Hermes 每次都會詢問，而且只提供「允許一次」。',
     consentTitle: app => `${app} 已標記為敏感應用程式`,
     consentScope: {
       image: 'Appshot 只會擷取此視窗的圖片。',
@@ -904,6 +925,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'Appshot 會讀取此視窗的圖片和內容，包括可見區域外的訊息。'
     },
     consentAsk: '仍要擷取嗎？',
+    unknownSiteTitle: 'Hermes 無法確認這是哪個網站',
+    unknownSiteReason: app =>
+      `Hermes 無法讀取此 ${app} 視窗中的網址，因此無法判斷其中是否顯示通訊或電子郵件等敏感網站。`,
     once: '允許一次',
     cancel: '取消',
     remove: '移除',
@@ -1007,7 +1031,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: 'لا تُعدَّل الصورة نفسها أبدًا. كل ما يظهر على الشاشة يكون فيها، لذا راجعها قبل الإرسال.',
     learnAdmin: 'التطبيقات التي تعمل بصلاحيات المسؤول تعطي الصورة فقط.',
     learnSites:
-      'لكي يتعرّف Hermes على موقع حساس، يفحص العنوان في المتصفح قبل السؤال، حتى مع «صورة فقط». لا يغادر العنوان جهازك ولا يُحفظ.',
+      'لكي يتعرّف Hermes على موقع حساس، يفحص العنوان في المتصفح قبل السؤال، حتى مع «صورة فقط». لا يغادر العنوان جهازك ولا يُحفظ. وإذا تعذّرت قراءة العنوان، مثلًا لأن الموقع مثبّت كتطبيق، يسأل Hermes في كل مرة ولا يعرض سوى «السماح مرة واحدة».',
     consentTitle: app => `${app} مُعلَّم كتطبيق حساس`,
     consentScope: {
       image: 'يلتقط Appshot صورة هذه النافذة فقط.',
@@ -1015,6 +1039,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       full: 'يقرأ Appshot صورة هذه النافذة ومحتواها، بما في ذلك الرسائل خارج المنطقة الظاهرة.'
     },
     consentAsk: 'هل تريد الالتقاط على أي حال؟',
+    unknownSiteTitle: 'تعذّر على Hermes معرفة هذا الموقع',
+    unknownSiteReason: app =>
+      `تعذّر على Hermes قراءة العنوان في نافذة ${app} هذه، لذا لا يمكنه معرفة ما إذا كانت تعرض موقعًا حساسًا، مثل موقع مراسلة أو بريد إلكتروني.`,
     once: 'السماح مرة واحدة',
     cancel: 'إلغاء',
     remove: 'إزالة',

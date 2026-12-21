@@ -3,10 +3,18 @@ import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { approveAppshot, BROWSERS, changeOptions, grabPolicy, matchSite, readOptions, savedOptions } from './appshot-policy'
+import { approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions } from './appshot-policy'
 
 const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0, y: 0, width: 900, height: 600 }
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
+
+// native/<name>.samples.tsv: <expected><TAB><address bar value>.
+function sampleRows(name: string): [string, string][] {
+  return readFileSync(path.join(import.meta.dirname, `native/${name}.samples.tsv`), 'utf8')
+    .split('\n')
+    .filter(line => line && !line.startsWith('#'))
+    .map(line => line.split('\t') as [string, string])
+}
 
 it('never silently enables links or upgrades an image-only existing install', () => {
   expect(readOptions().level).toBe('info')
@@ -36,7 +44,7 @@ it.each(['image', 'info', 'full'] as const)(
     expect(verify).toHaveBeenCalledWith(fixture)
     expect(await approve()).toBe('once')
     expect(confirm).toHaveBeenCalledTimes(3)
-    expect(confirm).toHaveBeenCalledWith('signal.exe')
+    expect(confirm).toHaveBeenCalledWith({ kind: 'sensitive', app: 'signal.exe', level })
   }
 )
 
@@ -86,7 +94,17 @@ describe('matchSite', () => {
     ['mail.proton.me/u/0/inbox', 'mail.proton.me'],
     ['proton.me/mail/', 'proton.me/mail'],
     ['outlook.office.com/mail/inbox?x=1', 'outlook.office.com'],
-    ['https://someone@mail.google.com/mail/u/0', 'mail.google.com']
+    ['https://someone@mail.google.com/mail/u/0', 'mail.google.com'],
+    // Resolved as the browser does. Not in the shared samples: the helper's gate leaves these to main.
+    ['https://web.whatsapp。com/', 'web.whatsapp.com'],
+    ['web%2ewhatsapp.com', 'web.whatsapp.com'],
+    ['discord.com/%61pp', 'discord.com/app'],
+    ['discord.com/%41PP/x', 'discord.com/app'],
+    ['discord.com/./app', 'discord.com/app'],
+    ['discord.com/../app', 'discord.com/app'],
+    ['discord.com\\..\\app', 'discord.com/app'],
+    // The host alone decides here, whatever the path holds.
+    ['web.whatsapp.com/%E0%A4%A', 'web.whatsapp.com']
   ])('matches %j as %s', (url, entry) => {
     expect(matchSite(url, defaults)).toBe(entry)
   })
@@ -113,14 +131,14 @@ describe('matchSite', () => {
   it('matches only entries still on the list', () => {
     expect(matchSite('web.whatsapp.com', ['signal.exe'])).toBeNull()
     expect(matchSite('example.com/notes/1', ['example.com/notes'])).toBe('example.com/notes')
+    // The stored entry comes back, however its `www.` is written: it is what Always allow stores.
+    expect(matchSite('example.com/notes/1', ['www.example.com/notes'])).toBe('www.example.com/notes')
+    expect(matchSite('www.example.com/notes/1', ['example.com/notes'])).toBe('example.com/notes')
   })
 
   // The same samples the Windows helper's gate (SiteMatch, command-screenshot-gesture.test.cs) is held to.
   it('agrees with the early-grab gate on the shared samples', () => {
-    const samples = readFileSync(path.join(import.meta.dirname, 'native/site-match.samples.tsv'), 'utf8')
-      .split('\n')
-      .filter(line => line && !line.startsWith('#'))
-      .map(line => line.split('\t') as [string, string])
+    const samples = sampleRows('site-match')
 
     expect(samples.length).toBeGreaterThanOrEqual(25)
 
@@ -128,6 +146,10 @@ describe('matchSite', () => {
       expect(matchSite(url, defaults), url).toBe(entry === '-' ? null : entry)
     }
   })
+})
+
+it.each(sampleRows('site-plain'))('takes the address as %s: %j', (kind, url) => {
+  expect(isPlainAddress(url)).toBe(kind === 'plain')
 })
 
 describe('grabPolicy', () => {
@@ -160,7 +182,7 @@ describe('sensitive sites', () => {
       entry: 'web.whatsapp.com'
     })
     expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('web.whatsapp.com')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'web.whatsapp.com', level: 'info' })
     expect(JSON.stringify(confirm.mock.calls)).not.toContain('secret-thread')
 
     // Always allow for the site stops the question for it, and only for it.
@@ -174,28 +196,23 @@ describe('sensitive sites', () => {
       decision: 'cancelled',
       entry: 'mail.google.com'
     })
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('mail.google.com')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'info' })
   })
 
-  it('falls back to the process rules when the probe finds nothing, fails or times out', async () => {
+  it('asks by the process when a readable address is on no sensitive site', async () => {
     const verify = vi.fn().mockResolvedValue(true)
     const confirm = vi.fn().mockResolvedValue('cancel')
     // A browser the user marked sensitive by its process still asks by its process.
     const options = changeOptions(readOptions(), { add: 'chrome.exe' })
-    for (const probe of [vi.fn().mockResolvedValue(null), vi.fn().mockResolvedValue('example.com/news')]) {
+    for (const address of ['example.com/news', 'chrome://newtab']) {
+      const probe = vi.fn().mockResolvedValue(address)
       expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
         decision: 'cancelled',
         entry: 'chrome.exe'
       })
       expect(probe).toHaveBeenCalledOnce()
     }
-    expect(confirm.mock.calls).toEqual([['chrome.exe'], ['chrome.exe']])
-    const quiet = vi.fn()
-    expect(await approveAppshot(browser, readOptions(), quiet, verify, vi.fn().mockResolvedValue(null))).toEqual({
-      decision: 'once',
-      entry: null
-    })
-    expect(quiet).not.toHaveBeenCalled()
+    expect(confirm.mock.calls).toEqual(Array(2).fill([{ kind: 'sensitive', app: 'chrome.exe', level: 'info' }]))
   })
 
   it('probes only a known browser, and only while a site still asks', async () => {
@@ -209,14 +226,91 @@ describe('sensitive sites', () => {
     }
     expect(probe).not.toHaveBeenCalled()
     // Signal asks by its process, as before.
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('signal.exe')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'signal.exe', level: 'info' })
     confirm.mockClear()
 
     const sites = options.sensitive.filter(item => !item.endsWith('.exe'))
     const allAllowed = sites.reduce((next, site) => changeOptions(next, { allow: site }), options)
     expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null })
     const removed = sites.reduce((next, site) => changeOptions(next, { remove: site }), options)
+    probe.mockResolvedValue(null)
     await approveAppshot({ ...fixture, process: 'msedge.exe' }, removed, confirm, verify, probe)
+    await approveAppshot(browser, allAllowed, confirm, verify, probe)
+    expect(probe).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('a browser whose site is unknown', () => {
+  const browser = { ...fixture, process: 'msedge.exe', app: 'Microsoft Edge' }
+  const inFront = () => vi.fn().mockResolvedValue(true)
+
+  // readSiteUrl gives null for no address bar, an empty one, a timeout and a failed helper (command-screenshot-text.test.ts).
+  it.each((['image', 'info', 'full'] as const).flatMap(level => [null, ...sampleRows('site-plain').filter(([kind]) => kind === 'unsure').map(([, url]) => url)]
+    .map(url => [level, url] as const)))('asks before a %s capture when the address is %j; cancel ends it', async (level, url) => {
+    const confirm = vi.fn().mockResolvedValue('cancel')
+    const verify = inFront()
+
+    expect(await approveAppshot(browser, { ...readOptions(), level }, confirm, verify, async () => url)).toEqual({
+      decision: 'cancelled',
+      entry: null
+    })
+    // The browser's name only: never the address.
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Microsoft Edge', level })
+    expect(verify).not.toHaveBeenCalled()
+  })
+
+  it('asks by the site when an unusual spelling still resolves to a sensitive one', async () => {
+    const confirm = vi.fn().mockResolvedValue('cancel')
+    await approveAppshot(browser, readOptions(), confirm, inFront(), async () => 'discord.com/%61pp')
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'discord.com/app', level: 'info' })
+  })
+
+  it.each(['chrome://newtab', 'edge://settings', 'about:blank', 'file:///C:/notes.html', 'example.com/news', 'müller.de/%C3%BCber'])(
+    'does not ask for the readable %s',
+    async url => {
+      const confirm = vi.fn()
+      expect(await approveAppshot(browser, readOptions(), confirm, inFront(), async () => url)).toEqual({
+        decision: 'once',
+        entry: null
+      })
+      expect(confirm).not.toHaveBeenCalled()
+    }
+  )
+
+  it('asks once, about the site, whether the browser itself still asks or is always allowed', async () => {
+    const marked = changeOptions(readOptions(), { add: 'msedge.exe' })
+    for (const options of [marked, changeOptions(marked, { allow: 'msedge.exe' })]) {
+      const confirm = vi.fn().mockResolvedValue('once')
+      expect(await approveAppshot(browser, options, confirm, inFront(), async () => null)).toEqual({
+        decision: 'once',
+        entry: null
+      })
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown-site' }))
+    }
+  })
+
+  it('hands back no entry to remember, even for "always" or a browser that left the front', async () => {
+    const confirm = vi.fn().mockResolvedValue('always')
+    const verify = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const approve = () => approveAppshot(browser, readOptions(), confirm, verify, async () => null)
+
+    expect((await approve()).entry).toBeNull()
+    expect(await approve()).toEqual({ decision: 'not-in-front', entry: null })
+  })
+
+  it('names a browser without a display name by its file name', async () => {
+    const confirm = vi.fn().mockResolvedValue('cancel')
+    await approveAppshot({ ...browser, app: undefined }, readOptions(), confirm, inFront(), async () => null)
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ app: 'msedge' }))
+  })
+
+  it('leaves other apps on the same engine alone: no probe, no question', async () => {
+    const confirm = vi.fn()
+    const probe = vi.fn().mockResolvedValue(null)
+    for (const process of ['code.exe', 'obsidian.exe', 'spotify.exe']) {
+      expect((await approveAppshot({ ...fixture, process }, readOptions(), confirm, inFront(), probe)).decision).toBe('once')
+    }
     expect(probe).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
   })

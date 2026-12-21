@@ -7,7 +7,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
 import { type AppshotGrabsDeps, createAppshotGrabs, type GrabResult } from './appshot-grab'
 import { APPSHOT_OVERLAY_CAP_MS, type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
-import { approveAppshot, changeOptions, grabPolicy, readOptions, savedOptions, verifyForeground } from './appshot-policy'
+import { approveAppshot, changeOptions, grabPolicy, readOptions, savedOptions, targetName, verifyForeground } from './appshot-policy'
 import { raiseForAppshot } from './appshot-raise'
 import { createAppshotTiming } from './appshot-timing'
 import { createScreenshotCapture } from './command-screenshot-capture'
@@ -328,12 +328,12 @@ export function installCommandScreenshot({
     }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
-    const { decision, entry } = await approveAppshot(target, options, app => ask(rendererUrl, preload,
-      target, { app, level: options.level }, signal), checkTarget, probeSite)
+    const { decision, entry } = await approveAppshot(target, options, question => ask(rendererUrl, preload,
+      target, question, signal), checkTarget, probeSite)
     timing?.mark(request, 'policy')
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
     if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}
-    if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? '' } as const}
+    if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? targetName(target) } as const}
     if (decision === 'always' && entry) {
       const next = changeOptions(options, { allow: entry })
       save({ enabled, chord, ...next })

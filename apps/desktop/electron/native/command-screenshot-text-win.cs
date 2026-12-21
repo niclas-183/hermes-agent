@@ -449,7 +449,7 @@ internal static class CommandScreenshotText
 
     // --level site: only the address bar's value, so Hermes can tell a
     // sensitive site before it asks. No title, no tree walk, no text; no "url"
-    // when the window has no address bar or it could not be read in time.
+    // when the window has no address bar, it has keyboard focus or it could not be read in time.
     private static string SiteUrl(IntPtr window, string windowClass, long left)
     {
         if (!AddressBar.Browser(windowClass)) return Site(null);

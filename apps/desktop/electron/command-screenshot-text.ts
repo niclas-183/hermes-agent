@@ -496,9 +496,10 @@ export interface ReadSiteUrlOptions {
 /**
  * The gesture window's address bar, before the consent question (`--level site`): the helper runs
  * the same identity and deny checks as a text read, then reads only the address bar. No title,
- * tree walk or text. Null when there is no URL, the window is denied or unavailable, or the helper
- * fails or times out. The caller only matches it against site entries and drops it: never log,
- * store or forward it.
+ * tree walk or text. Null when there is no URL (no address bar, an empty one, one with keyboard
+ * focus, a typed search), the window is denied or unavailable, or the helper fails or times out: the
+ * site is then unknown, not known to be harmless. The caller only matches it against site entries and
+ * drops it: never log, store or forward it.
  */
 export async function readSiteUrl({
   target,

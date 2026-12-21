@@ -19,6 +19,19 @@ const ARM_MS = 500
 const ARMING =
   'aria-disabled:pointer-events-none aria-disabled:cursor-default aria-disabled:opacity-50 motion-reduce:transition-none'
 
+interface Question {
+  title: string
+  /** Why Hermes asks, when the title does not say it all. */
+  reason?: string
+  /** Main cancels an Always allow for a question that does not offer it (electron/appshot-consent.ts). */
+  always: boolean
+}
+
+const QUESTIONS: Record<AppshotPrompt['kind'], (c: ReturnType<typeof appshotCopy>, app: string) => Question> = {
+  sensitive: (c, app) => ({ title: c.consentTitle(app), always: true }),
+  'unknown-site': (c, app) => ({ title: c.unknownSiteTitle, reason: c.unknownSiteReason(app), always: false })
+}
+
 interface ConsentProps {
   prompt: AppshotPrompt
   decide: (choice: AppshotDecision) => void
@@ -37,9 +50,9 @@ function measure(frame: HTMLElement, card: HTMLElement): AppshotPromptSize {
   }
 }
 
-/** The sensitive-app question, a Quick Entry-style card on the transparent window main anchors over
+/** The question before a capture, a Quick Entry-style card on the transparent window main anchors over
  *  the target and fits to it. Cancel takes focus so Enter never captures by accident; Esc, a click
- *  outside and the timeout cancel in main. For 500 ms after it appears the two Allow buttons do
+ *  outside and the timeout cancel in main. For 500 ms after it appears the Allow buttons do
  *  nothing (main ignores them too): a click meant for the app underneath must not allow it. Cancel
  *  always works. It wears Quick Entry's elevated surface and secondary stroke: it floats over another
  *  app's window, often a dark one, where the faint overlay stroke disappears. */
@@ -47,6 +60,7 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const app = appshotAppName(prompt.app)
+  const { title, reason, always } = QUESTIONS[prompt.kind](c, app)
   const frame = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLElement>(null)
   const [armed, setArmed] = useState(false)
@@ -79,12 +93,13 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           id="appshot-consent-title"
         >
           <ShieldLock aria-hidden className="size-4 shrink-0 text-primary" />
-          <span className="min-w-0 wrap-anywhere">{c.consentTitle(app)}</span>
+          <span className="min-w-0 wrap-anywhere">{title}</span>
         </h2>
         <div
           className="space-y-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-secondary)"
           id="appshot-consent-scope"
         >
+          {reason && <p>{reason}</p>}
           <p>{c.consentScope[prompt.level]}</p>
           <p>{c.consentAsk}</p>
         </div>
@@ -94,16 +109,18 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           </Button>
           {/* The title names the app; a long site or exe name in the label would push Allow once
               onto its own row. The accessible name still says which app is always allowed. */}
-          <Button
-            aria-disabled={!armed || undefined}
-            aria-label={c.alwaysFor(app)}
-            className={ARMING}
-            onClick={allow('always')}
-            size="sm"
-            variant="secondary"
-          >
-            {c.allow}
-          </Button>
+          {always && (
+            <Button
+              aria-disabled={!armed || undefined}
+              aria-label={c.alwaysFor(app)}
+              className={ARMING}
+              onClick={allow('always')}
+              size="sm"
+              variant="secondary"
+            >
+              {c.allow}
+            </Button>
+          )}
           <Button aria-disabled={!armed || undefined} className={ARMING} onClick={allow('once')} size="sm">
             {c.once}
           </Button>

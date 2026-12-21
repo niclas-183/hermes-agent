@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { APPSHOT_ARM_MS, type ConsentDependencies, type ConsentWatch, createAppshotConsent } from './appshot-consent'
-import type { AppshotDecision, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
+import type { AppshotDecision, AppshotPrompt, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
 
 const PROMPT = 'hermes:screenshot:prompt'
 const DECIDE = 'hermes:screenshot:decide'
@@ -11,7 +11,7 @@ const FIT = 'hermes:screenshot:fit'
 const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 }
 const HWND = 0x1234
 const rendererUrl = 'http://127.0.0.1:5173/index.html'
-const question = { app: 'signal.exe', level: 'full' } as const
+const question = { kind: 'sensitive', app: 'signal.exe', level: 'full' } as const
 const target: ScreenshotWindow = {
   windowId: 0x5678,
   width: 1200,
@@ -118,7 +118,11 @@ const fakeScreen = {
   getDisplayMatching: () => ({ workArea: WORK_AREA })
 }
 
-function open({ watch, bounds = target.bounds }: { watch?: ConsentWatch; bounds?: ScreenshotWindow['bounds'] } = {}) {
+function open({
+  watch,
+  bounds = target.bounds,
+  asked = question
+}: { watch?: ConsentWatch; bounds?: ScreenshotWindow['bounds']; asked?: AppshotPrompt } = {}) {
   const ipc = fakeIpc()
   const controller = new AbortController()
 
@@ -130,7 +134,7 @@ function open({ watch, bounds = target.bounds }: { watch?: ConsentWatch; bounds?
   })
 
   let settled: AppshotDecision | undefined
-  const decision = confirm(rendererUrl, 'preload.js', { ...target, bounds }, question, controller.signal)
+  const decision = confirm(rendererUrl, 'preload.js', { ...target, bounds }, asked, controller.signal)
   void decision.then(value => (settled = value))
   const window = FakeWindow.instances.at(-1)!
   const own = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
@@ -215,6 +219,12 @@ describe('appshot consent window', () => {
     expect(tall.window.bounds).toEqual({ x: 1500, y: 776, width: 420, height: 264 })
   })
 
+  it('gives the longer unknown-site card more room, up to its own limit', () => {
+    const prompt = open({ asked: { kind: 'unknown-site', app: 'Google Chrome', level: 'full' } })
+    prompt.fit({ width: 420, height: 9000 })
+    expect(prompt.window.bounds).toEqual({ x: 490, y: 82, width: 420, height: 340 })
+  })
+
   it.each([{ width: 0, height: 100 }, { width: 420, height: Number.NaN }, 'big', null])(
     'cancels on a malformed card size (%s)',
     async size => {
@@ -288,6 +298,21 @@ describe('appshot consent window', () => {
 
     expect(await prompt.settled()).toBe('cancel')
     expectTornDown(prompt)
+  })
+
+  it('takes "always" as cancel when the question never offered it, and still takes "once"', async () => {
+    const asked = { kind: 'unknown-site', app: 'Google Chrome', level: 'full' } as const
+
+    for (const [choice, decision] of [['always', 'cancel'], ['once', 'once']] as const) {
+      const prompt = open({ asked })
+      prompt.fit()
+      prompt.window.focused = true
+      await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+      prompt.send(DECIDE, choice)
+
+      expect(await prompt.settled()).toBe(decision)
+      expectTornDown(prompt)
+    }
   })
 
   const ENDINGS: [string, (prompt: ReturnType<typeof open>) => void][] = [
