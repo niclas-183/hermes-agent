@@ -92,10 +92,31 @@ describe('appshot labels', () => {
     })
     expect(appshotLabel('Notepad', { title: 'notes.txt - Notepad', url: undefined })).toEqual({
       app: 'Notepad',
-      detail: 'notes.txt - Notepad'
+      detail: 'notes.txt'
     })
     expect(appshotLabel('Notepad', { title: undefined, url: undefined })).toEqual({ app: 'Notepad', detail: undefined })
     expect(appshotLabel('Notepad')).toEqual({ app: 'Notepad', detail: undefined })
+  })
+
+  it.each([
+    ['Modrinth App', 'Modrinth App', undefined],
+    ['Modrinth App', ' modrinth app ', undefined],
+    ['Notepad', ' - Notepad', undefined],
+    ['Notepad', 'Notes - Notepad', 'Notes'],
+    ['notepad', 'Notes  -  NOTEPAD', 'Notes'],
+    ['Modrinth App', 'Fabric – Modrinth App', 'Fabric'],
+    ['Notepad', 'Notepad — draft.txt', 'draft.txt'],
+    ['Mail', 'Inbox | Mail', 'Inbox'],
+    ['Notepad++', 'todo.md - Notepad++', 'todo.md'],
+    ['Notepad', 'Notepad++', 'Notepad++'],
+    ['Notes', 'Notesbook', 'Notesbook'],
+    ['Code', 'Codebase - Visual Studio Code', 'Codebase - Visual Studio Code'],
+    ['Notepad', 'My Notepad notes', 'My Notepad notes'],
+    ['Notepad', 'Notepad - Notepad', undefined],
+    ['Notepad', 'todo.md - Notepad++', 'todo.md - Notepad++'],
+    ['Notepad', 'my-notepad', 'my-notepad']
+  ])('for %s, shows the window title "%s" as %s', (app, title, detail) => {
+    expect(appshotLabel(app, { title })).toEqual({ app, detail })
   })
 
   it('takes a host from what the address bar shows, even when it is not a parseable URL', () => {

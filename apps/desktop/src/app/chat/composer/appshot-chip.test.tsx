@@ -195,7 +195,9 @@ describe('composer appshot chip', () => {
     expect(swapped).toMatchObject({ path: NEW_PATH, refText: `@file:${NEW_PATH}` })
     expect(swapped.appshot).toMatchObject({ removed: ['url'] })
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text and window title')
-    expect(chip().textContent).toContain('Helium · YouTube - Helium')
+    // The label drops the app the title repeats; the detail's row, like the file, keeps the title whole.
+    expect(within(chip()).getByText('Helium · YouTube')).toBeDefined()
+    expect(within(dialog).getByText('Window title').closest('li')!.textContent).toBe('Window title · YouTube - Helium')
   })
 
   it('leads its detail with the app by name on one line, its exe only in that row’s tooltip, and removes it from the file alone', async () => {

@@ -159,9 +159,22 @@ export function appshotUrlHost(url: string): string | undefined {
   return host.replace(/^www\./i, '') || undefined
 }
 
-/** The chip's two label halves: the app, then the URL's host, else the window title. */
+/**
+ * What a window title says beyond the app's name: windows title themselves "notes.txt - Notepad", or
+ * just "Notepad". Only a name set off by a spaced separator goes, at each end: "Notepad++" is no "Notepad".
+ */
+function titleBeyondApp(title: string, app: string): string | undefined {
+  const name = app.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const mark = '[-–—|·•]'
+  const suffix = new RegExp(`(?:^|\\s+)${mark}\\s+${name}$`, 'iu')
+  const prefix = new RegExp(`^${name}(?:\\s+${mark}(?:\\s+|$)|$)`, 'iu')
+
+  return title.trim().replace(suffix, '').replace(prefix, '') || undefined
+}
+
+/** The chip's two label halves: the app, then the URL's host, else what the window title adds to the app. */
 export function appshotLabel(app: string, parts?: Partial<Pick<AppshotIncludedParts, 'title' | 'url'>>) {
-  return { app, detail: (parts?.url && appshotUrlHost(parts.url)) || parts?.title || undefined }
+  return { app, detail: (parts?.url && appshotUrlHost(parts.url)) || titleBeyondApp(parts?.title ?? '', app) }
 }
 
 /** An app name for a sent appshot whose text was not read yet: its file-name slug, words capitalised. */
