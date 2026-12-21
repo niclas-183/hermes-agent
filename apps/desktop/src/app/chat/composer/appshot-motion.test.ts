@@ -117,9 +117,14 @@ describe('appshot landing in the composer', () => {
     vi.advanceTimersByTime(1)
     expect(entry()).toBeUndefined()
     expect(animations.map(animation => animation.target)).toEqual([chip, cover, label])
+    // The chip is whole within the copy's 60 ms land fade (no dip, no pop), the thumbnail settles
+    // over 150 ms, and the label follows.
     expect(animations[0]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }])
-    expect(animations[1]!.keyframes).toEqual([{ transform: 'scale(0.92)' }, { transform: 'scale(1)' }])
-    expect(animations[2]!.options).toMatchObject({ delay: 120, fill: 'backwards' })
+    expect(animations[0]!.options).toMatchObject({ duration: 60 })
+    expect(animations[1]!.keyframes).toEqual([{ transform: 'scale(0.94)' }, { transform: 'scale(1)' }])
+    expect(animations[1]!.options).toMatchObject({ duration: 150 })
+    expect(animations[2]!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    expect(animations[2]!.options).toMatchObject({ delay: 60, duration: 150, fill: 'backwards' })
     // No node added, no style left on the chip.
     expect(snapshot()).toBe(before)
   })

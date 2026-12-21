@@ -227,28 +227,43 @@ describe('appshot overlay landing', () => {
     return { ...env, t0: Date.now() }
   }
 
-  it('flies at t0 + 130 ms when the slot arrives early, and says when it lands', async () => {
+  it('flies after the white hold (t0 + 160 ms) when the slot arrives early, and says when it lands', async () => {
     const env = flashing()
     env.overlay.outcome('a', 'front')
     vi.advanceTimersByTime(40)
 
-    expect(env.overlay.land('a', OWNER, SLOT)).toEqual({ landsInMs: 130 + 140 - 40 })
-    expect(await env.plans('fly')).toEqual([[{ start: env.t0, at: env.t0 + 130, slot: { x: 1040, y: 700, width: 52, height: 32 } }]])
-    // Closed ~60 ms after landing, never later than the cap.
-    await vi.advanceTimersByTimeAsync(130 + 140 + 60 - 40 - 1)
+    expect(env.overlay.land('a', OWNER, SLOT)).toEqual({ landsInMs: 160 + 260 - 40 })
+    expect(await env.plans('fly')).toEqual([[{ start: env.t0, at: env.t0 + 160, slot: { x: 1040, y: 700, width: 52, height: 32 } }]])
+    // Closed once the copy's 60 ms land fade is over (plus 20 ms), never later than the cap.
+    await vi.advanceTimersByTimeAsync(160 + 260 + 60 + 20 - 40 - 1)
     expect(env.alive()).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(env.alive()).toEqual([])
   })
 
-  it('flies on arrival when the slot comes after the ramp, through the window zoom', async () => {
+  it('flies on arrival when the slot comes after the flash, through the window zoom', async () => {
     const env = flashing()
     env.setZoom(1.25)
     env.overlay.outcome('a', 'front')
     await vi.advanceTimersByTimeAsync(200)
 
-    expect(env.overlay.land('a', OWNER, SLOT)).toEqual({ landsInMs: 140 })
+    expect(env.overlay.land('a', OWNER, SLOT)).toEqual({ landsInMs: 260 })
     expect(await env.plans('fly')).toEqual([[{ start: env.t0, at: env.t0 + 200, slot: { x: 1050, y: 850, width: 65, height: 40 } }]])
+  })
+
+  it('still lands and closes inside the cap when the slot comes at the last moment before the deadline', async () => {
+    const env = flashing()
+    env.overlay.outcome('a', 'front')
+    await vi.advanceTimersByTimeAsync(399)
+
+    expect(env.overlay.land('a', OWNER, SLOT)).toEqual({ landsInMs: 260 })
+    // Flight, land fade and close: gone by the landing's own timer, well before the cap's.
+    await vi.advanceTimersByTimeAsync(260 + 60 + 20 - 1)
+    expect(env.alive()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(env.alive()).toEqual([])
+    expect(Date.now() - env.t0).toBeLessThan(APPSHOT_OVERLAY_CAP_MS)
+    expect(await env.plans('fade')).toEqual([[]])
   })
 
   it('accepts one landing, from its owner, after a front outcome only', () => {
@@ -269,9 +284,12 @@ describe('appshot overlay landing', () => {
     env.overlay.outcome('a', 'background')
 
     expect(env.overlay.land('a', OWNER, SLOT)).toBeNull()
-    expect(await env.plans('fade')).toEqual([[{ start: env.t0, at: env.t0 + 130 }]])
+    // After the white hold.
+    expect(await env.plans('fade')).toEqual([[{ start: env.t0, at: env.t0 + 160 }]])
     expect(await env.plans('fly')).toEqual([[]])
-    await vi.advanceTimersByTimeAsync(130 + 150 + 20)
+    await vi.advanceTimersByTimeAsync(160 + 150 + 20 - 1)
+    expect(env.alive()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(env.alive()).toEqual([])
   })
 

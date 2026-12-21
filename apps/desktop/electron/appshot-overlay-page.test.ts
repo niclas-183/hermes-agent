@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { APPSHOT_OVERLAY_HTML, APPSHOT_OVERLAY_TIMING, APPSHOT_OVERLAY_URL, type AppshotOverlayPage } from './appshot-overlay-page'
+import { APPSHOT_OVERLAY_HTML, APPSHOT_OVERLAY_URL, type AppshotOverlayPage } from './appshot-overlay-page'
 
 interface Played {
   target: Element
@@ -67,21 +67,22 @@ describe('the appshot overlay page', () => {
     )
   })
 
-  it('flashes a veil on the source rect from translucent grey to almost white, on the shared clock', () => {
+  it('flashes a veil on the source rect from a visible grey to opaque white, held, on the shared clock', () => {
     const page = loadPage()
     page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
 
     const copy = document.getElementById('copy')!
     expect(copy.style).toMatchObject({ left: '100px', top: '80px', width: '800px', height: '600px', visibility: 'visible' })
     expect(document.querySelector('img')!.getAttribute('src')).toBe('data:image/jpeg;base64,AA==')
+    // A dim grey that darkens even a white page, then opaque white, held (fill) until the flight or the fade.
     expect(played).toEqual([
       {
         target: document.getElementById('veil'),
         keyframes: [
-          { opacity: 0.35, filter: 'brightness(0.63)' },
-          { opacity: 0.92, filter: 'brightness(1)' }
+          { opacity: 0.25, filter: 'brightness(0.6)' },
+          { opacity: 1, filter: 'brightness(1)' }
         ],
-        options: expect.objectContaining({ duration: 130, easing: 'ease-in', fill: 'forwards' }),
+        options: expect.objectContaining({ duration: 110, fill: 'forwards' }),
         startTime: START - performance.timeOrigin
       }
     ])
@@ -91,7 +92,7 @@ describe('the appshot overlay page', () => {
     const page = loadPage()
     page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
     played = []
-    page.fly({ start: START, at: START + 150, slot: SLOT })
+    page.fly({ start: START, at: START + 160, slot: SLOT })
 
     const copy = document.getElementById('copy')!
     const [box, picture, veil, landing] = played
@@ -102,7 +103,8 @@ describe('the appshot overlay page', () => {
       copy
     ])
     expect(played.every(animation => animation.startTime === START - performance.timeOrigin)).toBe(true)
-    expect(box!.options).toMatchObject({ delay: 150, duration: APPSHOT_OVERLAY_TIMING.flightMs })
+    expect(box!.options).toMatchObject({ delay: 160, duration: 260, easing: 'linear' })
+    expect(box!.keyframes.length).toBeGreaterThanOrEqual(24)
 
     // Where the copy's box is at each keyframe, in display coordinates.
     const rects = box!.keyframes.map(frame => {
@@ -140,31 +142,71 @@ describe('the appshot overlay page', () => {
       expect(py).toBeGreaterThanOrEqual(1)
     }
 
-    expect(picture!.keyframes[0]!.opacity).toBeCloseTo(0.7)
-    expect(picture!.keyframes.at(-1)!.opacity).toBeCloseTo(1)
+    // Opaque under the veil from the start: the veil's fade reveals it, never a swap from white.
+    expect(picture!.keyframes.every(frame => frame.opacity === 1)).toBe(true)
     // The corners round to 6 px on screen as it lands.
     const { sx, sy } = parseBox(box!.keyframes.at(-1)!.transform as string)
     const [rx, ry] = /(.+)px \/ (.+)px/.exec(box!.keyframes.at(-1)!.borderRadius as string)!.slice(1).map(Number)
     close(rx! * sx, 6)
     close(ry! * sy, 6)
 
-    expect(veil!.keyframes).toEqual([{ opacity: 0.92 }, { opacity: 0 }])
-    expect(veil!.options).toMatchObject({ delay: 150, duration: APPSHOT_OVERLAY_TIMING.flightMs * 0.6 })
+    // The white card turns into the picture over the first 55% of the flight, slowly at first.
+    expect(veil!.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }])
+    expect(veil!.options).toMatchObject({ delay: 160, easing: 'ease-in-out' })
+    expect(veil!.options.duration).toBeCloseTo(260 * 0.55)
     expect(landing!.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }])
-    expect(landing!.options).toMatchObject({ delay: 150 + 140, duration: 40 })
+    expect(landing!.options).toMatchObject({ delay: 160 + 260, duration: 60 })
+  })
+
+  it('zooms the copy out continuously, large early and decelerating into the slot (Recording 3)', () => {
+    const source = { x: 60, y: 110, width: 720, height: 450 }
+    const slot = { x: 950, y: 712, width: 52, height: 32 }
+    const page = loadPage()
+    page.flash({ start: START, source, image: 'data:image/jpeg;base64,AA==' })
+    played = []
+    page.fly({ start: START, at: START + 160, slot })
+
+    const box = played[0]!
+    const flightMs = box.options.duration as number
+    const scales = box.keyframes.map(frame => ({ offset: frame.offset as number, sx: parseBox(frame.transform as string).sx! }))
+
+    // The copy's width as a share of the source's, `ms` into the flight, as the linear keyframes play it.
+    const widthAt = (ms: number) => {
+      const offset = ms / flightMs
+      const next = scales.findIndex(frame => frame.offset >= offset)
+      const [a, b] = [scales[Math.max(0, next - 1)]!, scales[next]!]
+
+      return b.offset === a.offset ? b.sx : a.sx + ((b.sx - a.sx) * (offset - a.offset)) / (b.offset - a.offset)
+    }
+
+    // Share of the whole zoom (in log space) done by `ms`.
+    const zoomed = (ms: number) => Math.log(widthAt(ms)) / Math.log(slot.width / source.width)
+
+    expect(widthAt(17)).toBeGreaterThanOrEqual(0.85)
+    expect(widthAt(40)).toBeGreaterThanOrEqual(0.54)
+    expect(widthAt(40)).toBeLessThanOrEqual(0.66)
+    expect(widthAt(130)).toBeGreaterThanOrEqual(0.2)
+    expect(widthAt(130)).toBeLessThanOrEqual(0.3)
+    expect(widthAt(flightMs)).toBeCloseTo(slot.width / source.width, 6)
+    // The last fifth of the time covers under a tenth of the zoom.
+    expect(1 - zoomed(flightMs * 0.8)).toBeLessThan(0.1)
+
+    for (let ms = 1; ms <= flightMs; ms += 1) {
+      expect(widthAt(ms)).toBeLessThanOrEqual(widthAt(ms - 1))
+    }
   })
 
   it('fades the veil off the source rect when there is no flight', () => {
     const page = loadPage()
     page.flash({ start: START, source: SOURCE, image: 'data:image/jpeg;base64,AA==' })
     played = []
-    page.fade({ start: START, at: START + 130 })
+    page.fade({ start: START, at: START + 160 })
 
     expect(played).toEqual([
       expect.objectContaining({
         target: document.getElementById('veil'),
-        keyframes: [{ opacity: 0.92 }, { opacity: 0 }],
-        options: expect.objectContaining({ delay: 130, duration: 150 })
+        keyframes: [{ opacity: 1 }, { opacity: 0 }],
+        options: expect.objectContaining({ delay: 160, duration: 150 })
       })
     ])
   })

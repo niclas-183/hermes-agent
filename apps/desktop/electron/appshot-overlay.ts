@@ -2,7 +2,8 @@
  * The appshot capture motion on the desktop (Windows): after the image grab and the text read,
  * a click-through, never-activated overlay window per covered display flashes the source window's
  * real screen rect, then, when Hermes came to the front, flies the captured picture into the real
- * screen rect of the composer's attachment slot ("Recording 2" in the appshot animation spec).
+ * screen rect of the composer's attachment slot ("Recording 3 (side-by-side)" in the appshot animation
+ * spec).
  *
  * Cosmetic only: nothing here blocks or delays the attachment, the raise or the notice. Every
  * overlay is gone at most CAP_MS after it was shown, and at once on abort, a display change, the
@@ -20,9 +21,10 @@ import {
 import { APPSHOT_OVERLAY_URL, type AppshotOverlayPage, APPSHOT_OVERLAY_TIMING as TIMING } from './appshot-overlay-page'
 import type { AppshotLanding, AppshotPresentation } from './command-screenshot-types'
 
-/** No `land` by then: no flight, the veil fades. */
+/** No `land` by then: no flight, the veil fades. The latest flight still closes inside CAP_MS (~740 ms). */
 const LAND_DEADLINE_MS = 400
-const CLOSE_AFTER_LANDING_MS = 60
+/** The copy's land fade, plus a frame or so. */
+const CLOSE_AFTER_LANDING_MS = TIMING.landFadeMs + 20
 const CLOSE_AFTER_FADE_MS = 20
 /** Every overlay is destroyed this long after it was shown, whatever happens. */
 export const APPSHOT_OVERLAY_CAP_MS = 1000
@@ -211,7 +213,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
 
     current.phase = 'fade'
     const now = deps.now()
-    const at = Math.max(now, current.t0 + TIMING.flashMs)
+    const at = Math.max(now, current.t0 + TIMING.flashEndMs)
     send(current, 'fade', () => ({ start: current.t0, at }))
     after(current, at - now + TIMING.fadeMs + CLOSE_AFTER_FADE_MS, () => end(current))
   }
@@ -309,7 +311,7 @@ export function createAppshotOverlay(deps: AppshotOverlayDeps): AppshotOverlay {
 
         current.phase = 'fly'
         const now = deps.now()
-        const at = Math.max(now, current.t0 + TIMING.flashMs)
+        const at = Math.max(now, current.t0 + TIMING.flashEndMs)
         const lands = at + TIMING.flightMs
         send(current, 'fly', layer => ({ start: current.t0, at, slot: toDisplayLocal(slot, layer.origin) }))
         after(current, lands - now + CLOSE_AFTER_LANDING_MS, () => end(current))

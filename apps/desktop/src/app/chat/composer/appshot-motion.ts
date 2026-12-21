@@ -3,19 +3,22 @@ import { isAppshotId } from '@/lib/appshot'
 import { $appshotEntries, setAppshotEntry, setAppshotReading } from './appshot-presence'
 
 /*
- * The chip's half of the capture motion (appshot animation spec, "Recording 2"). On Windows, main's
- * overlay flashes the source window and flies the picture across the desktop onto this chip's
- * thumbnail. Whether the chip shows is state (appshot-presence.ts), set before its image attaches:
- * a chip the copy may land on is `held` from its first render (invisible, its layout kept so its
- * thumbnail can be measured) until the copy lands; then it settles: the thumbnail scales up slightly
- * as the chip shows, and the label fades in, ~270ms in all. Every other outcome, and the safety cap,
- * fades it in. A chip no copy lands on fades in as it first renders. Cosmetic only: it never holds
- * the draft, and leaves no node or style behind.
+ * The chip's half of the capture motion (appshot animation spec, "Recording 3 (side-by-side)"). On
+ * Windows, main's overlay flashes the source window and flies the picture across the desktop onto
+ * this chip's thumbnail. Whether the chip shows is state (appshot-presence.ts), set before its image
+ * attaches: a chip the copy may land on is `held` from its first render (invisible, its layout kept so
+ * its thumbnail can be measured) until the copy lands; then it settles: the chip shows within the
+ * copy's 60ms land fade (so the thumbnail is whole as the copy goes: no dip, no pop), its thumbnail
+ * scales up slightly over 150ms, and the label fades in from 60ms, ~210ms in all. Every other
+ * outcome, and the safety cap, fades it in. A chip no copy lands on fades in as it first renders.
+ * Cosmetic only: it never holds the draft, and leaves no node or style behind.
  */
 
 // How long to wait for the chip's thumbnail to lay out with its decoded image.
 const FIND_MS = 400
-const SETTLE_MS = 120
+// The overlay copy's land fade (electron/appshot-overlay-page.ts `landFadeMs`): the chip shows under it.
+const SHOW_MS = 60
+const SETTLE_MS = 150
 const LABEL_MS = 150
 const FADE_MS = 170
 // What the window text changes in place once it arrives: the label and the "+".
@@ -120,9 +123,9 @@ export function settleAppshot(id: string, landsInMs: number) {
       const cover = root?.querySelector('[data-slot="appshot-thumb"]')
       // The redesign's one easing (a quick settle), when its tokens are on the page.
       const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
-      play(root, FADE, { duration: SETTLE_MS, easing: ease })
-      play(cover, [{ transform: 'scale(0.92)' }, { transform: 'scale(1)' }], { duration: SETTLE_MS, easing: ease })
-      play(cover?.nextElementSibling, FADE, { delay: SETTLE_MS, duration: LABEL_MS, easing: 'ease-out', fill: 'backwards' })
+      play(root, FADE, { duration: SHOW_MS, easing: ease })
+      play(cover, [{ transform: 'scale(0.94)' }, { transform: 'scale(1)' }], { duration: SETTLE_MS, easing: ease })
+      play(cover?.nextElementSibling, FADE, { delay: SHOW_MS, duration: LABEL_MS, easing: 'ease-out', fill: 'backwards' })
     },
     Math.max(0, landsInMs)
   )
