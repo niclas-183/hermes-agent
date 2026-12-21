@@ -5,11 +5,17 @@ import { app, BrowserWindow, desktopCapturer, ipcMain, nativeImage, screen, shel
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
-import { type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
-import { approveAppshot, changeOptions, readOptions, savedOptions, verifyForeground } from './appshot-policy'
+import { type AppshotGrabsDeps, createAppshotGrabs, type GrabResult } from './appshot-grab'
+import { APPSHOT_OVERLAY_CAP_MS, type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
+import { approveAppshot, changeOptions, grabPolicy, readOptions, savedOptions, verifyForeground } from './appshot-policy'
 import { raiseForAppshot } from './appshot-raise'
+import { createAppshotTiming } from './appshot-timing'
 import { createScreenshotCapture } from './command-screenshot-capture'
-import { CommandScreenshotMonitor, resolveCommandScreenshotMonitorPath } from './command-screenshot-monitor'
+import {
+  type CommandScreenshotCapture,
+  CommandScreenshotMonitor,
+  resolveCommandScreenshotMonitorPath
+} from './command-screenshot-monitor'
 import {
   extractWindowText,
   isWindowNameDenied,
@@ -20,7 +26,14 @@ import {
   type WindowTextResult,
   windowTextSkipLog
 } from './command-screenshot-text'
-import type { AppshotOptions, ScreenshotChord, ScreenshotStatus, ScreenshotTextResult, ScreenshotWindow } from './command-screenshot-types'
+import type {
+  AppshotOptions,
+  AppshotPresentation,
+  ScreenshotChord,
+  ScreenshotStatus,
+  ScreenshotTextResult,
+  ScreenshotWindow
+} from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
 // Shared with the Quick Entry window picker.
 import { captureSelectedWindow } from './quick-entry-capture-win32'
@@ -68,6 +81,31 @@ function electronOverlayDeps(log: (line: string) => void): AppshotOverlayDeps {
   }
 }
 
+/** An early grab's pixel size through Electron's decoder; null when it does not decode. */
+function decodePng(png: Uint8Array) {
+  const image = nativeImage.createFromBuffer(Buffer.from(png))
+
+  return image.isEmpty() ? null : image.getSize()
+}
+
+/** The chord as main saw it: when (a raise is honoured only right after it), its window rect and app. */
+interface ChordSeen {
+  id: string
+  at: number
+  bounds: unknown
+  app?: string
+  /** The overlay is already pre-warmed for it (the early grab's path). */
+  warm?: boolean
+}
+
+/** A presentation main started when the image was ready; the renderer's `present` collects it once. */
+interface Presentation {
+  id: string
+  owner: number
+  outcome: Promise<AppshotPresentation>
+  collected: boolean
+}
+
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({
   rendererUrl,
@@ -76,7 +114,10 @@ export function installCommandScreenshot({
   verify = verifyForeground,
   log,
   platform = process.platform,
-  overlay: overlayDeps
+  overlay: overlayDeps,
+  decodeImage = decodePng,
+  // Temporary A/B switch for measuring on Windows: remove before upstreaming.
+  flashAfterText = process.env.HERMES_APPSHOT_FLASH_AFTER_TEXT === '1'
 }: {
   rendererUrl: string
   preload?: string
@@ -89,6 +130,13 @@ export function installCommandScreenshot({
   platform?: NodeJS.Platform
   /** The Windows capture overlay's window, screen and image seams; defaults to Electron's. */
   overlay?: AppshotOverlayDeps
+  /** Windows: an early grab's pixel size, null when it does not decode; defaults to Electron's nativeImage. */
+  decodeImage?: AppshotGrabsDeps['decode']
+  /**
+   * Windows: the flash and the raise wait for the text read, the order before the early flash
+   * (`HERMES_APPSHOT_FLASH_AFTER_TEXT=1`). A temporary A/B switch, to be removed before upstreaming.
+   */
+  flashAfterText?: boolean
 }): () => void {
   const mac = platform === 'darwin'
   const windows = platform === 'win32'
@@ -99,7 +147,11 @@ export function installCommandScreenshot({
 
   const configPath = path.join(app.getPath('userData'), 'screenshot.json')
   const expectedUrl = new URL(rendererUrl)
-  const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath() })
+  const grabDir = path.join(app.getPath('temp'), 'hermes-appshot')
+  // Windows: the resident helper grabs a window its gate allows at once, into this directory.
+  const grabs = windows ? createAppshotGrabs({ dir: grabDir, decode: decodeImage }) : undefined
+  const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath(), ...(grabs ? { grabDir } : {}) })
+  monitor.onGrab(grab => void grabs?.arrive(grab))
   // Windows watches an unfocused prompt through the resident helper; the macOS helper never gets a line.
   const ask =
     confirm ??
@@ -123,16 +175,20 @@ export function installCommandScreenshot({
   let chord: ScreenshotChord = 'alt'
   let options = readOptions()
   let lifetime = new AbortController()
-  // The captured PNG stays with the presentation (Windows only) for the overlay's copy, and leaves with it.
-  let presentation:
-    | { id: string; owner: number; ready: Promise<void>; chordAt: number | undefined; png: Uint8Array }
-    | undefined
-  // When the latest gesture's chord reached main (a raise is honoured only right after it), its window rect and app.
-  let chordSeen: { id: string; at: number; bounds: unknown; app?: string } | undefined
+  // Windows only: the flash and the raise main started for the latest image.
+  let presentation: Presentation | undefined
+  // The latest gesture's chord as main saw it.
+  let chordSeen: ChordSeen | undefined
   const overlay = windows ? createAppshotOverlay(overlayDeps ?? electronOverlayDeps(log)) : undefined
+  // Windows: one numbers-only desktop.log line per appshot with its phase times.
+  const timing = windows ? createAppshotTiming({ log, ttlMs: TEXT_JOB_TTL_MS }) : undefined
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
   let generation = 0
+  // The early-grab policy the helper was last sent; a capture line from another one is stale.
+  let policyGeneration = 1
+  // A request on the early grab's path, by requestId: its grab, which `prepare` takes instead of asking.
+  const earlyGrabs = new Map<string, Promise<GrabResult>>()
   // Window text runs beside the image capture, keyed by its requestId; nothing on the image path awaits it.
   const textJobs = new Map<string, { owner: number; promise: Promise<WindowTextResult> }>()
   let textGeneration = 0
@@ -159,6 +215,21 @@ export function installCommandScreenshot({
     overlay?.cancel()
     capture.clear()
     clearTextJobs()
+    earlyGrabs.clear()
+    grabs?.clear()
+    timing?.clear()
+  }
+
+  // The helper's early-grab gate learns every chord and options change; until a policy arrives it never grabs early.
+  const sendPolicy = () => {
+    if (windows) {
+      monitor.policy(policyGeneration, { ...grabPolicy(options), chord, hermesPid: process.pid })
+    }
+  }
+
+  const changePolicy = () => {
+    policyGeneration += 1
+    sendPolicy()
   }
 
   function checkTarget(target: ScreenshotWindow) {
@@ -170,11 +241,67 @@ export function installCommandScreenshot({
     return readSiteUrl({ target, helperPath: textHelperPath })
   }
 
+  /**
+   * The chord's capture line reached main with a request for it (Windows). When the helper's gate
+   * allowed it under the current policy, the helper is grabbing the window already: the text read
+   * starts now, the overlay warms up hidden, and `prepare` takes the grab instead of asking.
+   */
+  const beginAppshot = (requestId: string, window: CommandScreenshotCapture, recipient: BrowserWindow) => {
+    timing?.begin(requestId, window)
+    earlyGrabs.clear()
+
+    if (window.gate !== 'allowed' || window.seq === undefined || !grabs) {
+      return
+    }
+
+    if (window.gen !== policyGeneration) {
+      // Its grab line only deletes its file; main's own path decides under the current policy.
+      log('[screenshot] appshot grab: stale')
+
+      return
+    }
+
+    const owner = recipient.webContents.id
+    timing?.mark(requestId, 'policy')
+    earlyGrabs.set(requestId, grabs.expect(window.seq))
+
+    if (options.level !== 'image') {
+      startTextJob(requestId, owner, window, options.level)
+    }
+
+    if (chordSeen?.id === requestId) {
+      chordSeen.warm = true
+    }
+
+    // Hidden until the image is ready: creating a window never covers the one whose text is being read.
+    overlay?.prewarm(requestId, owner, window.bounds, recipient)
+    setTimeout(() => {
+      earlyGrabs.delete(requestId)
+      overlay?.cancel(requestId)
+    }, TEXT_JOB_TTL_MS).unref?.()
+  }
+
+  // The early grab: its PNG, or the fallback capture with today's target check (allowed already, so no prompt).
+  async function takeEarly(early: Promise<GrabResult>, owner: number) {
+    const { signal } = lifetime
+    const grab = await early
+    if (signal.aborted || !recipients.has(owner) || 'cancelled' in grab) {return { ok: false, reason: 'cancelled' } as const}
+    if ('png' in grab) {return grab.png}
+    log(`[screenshot] appshot grab: ${grab.code}`)
+    return 'ready' as const
+  }
+
   async function prepare(target: ScreenshotWindow, owner: number, request: string) {
+    const early = earlyGrabs.get(request)
+    if (early) {
+      earlyGrabs.delete(request)
+      return takeEarly(early, owner)
+    }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
     const { decision, entry } = await approveAppshot(target, options, app => ask(rendererUrl, preload,
       target, { app, level: options.level }, signal), checkTarget, probeSite)
+    timing?.mark(request, 'policy')
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
     if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}
     if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? '' } as const}
@@ -182,6 +309,7 @@ export function installCommandScreenshot({
       const next = changeOptions(options, { allow: entry })
       save({ enabled, chord, ...next })
       options = next
+      changePolicy()
       publish()
     }
     if (options.level !== 'image') {startTextJob(request, owner, target, options.level)}
@@ -200,6 +328,7 @@ export function installCommandScreenshot({
 
     const promise = extractWindowText({ windowId: target.windowId, helperPath: textHelperPath, target, level })
     textJobs.set(requestId, { owner, promise })
+    timing?.text(requestId, promise)
     // Text nobody fetches leaves main's memory on its own; requestIds are never reused.
     setTimeout(() => textJobs.delete(requestId), TEXT_JOB_TTL_MS).unref?.()
     void promise.then(result => {
@@ -253,6 +382,8 @@ export function installCommandScreenshot({
 
   const start = (requestPermission = false) => {
     const current = ++generation
+    // Before the helper may write into it: the grab directory exists and holds nothing old.
+    grabs?.start()
     monitor.start(
       window => {
         if (disposed || !enabled || current !== generation) {
@@ -263,6 +394,11 @@ export function installCommandScreenshot({
         // reports both chords and the setting picks one without a restart. A
         // Windows capture without a pid cannot prove it is not Hermes's own.
         if (window.pid === process.pid || window.ownerPid === process.pid || (windows && (window.pid === undefined || window.chord !== chord))) {
+          return
+        }
+
+        // The helper's gate says the same under its policy (not the set chord, or Hermes's own window): never asked about.
+        if (windows && window.gate === 'skip') {
           return
         }
 
@@ -281,6 +417,11 @@ export function installCommandScreenshot({
           presentation = undefined
           overlay?.cancel()
           chordSeen = { id: requestId, at: Date.now(), bounds: window.bounds, app: window.app }
+
+          if (windows) {
+            beginAppshot(requestId, window, recipient)
+          }
+
           const { destination, after } = options
           recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
         }
@@ -298,6 +439,12 @@ export function installCommandScreenshot({
             : result.type === 'stopped'
               ? 'disabled'
               : result.type
+
+        // Every start, restarts included: a new helper has no policy.
+        if (result.type === 'ready') {
+          sendPolicy()
+        }
+
         publish()
       },
       requestPermission
@@ -397,10 +544,11 @@ export function installCommandScreenshot({
       throw new Error('Screenshot chord must be alt or ctrl')
     }
 
-    // The helper reports both chords; main filters, so no restart is needed.
+    // The helper reports both chords; main filters, so no restart is needed. Its gate learns the chord.
     save({ enabled, chord: value, ...options })
     clearCaptures()
     chord = value
+    changePolicy()
     publish()
 
     return status()
@@ -414,31 +562,96 @@ export function installCommandScreenshot({
     save({ enabled, chord, ...next })
     clearCaptures()
     options = next
+    changePolicy()
 
     publish()
 
     return status()
   })
-  handle('capture', async (event, requestId) => {
+
+  /**
+   * The image is ready and allowed, whichever path made it: main starts the flash and the raise now,
+   * without waiting for the renderer's `present` or for the text read. With `flashAfterText` it waits
+   * for the text first, the order before. The flash and the raise start together, at t = 0: Recording
+   * 2 shows the target raised in the flash's first frame, and the 130 ms ramp is the time the raise
+   * needs to report whether Hermes came forward and the composer needs to lay out.
+   */
+  const startPresentation = (
+    id: string,
+    owner: number,
+    win: BrowserWindow,
+    png: Uint8Array,
+    motion: boolean,
+    seen: ChordSeen | undefined,
+    text: Promise<unknown> | undefined
+  ) => {
+    const { signal } = lifetime
+    // Hidden until played: creating a window never covers the one whose text is being read.
+    if (seen && !seen.warm) {overlay?.prewarm(id, owner, seen.bounds, win)}
+
+    const run = async (entry: Presentation): Promise<AppshotPresentation> => {
+      if (flashAfterText) {await text}
+      if (signal.aborted || presentation !== entry || win.isDestroyed() || !recipients.has(owner)) {
+        overlay?.cancel(id)
+        timing?.flightDone(id)
+        return false
+      }
+      const played = motion && Boolean(overlay?.play(id, owner, png))
+      if (played) {
+        timing?.mark(id, 'overlay')
+        timing?.flightBy(id, APPSHOT_OVERLAY_CAP_MS)
+      } else {
+        overlay?.cancel(id)
+        timing?.flightDone(id)
+      }
+      // Only Windows ever has a presentation. HWNDs carry 32 significant bits.
+      const presented = await raiseForAppshot({
+        win,
+        after: options.after,
+        chordAt: seen?.at,
+        now: Date.now(),
+        handle: win.getNativeWindowHandle().readUInt32LE(0),
+        pid: process.pid,
+        nativeRaise: (hwnd, pid) => monitor.raise(hwnd, pid),
+        log: line => log(`[screenshot] ${line}`)
+      })
+      overlay?.outcome(id, presented)
+      if (presented !== 'front') {timing?.flightDone(id)}
+      return presented
+    }
+
+    const entry: Presentation = { id, owner, outcome: Promise.resolve(false), collected: false }
+    presentation = entry
+    // Nobody may ever collect it: a failure is no presentation, never an unhandled rejection.
+    entry.outcome = run(entry).catch(() => {
+      overlay?.cancel(id)
+      return false as const
+    })
+    setTimeout(() => {
+      if (presentation === entry) {presentation = undefined}
+      overlay?.cancel(id)
+    }, TEXT_JOB_TTL_MS).unref?.()
+  }
+
+  handle('capture', async (event, requestId, motion) => {
     const owner = event.sender.id
     let result = await capture.take(owner, requestId, lifetime.signal)
     if (windows && typeof requestId === 'string') {
       const job = textJobs.get(requestId)
-      if (result.ok) {
+      const win = trustedWindow(event)
+      if (result.ok && win) {
         const seen = chordSeen?.id === requestId ? chordSeen : undefined
         const app = chipAppName(seen?.app)
         // The chip names the app and says the text is coming from its first frame, before the read is done.
         result = { ...result, ...(app ? { app } : {}), ...(job ? { text: true as const } : {}) }
-        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve(), chordAt: seen?.at, png: result.png }
-        // Hidden until `present`: creating a window never covers the one whose text is being read.
-        const host = trustedWindow(event)
-        if (host && seen) {overlay?.prewarm(requestId, owner, seen.bounds, host)}
-        setTimeout(() => {
-          if (presentation?.id === requestId) {presentation = undefined}
-          overlay?.cancel(requestId)
-        }, TEXT_JOB_TTL_MS).unref?.()
+        timing?.mark(requestId, 'image')
+        startPresentation(requestId, owner, win, result.png, motion === true, seen, job?.promise)
       }
-      else if (job?.owner === owner && result.reason !== 'expired') {textJobs.delete(requestId)}
+      else if (!result.ok && result.reason !== 'expired') {
+        if (job?.owner === owner) {textJobs.delete(requestId)}
+        // No image, so no flight: the line waits only for a read already running.
+        timing?.flightDone(requestId)
+      }
     }
 
     if (result.ok === false && result.reason === 'screen-permission') {
@@ -447,37 +660,21 @@ export function installCommandScreenshot({
 
     return result
   })
-  handle('present', async (event, id, motion) => {
+  // Collects the presentation main started: once, by the gesture's own window.
+  handle('present', (event, id) => {
     const pending = presentation
-    if (!pending || pending.id !== id || pending.owner !== event.sender.id) {return false}
-    // Nothing is shown and nothing raised before the text read is done: Chromium exposes text only while visible.
-    await pending.ready
-    const win = trustedWindow(event)
-    if (!win || pending !== presentation || !recipients.has(pending.owner)) {
-      overlay?.cancel(pending.id)
-      return false
-    }
-    presentation = undefined
-    // The flash and the raise start together, at t = 0: Recording 2 shows the target raised in the
-    // flash's first frame, and the 130 ms ramp is the time the raise needs to report whether Hermes
-    // came forward and the composer needs to lay out, so the flight always knows where it lands.
-    if (motion !== true || !overlay?.play(pending.id, pending.owner, pending.png)) {overlay?.cancel(pending.id)}
-    // Only Windows ever has a presentation. HWNDs carry 32 significant bits.
-    const presented = await raiseForAppshot({
-      win,
-      after: options.after,
-      chordAt: pending.chordAt,
-      now: Date.now(),
-      handle: win.getNativeWindowHandle().readUInt32LE(0),
-      pid: process.pid,
-      nativeRaise: (hwnd, pid) => monitor.raise(hwnd, pid),
-      log: line => log(`[screenshot] ${line}`)
-    })
-    overlay?.outcome(pending.id, presented)
-    return presented
+    if (!pending || pending.id !== id || pending.owner !== event.sender.id || pending.collected) {return false}
+    pending.collected = true
+    return pending.outcome
   })
   // Only after a `front` presentation, from its own window, once: the overlay maps and checks the rect.
-  handle('land', (event, id, rect) => (typeof id === 'string' && overlay?.land(id, event.sender.id, rect)) || null)
+  handle('land', (event, id, rect) => {
+    if (typeof id !== 'string') {return null}
+    if (presentation?.id === id && presentation.owner === event.sender.id) {timing?.mark(id, 'slot')}
+    const landing = overlay?.land(id, event.sender.id, rect) ?? null
+    if (landing) {timing?.landed(id, landing.landsInMs)}
+    return landing
+  })
   handle('text', async (event, requestId): Promise<ScreenshotTextResult> => {
     const job = typeof requestId === 'string' ? textJobs.get(requestId) : undefined
 
@@ -513,6 +710,7 @@ export function installCommandScreenshot({
     disposed = true
     clearCaptures()
     monitor.stop()
+    grabs?.dispose()
     recipients.forEach(unsubscribe => unsubscribe())
     recipients.clear()
     lastRecipient = null

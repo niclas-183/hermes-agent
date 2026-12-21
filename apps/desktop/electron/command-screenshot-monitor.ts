@@ -1,11 +1,25 @@
 import { dirname, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
+import { GRAB_FAILURES, type GrabMessage } from './appshot-grab'
+import type { GrabPolicy } from './appshot-policy'
+import type { ConsentEvent, ScreenshotChord, ScreenshotWindow } from './command-screenshot-types'
 import { NativeGestureMonitor, type NativeGestureOptions, type NativeGestureStatus } from './native-gesture-monitor'
 
 export interface CommandScreenshotCapture extends ScreenshotWindow {
   type: 'capture'
+  /**
+   * Windows: the early-grab gate's answer (GrabGate in command-screenshot-monitor-win.cs). `allowed`:
+   * the helper is grabbing the window now and names it on grab line `seq`; `consent`: main's own path
+   * decides; `skip`: not the chord the person set, or Hermes's own window, which main ignores. `gen` is
+   * the policy the gate used (0: none). All three or none.
+   */
+  gate?: 'allowed' | 'consent' | 'skip'
+  gen?: number
+  seq?: number
+  /** Windows: the chord key's time and this line's, in nanoseconds of `process.hrtime.bigint()`'s clock. */
+  inputNs?: number
+  lineNs?: number
 }
 
 export type CommandScreenshotStatus = NativeGestureStatus
@@ -18,15 +32,22 @@ export type NativeRaiseResult = RaisedReason | 'timeout' | 'unavailable'
 
 type HelperMessage =
   | CommandScreenshotCapture
+  | GrabMessage
   | { type: 'consent'; event: ConsentEvent }
   | { type: 'raised'; reason: RaisedReason }
 
 const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outside', 'away'])
 const RAISED_REASONS: ReadonlySet<unknown> = new Set<RaisedReason>(['ok', 'stale', 'window', 'refused'])
+const GRAB_FAILURE_CODES: ReadonlySet<unknown> = new Set(GRAB_FAILURES)
+const GATES: ReadonlySet<unknown> = new Set(['allowed', 'consent', 'skip'])
+// "<32 hex>.png"; the exact form is checked where the name is joined (appshot-grab.ts).
+const GRAB_NAME_MAX = 64
 
 interface MonitorOptions extends NativeGestureOptions {
   appPath?: string
   platform?: NodeJS.Platform
+  /** Windows: main's private directory the helper writes early grabs into (`--grab-dir`); none, no early grab. */
+  grabDir?: string
 }
 
 export function resolveCommandScreenshotMonitorPath(
@@ -52,7 +73,37 @@ function parseMessage(message: Record<string, unknown>): HelperMessage | null {
       : null
   }
 
+  if (message.type === 'grab') {
+    return parseGrab(message)
+  }
+
   return parseCapture(message)
+}
+
+const isNs = (value: unknown): value is number => isInteger(value) && value >= 0
+
+// A file name or a failure code, never both, never anything else.
+function parseGrab({ seq, file, failed, grabNs }: Record<string, unknown>): GrabMessage | null {
+  if (!isInteger(seq) || seq <= 0) {
+    return null
+  }
+
+  if (typeof file === 'string' && file.length <= GRAB_NAME_MAX && failed === undefined) {
+    return { type: 'grab', seq, file, ...(isNs(grabNs) ? { grabNs } : {}) }
+  }
+
+  return file === undefined && GRAB_FAILURE_CODES.has(failed) ? { type: 'grab', seq, failed: failed as GrabMessage['failed'] } : null
+}
+
+// The gate's answer as a whole or not at all (then main's own path runs); each time on its own.
+function chordFields({ gate, gen, seq, inputNs, lineNs }: Record<string, unknown>): Partial<CommandScreenshotCapture> {
+  const gated = GATES.has(gate) && isInteger(gen) && gen >= 0 && isInteger(seq) && seq > 0
+
+  return {
+    ...(gated ? { gate: gate as CommandScreenshotCapture['gate'], gen, seq } : {}),
+    ...(isNs(inputNs) ? { inputNs } : {}),
+    ...(isNs(lineNs) ? { lineNs } : {})
+  }
 }
 
 function parseCapture(message: Record<string, unknown>): CommandScreenshotCapture | null {
@@ -93,7 +144,8 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     ...(typeof ownerPid === 'number' ? { ownerPid } : {}),
     ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
     ...(isAppName(app) ? { app } : {}),
-    ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {})
+    ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {}),
+    ...chordFields(message)
   }
 }
 
@@ -130,13 +182,43 @@ export class CommandScreenshotMonitor {
   private readonly monitor: NativeGestureMonitor<HelperMessage>
   private consent: { onEvent: (event: ConsentEvent) => void } | undefined
   private raising: { settle: (result: NativeRaiseResult) => void } | undefined
+  private grabbed: ((grab: GrabMessage) => void) | undefined
 
   constructor(private readonly options: MonitorOptions = {}) {
+    const windows = (options.platform ?? process.platform) === 'win32'
     this.monitor = new NativeGestureMonitor({
       ...options,
       path: resolveCommandScreenshotMonitorPath(options.appPath, options.platform),
+      args: windows && options.grabDir ? ['--grab-dir', options.grabDir] : [],
       parseGesture: parseMessage
     })
+  }
+
+  /** Windows: where grab lines go (one listener; a newer one replaces it). Returns the unsubscribe. */
+  onGrab(listener: (grab: GrabMessage) => void): () => void {
+    this.grabbed = listener
+
+    return () => {
+      if (this.grabbed === listener) {
+        this.grabbed = undefined
+      }
+    }
+  }
+
+  /**
+   * Windows: the early-grab gate's policy, `policy <gen>\t<chord>\t<hermesPid>\t<pending>\t<browsers>`
+   * (GrabGate in command-screenshot-monitor-win.cs): the chord the person set and Hermes's own pid,
+   * which the gate skips. Sent after every start and on every chord or options change; until the
+   * helper has one, it never grabs early. False when nothing was sent.
+   */
+  policy(gen: number, { chord, hermesPid, pending, browsers }: GrabPolicy & { chord: ScreenshotChord; hermesPid: number }): boolean {
+    const platform = this.options.platform ?? process.platform
+
+    if (platform !== 'win32' || !Number.isSafeInteger(gen) || gen <= 0 || (chord !== 'alt' && chord !== 'ctrl') || !isWindowHandle(hermesPid)) {
+      return false
+    }
+
+    return this.monitor.send(`policy ${gen}\t${chord}\t${hermesPid}\t${pending.join('|')}\t${browsers.join('|')}`)
   }
 
   /** Only explicit user intent may pass requestPermission=true (opens the macOS prompt; Windows ignores it). */
@@ -161,6 +243,8 @@ export class CommandScreenshotMonitor {
           this.consent?.onEvent(message.event)
         } else if (message.type === 'raised') {
           this.raising?.settle(message.reason)
+        } else if (message.type === 'grab') {
+          this.grabbed?.(message)
         } else {
           onCapture(message)
         }

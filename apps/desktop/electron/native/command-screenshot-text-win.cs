@@ -8,8 +8,9 @@
 // pattern that acts. It only reads Current properties,
 // TextPattern.DocumentRange.GetText and ValuePattern.Current.Value.
 // A UIA call into a hung app cannot be cancelled in-process, so this runs in
-// its own short-lived process that Hermes kills past its deadline, never in
-// the resident Raw Input monitor. Built together with window-identity-win.cs.
+// its own short-lived process that Hermes kills past its deadline. The resident
+// Raw Input monitor reads only the address bar, bounded and one read at a time
+// (GrabGate). Built together with window-identity-win.cs and address-bar-win.cs.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -61,7 +62,7 @@ internal sealed class WindowTextCollector
 
     internal void AddLink(string name, string url)
     {
-        url = CommandScreenshotText.AddressUrl(url);
+        url = AddressBar.Url(url);
         if (url == null || !(url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))) return;
         url = url.Split('#')[0];
@@ -326,9 +327,6 @@ internal static class CommandScreenshotText
     private const int ChromiumNearlyEmpty = 32;
     private const int ChromiumSettleMs = 300;
     private const int TitleMaxChars = 512;
-    private const int UrlMaxChars = 2048;
-    private const string ChromiumWindowClass = "Chrome_WidgetWin_1";
-    private const string FirefoxWindowClass = "MozillaWindowClass";
 
     // For another process's window this reads the stored caption without
     // sending WM_GETTEXT, so a hung target cannot block it.
@@ -398,42 +396,6 @@ internal static class CommandScreenshotText
         return title.ToString().Trim();
     }
 
-    // The browser's address bar, found structurally by the top-level window
-    // class: Chromium (Chrome, Edge, Brave, Helium, ...; an Electron app shares
-    // the class but has no omnibox) or Firefox and its forks. Null: no browser.
-    private static AutomationElement AddressBar(AutomationElement root, string windowClass)
-    {
-        Condition bar;
-        if (windowClass == ChromiumWindowClass)
-            bar = new PropertyCondition(AutomationElement.ClassNameProperty, "OmniboxViewViews");
-        else if (windowClass == FirefoxWindowClass)
-            bar = new PropertyCondition(AutomationElement.AutomationIdProperty, "urlbar-input");
-        else
-            return null;
-        return root.FindFirst(TreeScope.Descendants,
-            new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), bar));
-    }
-
-    // The address bar's value as shown (it may lack a scheme), or null. Typed
-    // search text, which has whitespace, and anything implausibly long is no URL.
-    internal static string AddressUrl(string value)
-    {
-        if (value == null) return null;
-        value = value.Trim();
-        if (value.Length == 0 || value.Length > UrlMaxChars) return null;
-        foreach (char c in value)
-            if (char.IsWhiteSpace(c) || char.IsControl(c)) return null;
-        return value;
-    }
-
-    private static string AddressValue(AutomationElement bar)
-    {
-        object pattern;
-        return bar.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)
-            ? AddressUrl(((ValuePattern)pattern).Current.Value)
-            : null;
-    }
-
     private static void Extract(IntPtr window, string windowClass, WindowContext context,
         WindowTextCollector collector, WindowTextWalker walker, bool infoOnly)
     {
@@ -443,11 +405,11 @@ internal static class CommandScreenshotText
             bool browser = false;
             try
             {
-                AutomationElement bar = AddressBar(root, windowClass);
+                AutomationElement bar = AddressBar.Find(root, windowClass);
                 if (bar != null && !bar.Current.IsPassword)
                 {
                     browser = true;
-                    context.Url = AddressValue(bar);
+                    context.Url = AddressBar.Value(bar);
                 }
             }
             catch (Exception)
@@ -490,14 +452,13 @@ internal static class CommandScreenshotText
     // when the window has no address bar or it could not be read in time.
     private static string SiteUrl(IntPtr window, string windowClass, long left)
     {
-        if (windowClass != ChromiumWindowClass && windowClass != FirefoxWindowClass) return Site(null);
+        if (!AddressBar.Browser(windowClass)) return Site(null);
         string[] url = new string[1];
         Thread worker = new Thread(delegate()
         {
             try
             {
-                AutomationElement bar = AddressBar(AutomationElement.FromHandle(window), windowClass);
-                if (bar != null && !bar.Current.IsPassword) url[0] = AddressValue(bar);
+                url[0] = AddressBar.Read(window, windowClass);
             }
             catch (Exception)
             {

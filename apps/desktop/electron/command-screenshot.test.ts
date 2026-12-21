@@ -1,13 +1,15 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { DisplayMediaRequestHandlerHandlerRequest, Streams } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { GrabMessage } from './appshot-grab'
 import type { AppshotOverlayDeps, AppshotOverlayWindowOptions } from './appshot-overlay'
-import type { CommandScreenshotCapture } from './command-screenshot-monitor'
+import type { GrabPolicy } from './appshot-policy'
+import type { CommandScreenshotCapture, CommandScreenshotStatus } from './command-screenshot-monitor'
 import type * as TextModule from './command-screenshot-text'
 import type { WindowTextResult } from './command-screenshot-text'
 
@@ -17,6 +19,10 @@ const electron = vi.hoisted(() => ({
   listeners: new Map<string, (...args: unknown[]) => unknown>(),
   window: null as unknown,
   onCapture: null as null | ((capture: CommandScreenshotCapture) => void),
+  onStatus: null as null | ((status: CommandScreenshotStatus) => void),
+  onGrab: null as null | ((grab: GrabMessage) => void),
+  monitorOptions: null as null | { grabDir?: string },
+  policies: [] as [number, GrabPolicy & { chord: string; hermesPid: number }][],
   getSources: vi.fn(),
   extractWindowText: vi.fn<(options: { windowId: number }) => Promise<WindowTextResult>>(),
   readSiteUrl: vi.fn<(options: { target: { windowId: number } }) => Promise<string | null>>(),
@@ -58,16 +64,30 @@ vi.mock('electron', () => ({
   }
 }))
 
-// The native helper process is the boundary; the test plays its output lines.
+// The native helper process is the boundary; the test plays its output lines and reads its input lines.
 vi.mock('./command-screenshot-monitor', () => ({
   resolveCommandScreenshotMonitorPath: () => 'monitor.exe',
   CommandScreenshotMonitor: class {
-    start(onCapture: (capture: CommandScreenshotCapture) => void) {
+    constructor(options: { grabDir?: string }) {
+      electron.monitorOptions = options
+    }
+    start(onCapture: (capture: CommandScreenshotCapture) => void, onStatus: (status: CommandScreenshotStatus) => void) {
       electron.onCapture = onCapture
+      electron.onStatus = onStatus
     }
     stop() {}
     raise(hwnd: number, pid: number) {
       return electron.raise(hwnd, pid)
+    }
+    onGrab(listener: (grab: GrabMessage) => void) {
+      electron.onGrab = listener
+
+      return () => undefined
+    }
+    policy(gen: number, policy: GrabPolicy & { chord: string; hermesPid: number }) {
+      electron.policies.push([gen, policy])
+
+      return true
     }
   }
 }))
@@ -89,6 +109,12 @@ let configDir = ''
 const verify = vi.fn().mockResolvedValue(true)
 const confirm = vi.fn().mockResolvedValue('cancel')
 const identity = { process: 'notepad.exe', ownerPid: 8, bounds: { x: 0, y: 0, width: 800, height: 600 } }
+
+// A real PNG signature: what the early grab's checks need before the (injected) decoder.
+const GRAB_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82])
+// The decoder sees only the helper's PNGs: anything starting with the signature decodes.
+const decodeImage = vi.fn((bytes: Uint8Array) => (bytes[1] === 0x50 && bytes.length > 8 ? { width: 800, height: 600 } : null))
+const TIMING_LINE = /^\[screenshot\] appshot timing:( (detect|main|policy|image|text|overlay|slot|landed)=(\d+|-)){8}$/
 
 // The capture overlay's window, screen and image seams; Windows animation effects are off unless a test turns them on.
 function overlayFake({ animations = false } = {}) {
@@ -143,23 +169,39 @@ function overlayFake({ animations = false } = {}) {
 function installOnWindows(
   saved: object = { enabled: true, chord: 'alt' },
   platformName: NodeJS.Platform = 'win32',
-  overlay: AppshotOverlayDeps = overlayFake().deps
+  overlay: AppshotOverlayDeps = overlayFake().deps,
+  { flashAfterText = false, before }: { flashAfterText?: boolean; before?: (dir: string) => void } = {}
 ) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-screenshot-'))
   writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
+  before?.(dir)
   electron.userData = dir
   configDir = dir
-  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName, verify, confirm, overlay })
+  const dispose = installCommandScreenshot({
+    rendererUrl,
+    log,
+    platform: platformName,
+    verify,
+    confirm,
+    overlay,
+    decodeImage,
+    flashAfterText
+  })
   cleanup = () => {
     dispose()
     rmSync(dir, { recursive: true, force: true })
   }
+
+  return dispose
 }
 
 afterEach(() => {
   cleanup?.()
   cleanup = undefined
   electron.onCapture = null
+  electron.onStatus = null
+  electron.onGrab = null
+  electron.policies = []
   electron.window = null
   electron.extractWindowText.mockReset()
   electron.readSiteUrl.mockReset()
@@ -167,15 +209,97 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+// A Hermes window: Windows lets it come to the front, or keeps it behind.
+function hermesWindow(sender: EventEmitter & { id: number }, focusable = true) {
+  let focused = false
+  const closed = new EventEmitter()
+
+  return {
+    webContents: Object.assign(sender, { getZoomFactor: () => 1 }),
+    getBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
+    getContentBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
+    once: (name: string, listener: () => void) => closed.once(name, listener),
+    removeListener: (name: string, listener: () => void) => closed.removeListener(name, listener),
+    close: () => closed.emit('closed'),
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    restore: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(() => {
+      focused = focusable
+    }),
+    isFocused: () => focused,
+    flashFrame: vi.fn(),
+    // A 64-bit HWND buffer: 0x1234, little-endian.
+    getNativeWindowHandle: () => Buffer.from([0x34, 0x12, 0, 0, 0, 0, 0, 0])
+  }
+}
+
 // A trusted renderer window subscribed for gestures.
-function subscribe(id = 7) {
+function subscribe(id = 7, focusable = true) {
   const sender = Object.assign(new EventEmitter(), { id, mainFrame: { url: rendererUrl }, send: vi.fn() })
   const event = { sender, senderFrame: sender.mainFrame }
-  electron.window = { webContents: sender, isDestroyed: () => false }
+  const win = hermesWindow(sender, focusable)
+  electron.window = win
   electron.listeners.get('hermes:screenshot:subscribe')!(event, true)
 
-  return { event, sender }
+  return { event, sender, win }
 }
+
+// The resident helper came up: main sends it the policy.
+function ready() {
+  electron.onStatus!({ type: 'ready' })
+}
+
+const grabDir = () => path.join(configDir, 'hermes-appshot')
+let grabCount = 0
+
+// A file the helper wrote into main's grab directory: its name.
+function writeGrab(bytes: Uint8Array = GRAB_PNG) {
+  grabCount += 1
+  const name = `${grabCount.toString(16).padStart(32, '0')}.png`
+  writeFileSync(path.join(grabDir(), name), bytes)
+
+  return name
+}
+
+const grabFiles = () => readdirSync(grabDir()).filter(name => name.endsWith('.png'))
+
+// The chord's capture line as the helper sends it with its gate's answer (the current policy by default).
+function chord(
+  sender: { send: ReturnType<typeof vi.fn> },
+  {
+    name = identity.process,
+    gate = 'allowed',
+    seq,
+    gen,
+    key = 'alt',
+    pid = process.pid + 1
+  }: { name?: string; gate?: 'allowed' | 'consent' | 'skip'; seq: number; gen?: number; key?: 'alt' | 'ctrl'; pid?: number }
+): string {
+  const now = process.hrtime.bigint()
+  electron.onCapture!({
+    type: 'capture',
+    windowId: 42,
+    width: 800,
+    height: 600,
+    chord: key,
+    pid,
+    ...identity,
+    process: name,
+    gate,
+    gen: gen ?? electron.policies.at(-1)![0],
+    seq,
+    inputNs: Number(now - 40_000_000n),
+    lineNs: Number(now - 5_000_000n)
+  })
+
+  return sender.send.mock.calls.at(-1)?.[1]
+}
+
+const timingLines = () => log.mock.calls.map(([line]) => line).filter(line => line.startsWith('[screenshot] appshot timing:'))
+// What else main logged: the timing lines are checked on their own.
+const otherLines = () => log.mock.calls.map(([line]) => line).filter(line => !line.startsWith('[screenshot] appshot timing:'))
 
 // The selected-window frame grab resolves with the PNG, as in the end-to-end test above.
 function primeImageCapture() {
@@ -316,7 +440,7 @@ describe('Windows screenshot gesture', () => {
 
     const sender = Object.assign(new EventEmitter(), { id: 7, mainFrame: { url: rendererUrl }, send: vi.fn() })
     const event = { sender, senderFrame: sender.mainFrame }
-    electron.window = { webContents: sender, isDestroyed: () => false }
+    electron.window = hermesWindow(sender)
     electron.listeners.get('hermes:screenshot:subscribe')!(event, true)
 
     const gesture = { type: 'capture', windowId: 42, width: 3440, height: 1440, chord: 'alt', ...identity } as const
@@ -436,7 +560,7 @@ describe('Windows screenshot window text', () => {
     await invoke('capture', other.event, gesture(other.sender))
     const denied = other.sender.send.mock.calls.at(-1)![1]
     expect(await invoke('text', other.event, denied)).toEqual({ ok: false, reason: 'denied', app: 'KeePassXC' })
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('privacy list'))
+    expect(otherLines()).toEqual([expect.stringContaining('privacy list')])
     expect(log.mock.calls.flat().join('\n')).not.toContain('meeting notes')
 
     // A name match (a sign-in page in a browser) blames no app, and the log names only the list.
@@ -449,7 +573,7 @@ describe('Windows screenshot window text', () => {
     await invoke('capture', other.event, gesture(other.sender))
     const page = other.sender.send.mock.calls.at(-1)![1]
     expect(await invoke('text', other.event, page)).toEqual({ ok: false, reason: 'denied-name' })
-    expect(log).toHaveBeenLastCalledWith('[screenshot] window text skipped: privacy list (name)')
+    expect(otherLines().at(-1)).toBe('[screenshot] window text skipped: privacy list (name)')
   })
 
   it('hands the renderer a redacted read and never logs the secret', async () => {
@@ -557,33 +681,7 @@ describe('Windows screenshot window text', () => {
 
 describe('Windows appshot presentation', () => {
   // A subscribed Hermes window that Windows lets come to the front, or keeps behind.
-  function presentable(focusable: boolean) {
-    const { event, sender } = subscribe()
-    let focused = false
-    const closed = new EventEmitter()
-    const win = {
-      webContents: Object.assign(sender, { getZoomFactor: () => 1 }),
-      getBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
-      getContentBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
-      once: (name: string, listener: () => void) => closed.once(name, listener),
-      removeListener: (name: string, listener: () => void) => closed.removeListener(name, listener),
-      close: () => closed.emit('closed'),
-      isDestroyed: () => false,
-      isMinimized: () => false,
-      restore: vi.fn(),
-      show: vi.fn(),
-      focus: vi.fn(() => {
-        focused = focusable
-      }),
-      isFocused: () => focused,
-      flashFrame: vi.fn(),
-      // A 64-bit HWND buffer: 0x1234, little-endian.
-      getNativeWindowHandle: () => Buffer.from([0x34, 0x12, 0, 0, 0, 0, 0, 0])
-    }
-    electron.window = win
-
-    return { event, sender, win }
-  }
+  const presentable = (focusable: boolean) => subscribe(7, focusable)
 
   it('raises natively for a fresh chord and falls back to the flash when Hermes stays behind', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
@@ -603,7 +701,7 @@ describe('Windows appshot presentation', () => {
       expect(win.show).toHaveBeenCalledOnce()
       expect(win.focus).toHaveBeenCalledOnce()
       expect(win.flashFrame).toHaveBeenCalledExactlyOnceWith(true)
-      expect(log).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot raise: refused')
+      expect(otherLines()).toEqual(['[screenshot] appshot raise: refused'])
       await vi.advanceTimersByTimeAsync(2000)
       expect(win.flashFrame).toHaveBeenLastCalledWith(false)
       // Presented once only.
@@ -621,8 +719,9 @@ describe('Windows appshot presentation', () => {
       installOnWindows()
       const { event, sender, win } = presentable(true)
       const requestId = gesture(sender)
-      await invoke('capture', event, requestId)
+      // The image comes more than 3 s after the chord (a long prompt): main raises as it arrives.
       vi.setSystemTime(Date.now() + 3001)
+      await invoke('capture', event, requestId)
 
       expect(await invoke('present', event, requestId)).toBe('front')
       expect(electron.raise).not.toHaveBeenCalled()
@@ -651,12 +750,12 @@ describe('Windows appshot presentation', () => {
   describe('capture overlay', () => {
     const SLOT = { x: 40, y: 600, width: 52, height: 32 }
 
-    it('shows nothing and raises nothing before the text read; then shows the overlay inactive and raises in the same tick', async () => {
+    it('with the A/B switch, shows and raises nothing before the text read; then shows the overlay inactive and raises in the same tick', async () => {
       primeImageCapture()
       const read = Promise.withResolvers<WindowTextResult>()
       electron.extractWindowText.mockReturnValue(read.promise)
       const overlay = overlayFake({ animations: true })
-      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps)
+      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
       const { event, sender, win } = presentable(true)
       let sameTick = false
       let raisedInFlashTick: boolean | undefined
@@ -667,7 +766,7 @@ describe('Windows appshot presentation', () => {
       })
 
       const requestId = gesture(sender)
-      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, text: true })
+      expect(await invoke('capture', event, requestId, true)).toEqual({ ok: true, png, text: true })
       // Pre-warmed: created hidden, never shown.
       expect(overlay.windows).toHaveLength(1)
       const [layer] = overlay.windows
@@ -700,10 +799,10 @@ describe('Windows appshot presentation', () => {
       installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
       const { event, sender } = presentable(true)
       const requestId = gesture(sender)
-      await invoke('capture', event, requestId)
 
-      // Not yet presented: nothing to land on.
+      // No image yet, so nothing presented: nothing to land on.
       expect(await invoke('land', event, requestId, SLOT)).toBeNull()
+      await invoke('capture', event, requestId, true)
       expect(await invoke('present', event, requestId, true)).toBe('front')
 
       const other = Object.assign(new EventEmitter(), { id: 8, mainFrame: { url: rendererUrl }, send: vi.fn() })
@@ -721,7 +820,7 @@ describe('Windows appshot presentation', () => {
       installOnWindows({ enabled: true, chord: 'alt', after: 'background' }, 'win32', overlay.deps)
       const { event, sender, win } = presentable(true)
       const requestId = gesture(sender)
-      await invoke('capture', event, requestId)
+      await invoke('capture', event, requestId, true)
 
       expect(await invoke('present', event, requestId, true)).toBe('background')
       expect(overlay.windows[0]!.showInactive).toHaveBeenCalledOnce()
@@ -741,7 +840,7 @@ describe('Windows appshot presentation', () => {
       installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
       const { event, sender } = presentable(true)
       const requestId = gesture(sender)
-      await invoke('capture', event, requestId)
+      await invoke('capture', event, requestId, motion)
 
       expect(await invoke('present', event, requestId, motion)).toBe('front')
       expect(overlay.windows.every(layer => layer.showInactive.mock.calls.length === 0 && layer.isDestroyed())).toBe(true)
@@ -758,26 +857,28 @@ describe('Windows appshot presentation', () => {
       ['a display change', (_sender: unknown, _event: unknown, overlay: ReturnType<typeof overlayFake>) => overlay.displayChanged()]
     ])('destroys a pre-warmed overlay on %s', async (_case, act) => {
       primeImageCapture()
+      // With the A/B switch, an overlay waits pre-warmed for the text read after the image is in.
+      electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
       const overlay = overlayFake({ animations: true })
-      installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
       const { event, sender } = presentable(true)
-      await invoke('capture', event, gesture(sender))
+      await invoke('capture', event, gesture(sender), true)
       expect(overlay.windows[0]!.isDestroyed()).toBe(false)
 
       await act(sender, event, overlay)
       expect(overlay.windows[0]!.isDestroyed()).toBe(true)
     })
 
-    it('destroys a pre-warmed overlay nobody presented once its presentation expires', async () => {
+    it('destroys an overlay pre-warmed at the chord that nobody captured once its request expires', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
       try {
-        primeImageCapture()
         const overlay = overlayFake({ animations: true })
         installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+        ready()
         const { event, sender } = presentable(true)
-        const requestId = gesture(sender)
-        await invoke('capture', event, requestId)
+        const requestId = chord(sender, { seq: 1 })
+        expect(overlay.windows).toHaveLength(1)
 
         await vi.advanceTimersByTimeAsync(9_999)
         expect(overlay.windows[0]!.isDestroyed()).toBe(false)
@@ -790,19 +891,21 @@ describe('Windows appshot presentation', () => {
     })
 
     it("never lets a failing overlay change present's result", async () => {
-      primeImageCapture()
       const overlay = overlayFake({ animations: true })
       installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      ready()
       const { event, sender } = presentable(true)
-      const requestId = gesture(sender)
-      await invoke('capture', event, requestId)
+      const requestId = chord(sender, { seq: 1 })
       overlay.windows[0]!.showInactive.mockImplementation(() => {
         throw new Error('no compositor')
       })
+      const captured = invoke('capture', event, requestId, true)
+      electron.onGrab!({ type: 'grab', seq: 1, file: writeGrab() })
+      expect(await captured).toMatchObject({ ok: true })
 
       expect(await invoke('present', event, requestId, true)).toBe('front')
       expect(overlay.windows[0]!.isDestroyed()).toBe(true)
-      expect(log).toHaveBeenCalledExactlyOnceWith('appshot overlay: show')
+      expect(otherLines()).toEqual(['appshot overlay: show'])
     })
 
     it('macOS creates no overlay', async () => {
@@ -824,5 +927,280 @@ describe('Windows appshot presentation', () => {
     expect(electron.raise).not.toHaveBeenCalled()
     expect(win.show).not.toHaveBeenCalled()
     expect(win.flashFrame).not.toHaveBeenCalled()
+  })
+})
+
+describe('Windows early grab', () => {
+  const pendingOf = (index = -1) => electron.policies.at(index)![1].pending
+
+  it('sends the policy whenever the helper starts and after every kind of options change, "Always allow" too', async () => {
+    primeImageCapture()
+    installOnWindows()
+    const { event, sender } = subscribe()
+    expect(electron.policies).toEqual([])
+
+    ready()
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1])
+    // The gate skips the chord the person did not set, and Hermes's own windows.
+    expect(electron.policies[0]![1]).toMatchObject({ chord: 'alt', hermesPid: process.pid })
+    expect(pendingOf()).toEqual(expect.arrayContaining(['signal.exe', 'web.whatsapp.com']))
+    expect(electron.policies[0]![1].browsers).toEqual(expect.arrayContaining(['chrome.exe', 'msedge.exe']))
+    // Restarted: the new helper gets the same policy.
+    ready()
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1])
+
+    await invoke('settings:options', event, { destination: 'new' })
+    await invoke('settings:options', event, { add: 'private.exe' })
+    expect(pendingOf()).toContain('private.exe')
+    await invoke('settings:options', event, { remove: 'private.exe' })
+    expect(pendingOf()).not.toContain('private.exe')
+    await invoke('settings:options', event, { allow: 'slack.exe' })
+    expect(pendingOf()).not.toContain('slack.exe')
+    await invoke('settings:options', event, { reset: true })
+    expect(pendingOf()).toContain('slack.exe')
+    await invoke('settings:chord', event, 'ctrl')
+    expect(electron.policies.at(-1)![1].chord).toBe('ctrl')
+    await invoke('settings:chord', event, 'alt')
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8])
+
+    // "Always allow" in the prompt: the entry stops asking, and the helper learns it at once.
+    confirm.mockResolvedValueOnce('always')
+    expect(await invoke('capture', event, chord(sender, { name: 'signal.exe', gate: 'consent', seq: 1 }))).toMatchObject({ ok: true })
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(pendingOf()).not.toContain('signal.exe')
+    expect(electron.monitorOptions?.grabDir).toBe(grabDir())
+  })
+
+  it('starts the text read at the chord, and shows and raises nothing before the grab is in', async () => {
+    const overlay = overlayFake({ animations: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps)
+    ready()
+    const read = Promise.withResolvers<WindowTextResult>()
+    electron.extractWindowText.mockReturnValue(read.promise)
+    const { event, sender, win } = subscribe()
+
+    const requestId = chord(sender, { seq: 7 })
+    // Before any grab line, overlay or raise: the text helper is already reading the gesture's window.
+    expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ windowId: 42, level: 'full', target: expect.objectContaining({ process: identity.process }) })
+    )
+    // Pre-warmed at the chord: created hidden, never shown.
+    expect(overlay.windows).toHaveLength(1)
+    const [layer] = overlay.windows
+
+    const captured = invoke('capture', event, requestId, true)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(layer!.showInactive).not.toHaveBeenCalled()
+    expect(electron.raise).not.toHaveBeenCalled()
+    expect(win.show).not.toHaveBeenCalled()
+
+    electron.onGrab!({ type: 'grab', seq: 7, file: writeGrab() })
+    const result = await captured
+    expect(result).toMatchObject({ ok: true, text: true })
+    expect(Buffer.from((result as { png: Uint8Array }).png)).toEqual(Buffer.from(GRAB_PNG))
+    // The text is still being read: the flash and the raise did not wait for it.
+    expect(layer!.showInactive).toHaveBeenCalledOnce()
+    expect(electron.raise).toHaveBeenCalledOnce()
+    expect(win.show).toHaveBeenCalledOnce()
+    // Allowed by the helper's gate, checked by it at grab time: no prompt, no second check, no second capture.
+    expect(confirm).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+    expect(electron.readSiteUrl).not.toHaveBeenCalled()
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(await invoke('present', event, requestId, true)).toBe('front')
+    expect(await invoke('present', event, requestId, true)).toBe(false)
+  })
+
+  it.each([
+    ['the chord the person did not set', { key: 'ctrl' as const }],
+    ["Hermes's own window", { pid: process.pid }],
+    ['a skip from the gate alone', {}]
+  ])('ignores %s: no request, no text read, and its grab line only deletes', async (_case, line) => {
+    const overlay = overlayFake({ animations: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps)
+    ready()
+    electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
+    const { sender } = subscribe()
+
+    for (const gate of ['skip', 'allowed'] as const) {
+      // A gate on an older policy may still say allowed: main's own filters stop the chord too.
+      if (gate === 'allowed' && !('key' in line || 'pid' in line)) {continue}
+      chord(sender, { seq: 8, gate, ...line })
+      electron.onGrab!({ type: 'grab', seq: 8, file: writeGrab() })
+      await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    }
+
+    expect(sender.send).not.toHaveBeenCalled()
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+    expect(overlay.windows).toEqual([])
+    expect(decodeImage).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('with the A/B switch, the flash and the raise wait for the text read', async () => {
+    const overlay = overlayFake({ animations: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps, { flashAfterText: true })
+    ready()
+    const read = Promise.withResolvers<WindowTextResult>()
+    electron.extractWindowText.mockReturnValue(read.promise)
+    const { event, sender } = subscribe()
+    const requestId = chord(sender, { seq: 2 })
+    const captured = invoke('capture', event, requestId, true)
+    electron.onGrab!({ type: 'grab', seq: 2, file: writeGrab() })
+    expect(await captured).toMatchObject({ ok: true, text: true })
+
+    const presented = invoke('present', event, requestId, true)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(overlay.windows[0]!.showInactive).not.toHaveBeenCalled()
+    expect(electron.raise).not.toHaveBeenCalled()
+
+    read.resolve(notepad)
+    expect(await presented).toBe('front')
+    expect(overlay.windows[0]!.showInactive).toHaveBeenCalledOnce()
+    expect(electron.raise).toHaveBeenCalledOnce()
+  })
+
+  it('asks for a sensitive app on a consent line before any picture, and never uses a grab for it', async () => {
+    primeImageCapture()
+    installOnWindows()
+    ready()
+    const { event, sender } = subscribe()
+    const choice = Promise.withResolvers<string>()
+    confirm.mockReturnValueOnce(choice.promise)
+
+    const requestId = chord(sender, { name: 'signal.exe', gate: 'consent', seq: 3 })
+    const captured = invoke('capture', event, requestId)
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+
+    // A grab line for it (the helper never sends one) is only deleted.
+    const stray = writeGrab()
+    electron.onGrab!({ type: 'grab', seq: 3, file: stray })
+    await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    expect(decodeImage).not.toHaveBeenCalled()
+
+    choice.resolve('cancel')
+    expect(await captured).toEqual({ ok: false, reason: 'cancelled' })
+    expect(electron.getSources).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a blank bitmap', (seq: number) => ({ type: 'grab', seq, failed: 'blank' }) as const, 'blank'],
+    ['a window that moved away', (seq: number) => ({ type: 'grab', seq, failed: 'moved' }) as const, 'moved'],
+    ['a file that is no PNG', (seq: number) => ({ type: 'grab', seq, file: writeGrab(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9])) }) as const, 'invalid']
+  ])('falls back to the selected-window capture on %s, without asking, and logs only the code', async (_case, line, code) => {
+    primeImageCapture()
+    installOnWindows()
+    ready()
+    const { event, sender } = subscribe()
+    const requestId = chord(sender, { seq: 4 })
+    const captured = invoke('capture', event, requestId)
+
+    electron.onGrab!(line(4))
+    expect(await captured).toEqual({ ok: true, png })
+    expect(electron.getSources).toHaveBeenCalledOnce()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(otherLines()).toEqual([`[screenshot] appshot grab: ${code}`])
+    expect(grabFiles()).toEqual([])
+  })
+
+  it('falls back when no grab line comes in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      primeImageCapture()
+      installOnWindows()
+      ready()
+      const { event, sender } = subscribe()
+      const captured = invoke('capture', event, chord(sender, { seq: 5 }))
+
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(await captured).toEqual({ ok: true, png })
+      expect(otherLines()).toEqual(['[screenshot] appshot grab: timeout'])
+      // Too late: the grab only goes.
+      electron.onGrab!({ type: 'grab', seq: 5, file: writeGrab() })
+      await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes main\'s own path when the policy changed since the gate answered', async () => {
+    primeImageCapture()
+    installOnWindows()
+    ready()
+    const { event, sender } = subscribe()
+    await invoke('settings:options', event, { add: 'notepad.exe' })
+    const requestId = chord(sender, { seq: 6, gen: 1 })
+
+    // notepad.exe asks now: the old policy's grab is never used.
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'cancelled' })
+    expect(confirm).toHaveBeenCalledOnce()
+    electron.onGrab!({ type: 'grab', seq: 6, file: writeGrab() })
+    await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    expect(decodeImage).not.toHaveBeenCalled()
+    expect(otherLines()).toEqual(['[screenshot] appshot grab: stale'])
+  })
+
+  it('deletes every grab: used, unknown, for a cancelled request; clears leftovers at start and at dispose', async () => {
+    const leftover = `${'f'.repeat(32)}.png`
+    const dispose = installOnWindows(undefined, 'win32', overlayFake().deps, {
+      before: dir => {
+        mkdirSync(path.join(dir, 'hermes-appshot'))
+        writeFileSync(path.join(dir, 'hermes-appshot', leftover), GRAB_PNG)
+        writeFileSync(path.join(dir, 'hermes-appshot', 'notes.txt'), 'not ours')
+      }
+    })
+    expect(readdirSync(grabDir())).toEqual(['notes.txt'])
+    rmSync(path.join(grabDir(), 'notes.txt'))
+    ready()
+    const { event, sender } = subscribe()
+
+    const used = chord(sender, { seq: 1 })
+    const captured = invoke('capture', event, used)
+    electron.onGrab!({ type: 'grab', seq: 1, file: writeGrab() })
+    expect(await captured).toMatchObject({ ok: true })
+    expect(grabFiles()).toEqual([])
+
+    electron.onGrab!({ type: 'grab', seq: 99, file: writeGrab() })
+    await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+
+    const cancelled = chord(sender, { seq: 2 })
+    const pending = invoke('capture', event, cancelled)
+    await invoke('settings:options', event, { level: 'info' })
+    electron.onGrab!({ type: 'grab', seq: 2, file: writeGrab() })
+    await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    expect(await pending).toEqual({ ok: false, reason: 'cancelled' })
+    expect(decodeImage).toHaveBeenCalledOnce()
+
+    // A helper killed mid-write leaves one behind: gone at dispose, with the directory.
+    writeGrab()
+    dispose()
+    expect(existsSync(grabDir())).toBe(false)
+  })
+
+  it('writes exactly one numbers-only timing line per appshot, whichever path it took', async () => {
+    primeImageCapture()
+    installOnWindows()
+    ready()
+    const { event, sender } = subscribe()
+
+    const early = chord(sender, { seq: 1 })
+    const captured = invoke('capture', event, early, true)
+    electron.onGrab!({ type: 'grab', seq: 1, file: writeGrab() })
+    await captured
+    expect(await invoke('present', event, early, true)).toBe('front')
+    await vi.waitFor(() => expect(timingLines()).toHaveLength(1))
+
+    expect(await invoke('capture', event, gesture(sender), true)).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(timingLines()).toHaveLength(2))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(timingLines()).toHaveLength(2)
+    for (const line of timingLines()) {
+      expect(line).toMatch(TIMING_LINE)
+    }
+    // The early path knew its gate at the chord, and the helper's own times were plausible.
+    expect(timingLines()[0]).toMatch(/ detect=\d+ main=\d+ policy=\d+ image=\d+ text=- overlay=- slot=- landed=-$/)
   })
 })

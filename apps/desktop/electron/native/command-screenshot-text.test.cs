@@ -26,7 +26,7 @@ internal static class CommandScreenshotTextTest
 
     private static string Url(string value)
     {
-        string url = CommandScreenshotText.AddressUrl(value);
+        string url = AddressBar.Url(value);
         return url == null ? "omitted" : url;
     }
 

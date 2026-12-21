@@ -1,7 +1,9 @@
 // Replays input scripts against command-screenshot-gesture.cs, and Raw Input
-// events through raw-input-win.cs's normaliser into it. Built with the helper's
-// own sources and run on Windows by command-screenshot-gesture-native.test.ts
-// with the in-box csc.
+// events through raw-input-win.cs's normaliser into it, and checks the early
+// grab's pure parts (GrabGate, SiteMatch, BlankCheck, ChordClock, the lines).
+// Built with the helper's own sources and run on Windows by
+// command-screenshot-gesture-native.test.ts with the in-box csc, which passes
+// site-match.samples.tsv and the default sensitive list ('|'-joined).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -271,8 +273,9 @@ internal static class CommandScreenshotGestureTest
     {
         Expect("stdin lines, CRLF or LF", "watch 1 2|unwatch", Lines("watch 1 2\r\nunwatch\n"));
         Expect("an unterminated last line is dropped", "unwatch", Lines("unwatch\nwatch 1"));
-        Expect("an overlong line is dropped whole", "|unwatch", Lines("\n" + new string('x', 129) + "\nunwatch\n"));
-        Expect("128 characters are kept", new string('x', 128), Lines(new string('x', 128) + "\n"));
+        int max = RawInputMonitor.MaxLineChars;
+        Expect("an overlong line is dropped whole", "|unwatch", Lines("\n" + new string('x', max + 1) + "\nunwatch\n"));
+        Expect(max + " characters are kept", "True", (Lines(new string('x', max) + "\n") == new string('x', max)).ToString());
         Expect("EOF without input reads nothing", "", Lines(""));
     }
 
@@ -297,8 +300,202 @@ internal static class CommandScreenshotGestureTest
             CommandScreenshotInput.AppJson(new string('a', 127) + "\ud83d\ude00"));
     }
 
-    private static int Main()
+    // Hermes is process 500; the person set the Alt chord.
+    private const string Policy =
+        "policy 3\talt\t500\tsignal.exe|web.whatsapp.com|discord.com/channels\tchrome.exe|firefox.exe";
+    private const uint App = 42, Hermes = 500;
+
+    private static GrabPolicy Parsed(string line)
     {
+        GrabGate gate = new GrabGate();
+        gate.Command(line);
+        return gate.Policy;
+    }
+
+    // The gate's whole answer for an Alt chord on an app's window, and how often it read the address bar.
+    private static string Decide(GrabPolicy policy, string process, Func<string> readUrl)
+    {
+        return Decide(policy, "alt", App, App, process, readUrl);
+    }
+
+    private static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
+        Func<string> readUrl)
+    {
+        int reads = 0;
+        string decision = GrabGate.Decide(policy, chord, pid, ownerPid, process, delegate() { reads++; return readUrl(); });
+        return decision + " read " + reads;
+    }
+
+    private static string Url(string value)
+    {
+        return value;
+    }
+
+    private static string Throws()
+    {
+        throw new InvalidOperationException("UI Automation failed");
+    }
+
+    private static string Show(string decision, string fallback)
+    {
+        return decision ?? fallback;
+    }
+
+    private static void GrabGateCases()
+    {
+        Func<string> never = delegate() { return Throws(); };
+        Expect("no policy yet: consent, nothing read", "consent read 0", Decide(null, "notepad.exe", never));
+        GrabPolicy policy = Parsed(Policy);
+        Expect("the policy's gen, chord and Hermes's pid", "3 alt 500",
+            policy.Generation.ToString(CultureInfo.InvariantCulture) + " " + policy.Chord + " " +
+            policy.HermesPid.ToString(CultureInfo.InvariantCulture));
+        Expect("a sensitive process is never read", "consent read 0", Decide(policy, "signal.exe", never));
+        Expect("an unidentified owner is left to main", "consent read 0", Decide(policy, null, never));
+        Expect("a frame host is left to main", "consent read 0", Decide(policy, "applicationframehost.exe", never));
+        Expect("an app off the list is allowed without a read", "allowed read 0", Decide(policy, "notepad.exe", never));
+
+        Expect("the other chord is skipped, unread", "skip read 0",
+            Decide(policy, "ctrl", App, App, "chrome.exe", never));
+        Expect("Hermes's own window is skipped, unread", "skip read 0",
+            Decide(policy, "alt", Hermes, Hermes, "hermes.exe", never));
+        Expect("a window Hermes's process owns is skipped", "skip read 0", Decide(policy, "alt", Hermes, App, "notepad.exe", never));
+        Expect("an app Hermes's process resolves to is skipped", "skip read 0",
+            Decide(policy, "alt", App, Hermes, "notepad.exe", never));
+        Expect("skip comes before the sensitive list", "skip read 0", Decide(policy, "ctrl", App, App, "signal.exe", never));
+        Expect("without a policy nothing is skipped: main decides", "consent read 0",
+            Decide(null, "ctrl", Hermes, Hermes, "hermes.exe", never));
+        Expect("the input thread answers what needs no read", "skip|consent|consent|worker",
+            Show(GrabGate.Prefilter(policy, "ctrl", App, App, "notepad.exe"), "worker") + "|" +
+            Show(GrabGate.Prefilter(null, "alt", App, App, "notepad.exe"), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "signal.exe"), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "chrome.exe"), "worker"));
+
+        Expect("a browser on a sensitive site", "consent read 1",
+            Decide(policy, "chrome.exe", delegate() { return Url("web.whatsapp.com/"); }));
+        Expect("a browser on a sensitive site's path", "consent read 1",
+            Decide(policy, "firefox.exe", delegate() { return Url("https://discord.com/channels/1/2"); }));
+        Expect("a browser elsewhere is allowed after the read", "allowed read 1",
+            Decide(policy, "chrome.exe", delegate() { return Url("discord.com/app"); }));
+        Expect("no URL in time (or no bar, a password field, a busy reader)", "consent read 1",
+            Decide(policy, "chrome.exe", delegate() { return Url(null); }));
+        Expect("a failed read", "consent read 1", Decide(policy, "chrome.exe", never));
+        foreach (string unclear in new[] { "web%2ewhatsapp.com", "WEB.WHATSAPP.COM\u0131", "discord.com/./channels",
+            "discord.com/%63hannels", "web.whatsapp.com:99999", "[::1]/" })
+            Expect("an address this parser may misread: " + unclear, "consent read 1",
+                Decide(policy, "chrome.exe", delegate() { return Url(unclear); }));
+        Expect("an unlisted browser is not read", "allowed read 0", Decide(policy, "msedge.exe", never));
+        Expect("no sensitive site still asks: no read", "allowed read 0",
+            Decide(Parsed("policy 4\talt\t500\tsignal.exe\tchrome.exe"), "chrome.exe", never));
+        Expect("an empty pending list", "allowed read 0", Decide(Parsed("policy 9\tctrl\t1\t\t"), "ctrl", App, App,
+            "signal.exe", never));
+
+        foreach (string bad in new[] { "policy", "policy 0\talt\t1\t\t", "policy -1\talt\t1\t\t",
+            "policy 3\talt\t1\t\t\t", "policy 3\t\t", "policy 3\tshift\t1\t\t", "policy 3\tALT\t1\t\t",
+            "policy 3\talt\t0\t\t", "policy 3\talt\t-1\t\t", "policy 3\talt\t4294967296\t\t",
+            "policy 3\talt\t1\tSignal.exe\t", "policy 3\talt\t1\ta||b\t", "policy x\talt\t1\t\t",
+            "policy  3\talt\t1\t\t" })
+        {
+            GrabGate cleared = new GrabGate();
+            cleared.Command(Policy);
+            Expect("\"" + bad + "\" is a policy line", "True", cleared.Command(bad).ToString());
+            Expect("\"" + bad + "\" clears the policy", "True", (cleared.Policy == null).ToString());
+        }
+        GrabGate gate = new GrabGate();
+        gate.Command(Policy);
+        GrabPolicy snapshot = gate.Policy;
+        foreach (string other in new[] { "raise 1 2", "watch 1 2", "unwatch", "policies 3\t\t", "" })
+            Expect("\"" + other + "\" is not a policy line", "False|True",
+                gate.Command(other) + "|" + (gate.Policy == snapshot).ToString());
+        gate.Command("policy 5\tctrl\t500\t\t");
+        Expect("a newer policy leaves a worker's snapshot as it was", "3 alt 5 ctrl",
+            snapshot.Generation + " " + snapshot.Chord + " " + gate.Policy.Generation + " " + gate.Policy.Chord);
+        gate.Clear();
+        Expect("a dropped line clears the policy", "True", (gate.Policy == null).ToString());
+
+        WorkerSlot slot = new WorkerSlot();
+        Expect("one chord worker at a time", "True False True",
+            slot.TryEnter() + " " + slot.TryEnter() + " " + ExitThenEnter(slot));
+    }
+
+    private static bool ExitThenEnter(WorkerSlot slot)
+    {
+        slot.Exit();
+        return slot.TryEnter();
+    }
+
+    // site-match.samples.tsv: "<entry or ->\t<address bar value>", against the default list.
+    private static void SiteMatchCases(string samples, string defaults)
+    {
+        string[] entries = defaults.Split('|');
+        int count = 0;
+        foreach (string line in File.ReadAllLines(samples, Encoding.UTF8))
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            string[] sample = line.Split(new char[] { '\t' }, 2);
+            bool plain;
+            string matched = SiteMatch.Find(sample[1], entries, out plain);
+            Expect("site sample " + sample[1], sample[0], matched ?? "-");
+            count++;
+        }
+        Expect("site samples were read", "True", (count >= 25).ToString());
+        bool unused;
+        Expect("matches only entries still on the list", "-",
+            SiteMatch.Find("web.whatsapp.com", new[] { "signal.exe" }, out unused) ?? "-");
+        Expect("an entry with a path", "example.com/notes",
+            SiteMatch.Find("example.com/notes/1", new[] { "example.com/notes" }, out unused));
+        Expect("an exe name is no site", "False", SiteMatch.IsSite("web.whatsapp.exe").ToString());
+    }
+
+    private static string Blank(int width, int height, Func<int, int, int> pixel)
+    {
+        return BlankCheck.Blank(width, height, pixel) ? "blank" : "picture";
+    }
+
+    private static void BlankCheckCases()
+    {
+        Expect("all black", "blank", Blank(1920, 1080, delegate(int x, int y) { return 0; }));
+        Expect("all black, alpha ignored", "blank",
+            Blank(1920, 1080, delegate(int x, int y) { return x % 2 == 0 ? unchecked((int)0xFF000000) : 0; }));
+        Expect("one flat colour", "blank", Blank(800, 600, delegate(int x, int y) { return 0x336699; }));
+        int dx = BlankCheck.Sample(5, 800), dy = BlankCheck.Sample(11, 600);
+        Expect("one sampled pixel 1 off is a picture", "picture",
+            Blank(800, 600, delegate(int x, int y) { return x == dx && y == dy ? 0x000001 : 0; }));
+        Expect("a gradient", "picture", Blank(800, 600, delegate(int x, int y) { return x; }));
+        Expect("a 1 x 1 window", "blank", Blank(1, 1, delegate(int x, int y) { return 7; }));
+        Expect("samples are cell centres, inside", "25 775 0 1",BlankCheck.Sample(0, 800) + " " + BlankCheck.Sample(15, 800) + " " +
+            BlankCheck.Sample(0, 1) + " " + BlankCheck.Sample(15, 2));
+    }
+
+    private static void ClockAndLineCases()
+    {
+        Expect("QPC ticks at 10 MHz in ns", "12345678900",
+            ChordClock.Nanoseconds(123456789, 10000000).ToString(CultureInfo.InvariantCulture));
+        Expect("a year of uptime at 3 GHz does not overflow", "31536000000000001",
+            ChordClock.Nanoseconds(94608000000000003L, 3000000000L).ToString(CultureInfo.InvariantCulture));
+        Expect("the input time is the key's age before detection", "958000000",
+            ChordClock.InputNs(1000000000, 42).ToString(CultureInfo.InvariantCulture));
+        Expect("a tick from the future counts as no age", "1000000000",
+            ChordClock.InputNs(1000000000, -5).ToString(CultureInfo.InvariantCulture));
+
+        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43, "Notepad");
+        Expect("the gate's fields follow the identity",
+            "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
+            "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"," +
+            "\"gate\":\"allowed\",\"gen\":3,\"seq\":7,\"inputNs\":958000000,\"lineNs\":1003000000}",
+            CommandScreenshotInput.GatedLine(line, GrabGate.Allowed, 3, 7, 958000000, 1003000000));
+        Expect("a grab line names only its file", "{\"type\":\"grab\",\"seq\":7,\"file\":\"" + new string('a', 32) +
+            ".png\",\"grabNs\":1050000000}", GrabLine.Saved(7, new string('a', 32) + ".png", 1050000000));
+        Expect("a failed grab carries only its code", "{\"type\":\"grab\",\"seq\":8,\"failed\":\"blank\"}",
+            GrabLine.Failed(8, GrabLine.Blank));
+    }
+
+    private static int Main(string[] args)
+    {
+        if (args.Length != 2)
+        {
+            Console.WriteLine("Usage: gesture-test.exe <site-match.samples.tsv> <default sensitive list, |-joined>");
+            return 2;
+        }
         Expect("both Alt fires once, at the second press", "1@1",
             Run(Down(LAlt, 0), Down(RAlt, 30), Up(LAlt, 100), Up(RAlt, 120), Up(RAlt, 130)));
         Expect("both Ctrl fires the Ctrl chord, on the last release", "2@3",
@@ -465,6 +662,10 @@ internal static class CommandScreenshotGestureTest
         RaiseGateCases();
         ForegroundWaitCases();
         ReadLinesCases();
+        GrabGateCases();
+        SiteMatchCases(args[0], args[1]);
+        BlankCheckCases();
+        ClockAndLineCases();
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);
         if (Failures.Count > 0) return 1;

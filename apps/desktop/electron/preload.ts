@@ -226,7 +226,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           present: (requestId, motion) => ipcRenderer.invoke('hermes:screenshot:present', requestId, motion),
           land: (requestId, rect) => ipcRenderer.invoke('hermes:screenshot:land', requestId, rect),
           openPermissionSettings: kind => ipcRenderer.invoke('hermes:screenshot:permission', kind),
-          capture: requestId => ipcRenderer.invoke('hermes:screenshot:capture', requestId),
+          capture: (requestId, motion) => ipcRenderer.invoke('hermes:screenshot:capture', requestId, motion),
           captureText: requestId => ipcRenderer.invoke('hermes:screenshot:text', requestId),
           onStatus: callback => {
             const listener = (_event, status) => callback(status)

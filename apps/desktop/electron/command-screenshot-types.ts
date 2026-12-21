@@ -138,14 +138,21 @@ export interface ScreenshotApi {
   decide(choice: AppshotDecision): void
   /** The consent window only: its card's size, sent once before main shows it. */
   fit(size: AppshotPromptSize): void
-  /** `motion`: the renderer allows motion (no `prefers-reduced-motion`); Windows then plays the capture overlay. */
+  /**
+   * Windows: the outcome of the presentation main started as soon as the image was ready (the flash and
+   * the raise); single use, for the gesture's own window. `motion` is kept for older callers: `capture`'s counts.
+   */
   present(requestId: string, motion?: boolean): Promise<AppshotPresentation>
   /** After a `front` presentation with motion: the chip thumbnail's rect, so the overlay's copy lands on it. */
   land(requestId: string, rect: AppshotSlotRect): Promise<AppshotLanding | null>
   openPermissionSettings(kind: 'input' | 'screen'): Promise<void>
   onStatus(callback: (status: ScreenshotStatus) => void): () => void
   onRequest(callback: (requestId: string, route?: AppshotRoute) => void): () => void
-  capture(requestId: string): Promise<ScreenshotResult>
+  /**
+   * `motion`: the renderer allows motion (no `prefers-reduced-motion`); with Windows' animation effects on,
+   * main then plays the capture overlay when the image is ready, without waiting for `present`.
+   */
+  capture(requestId: string, motion?: boolean): Promise<ScreenshotResult>
   /** The gesture window's text, read in parallel with the image; single use. */
   captureText(requestId: string): Promise<ScreenshotTextResult>
 }

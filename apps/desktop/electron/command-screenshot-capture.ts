@@ -19,7 +19,8 @@ type CaptureDependencies = { hasScreenPermission(): boolean } & (
   | ThumbnailCapture
   | {
       captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null>
-      prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<ScreenshotFailure | 'ready'>
+      /** `ready`: capture the window now; a PNG: the window is already captured (Windows' early grab). */
+      prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<ScreenshotFailure | 'ready' | Uint8Array>
       verify?(target: ScreenshotWindow): Promise<boolean>
     }
 )
@@ -71,8 +72,9 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
         if ('captureWindow' in deps) {
           if (deps.prepare) {
             const result = await deps.prepare(window, owner, requestId)
-            if (result !== 'ready') {return result}
+            if (result !== 'ready' && !(result instanceof Uint8Array)) {return result}
             if (capturedGeneration !== generation || signal?.aborted) {return { ok: false, reason: 'expired' }}
+            if (result instanceof Uint8Array) {return { ok: true, png: result }}
           }
           const verify = deps.verify
           const png = verify

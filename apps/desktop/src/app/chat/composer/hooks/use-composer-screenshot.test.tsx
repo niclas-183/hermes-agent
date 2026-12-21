@@ -410,6 +410,8 @@ describe('screenshot composer routing', () => {
     await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'forward' })))
 
     await waitFor(() => expect(motion.fadeInAppshot).toHaveBeenCalledOnce())
+    // Asked with the capture: main plays the overlay when the image is ready, not at `present`.
+    expect(capture).toHaveBeenCalledExactlyOnceWith('request', false)
     expect(present).toHaveBeenCalledExactlyOnceWith('request', false)
     expect(motion.findAppshotThumb).not.toHaveBeenCalled()
     expect(land).not.toHaveBeenCalled()
@@ -425,7 +427,7 @@ describe('screenshot composer routing', () => {
     expect(document.hasFocus()).toBe(false)
     act(() => listeners.forEach(listener => listener('gesture')))
     await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(1))
-    expect(capture).toHaveBeenCalledExactlyOnceWith('gesture')
+    expect(capture).toHaveBeenCalledExactlyOnceWith('gesture', true)
     expect(onAttach.mock.calls[0]![0].type).toBe('image/png')
   })
 
@@ -566,7 +568,7 @@ describe('screenshot window text', () => {
 
     fire('second')
     await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(2))
-    expect(capture).toHaveBeenLastCalledWith('second')
+    expect(capture).toHaveBeenLastCalledWith('second', true)
     expect(onAttachText).not.toHaveBeenCalled()
   })
 

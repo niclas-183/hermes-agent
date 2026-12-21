@@ -110,4 +110,25 @@ describe('Command screenshot capture', () => {
     finish(png)
     expect(await pending).toEqual({ ok: false, reason: 'expired' })
   })
+
+  it('takes an image the preparation already holds without capturing again, unless the request went stale', async () => {
+    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | null>>(async () => null)
+    const grabbed = new Uint8Array([137, 80, 78, 71, 1])
+    let ready!: (value: Uint8Array) => void
+    const prepare = vi.fn(() => new Promise<Uint8Array>(resolve => (ready = resolve)))
+    const capture = createScreenshotCapture({ captureWindow, hasScreenPermission: () => true, prepare })
+
+    const first = capture.take(7, capture.request(7, window)!)
+    await Promise.resolve()
+    ready(grabbed)
+    expect(await first).toEqual({ ok: true, png: grabbed })
+    expect(captureWindow).not.toHaveBeenCalled()
+
+    const stale = capture.take(7, capture.request(7, window)!)
+    await Promise.resolve()
+    capture.clear()
+    ready(grabbed)
+    expect(await stale).toEqual({ ok: false, reason: 'expired' })
+    expect(captureWindow).not.toHaveBeenCalled()
+  })
 })

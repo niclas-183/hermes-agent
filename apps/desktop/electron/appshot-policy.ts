@@ -48,8 +48,9 @@ const DEFAULTS = [
  * these: probing every Chromium-class window would add a helper run to every Electron app's
  * appshot, so a browser missing here is not probed and its sensitive sites do not ask (its
  * process-name rule still applies). The helper finds Chromium's and Firefox's address bars only.
+ * The resident helper's early-grab gate checks the same browsers (`grabPolicy`).
  */
-const BROWSERS: ReadonlySet<string> = new Set([
+export const BROWSERS: ReadonlySet<string> = new Set([
   'chrome.exe',
   'msedge.exe',
   'firefox.exe',
@@ -135,6 +136,21 @@ export function readOptions(saved?: Record<string, unknown>): AppshotOptions {
     sensitive: list,
     allowed: (names(allowed) ?? []).filter(name => list.includes(name))
   }
+}
+
+/** What the Windows helper's early-grab gate needs to know (GrabGate in command-screenshot-monitor-win.cs). */
+export interface GrabPolicy {
+  /** The sensitive entries that still ask: `sensitive` without `allowed`. */
+  pending: string[]
+  browsers: string[]
+}
+
+/**
+ * The entries that still ask are all the gate needs: an app or site on `pending` is never grabbed
+ * before main's own path (and its prompt) ran. Entries are validated names: no tab, no `|`.
+ */
+export function grabPolicy({ sensitive, allowed }: AppshotOptions): GrabPolicy {
+  return { pending: sensitive.filter(item => !allowed.includes(item)), browsers: [...BROWSERS] }
 }
 
 /** What goes to disk: the options and the list version `readOptions` migrates from. */

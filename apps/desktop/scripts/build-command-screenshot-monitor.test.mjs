@@ -8,7 +8,7 @@ vi.mock('node:child_process', () => ({
 }))
 
 const { execFileSync } = await import('node:child_process')
-const { buildCommandScreenshotMonitor, uiAutomationReferences, WINDOWS_HELPER_SOURCES } =
+const { buildCommandScreenshotMonitor, monitorReferences, uiAutomationReferences, WINDOWS_HELPER_SOURCES } =
   await import('./build-command-screenshot-monitor.mjs')
 const native = await import('./prepared-native-deps.mjs')
 const { WINDOWS_HUD_SOURCES } = await import('./build-hud-modifier-monitor.mjs')
@@ -93,6 +93,17 @@ describe('uiAutomationReferences', () => {
       '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationClient.dll',
       '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationTypes.dll',
       '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\WindowsBase.dll',
+    ])
+  })
+
+  // The resident monitor draws its early grab with GDI+ and reads an address bar with UIA.
+  it('gives the resident monitor Windows Forms, System.Drawing and the UIA client', () => {
+    const compiler = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'
+
+    expect(monitorReferences(compiler)).toEqual([
+      '/reference:System.Windows.Forms.dll',
+      '/reference:System.Drawing.dll',
+      ...uiAutomationReferences(compiler),
     ])
   })
 })

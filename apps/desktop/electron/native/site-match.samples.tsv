@@ -1,0 +1,28 @@
+# The address-bar cases matchSite (appshot-policy.ts) and SiteMatch (command-screenshot-monitor-win.cs)
+# must agree on, against the default sensitive list: <the matched entry, or - for none><TAB><address bar value>.
+# Read by appshot-policy.test.ts and command-screenshot-gesture.test.cs.
+web.whatsapp.com	web.whatsapp.com/
+web.whatsapp.com	https://web.whatsapp.com/
+web.whatsapp.com	WEB.WhatsApp.com
+web.whatsapp.com	web.whatsapp.com.
+web.telegram.org	http://web.telegram.org/k/#@chat
+discord.com/channels	discord.com/channels/123/456
+discord.com/app	https://discord.com/app
+mail.proton.me	mail.proton.me/u/0/inbox
+proton.me/mail	proton.me/mail/
+outlook.office.com	outlook.office.com/mail/inbox?x=1
+mail.google.com	https://someone@mail.google.com/mail/u/0
+-	discord.com/
+-	discord.com
+-	discord.com/application
+-	evil-web.whatsapp.com.example
+-	web.whatsapp.com.evil.com
+-	whatsapp.com
+-	my.web.whatsapp.com
+-	proton.me/pass
+-	proton.me
+-	https://web.whatsapp.com@evil.example/
+-	file:///C:/web.whatsapp.com
+-	chrome://settings
+-	web.whatsapp.com:bad
+-	search for web.whatsapp.com

@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { describe, expect, it, vi } from 'vitest'
 
-import { approveAppshot, changeOptions, matchSite, readOptions, savedOptions } from './appshot-policy'
+import { approveAppshot, BROWSERS, changeOptions, grabPolicy, matchSite, readOptions, savedOptions } from './appshot-policy'
 
 const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0, y: 0, width: 900, height: 600 }
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
@@ -110,6 +113,35 @@ describe('matchSite', () => {
   it('matches only entries still on the list', () => {
     expect(matchSite('web.whatsapp.com', ['signal.exe'])).toBeNull()
     expect(matchSite('example.com/notes/1', ['example.com/notes'])).toBe('example.com/notes')
+  })
+
+  // The same samples the Windows helper's gate (SiteMatch, command-screenshot-gesture.test.cs) is held to.
+  it('agrees with the early-grab gate on the shared samples', () => {
+    const samples = readFileSync(path.join(import.meta.dirname, 'native/site-match.samples.tsv'), 'utf8')
+      .split('\n')
+      .filter(line => line && !line.startsWith('#'))
+      .map(line => line.split('\t') as [string, string])
+
+    expect(samples.length).toBeGreaterThanOrEqual(25)
+
+    for (const [entry, url] of samples) {
+      expect(matchSite(url, defaults), url).toBe(entry === '-' ? null : entry)
+    }
+  })
+})
+
+describe('grabPolicy', () => {
+  it('sends the entries that still ask, and the browsers whose address bar is checked', () => {
+    const options = changeOptions(readOptions(), { allow: 'web.whatsapp.com' })
+    const { pending, browsers } = grabPolicy(changeOptions(options, { allow: 'slack.exe' }))
+
+    expect(pending).toContain('signal.exe')
+    expect(pending).toContain('mail.google.com')
+    expect(pending).not.toContain('web.whatsapp.com')
+    expect(pending).not.toContain('slack.exe')
+    expect(browsers).toEqual([...BROWSERS])
+    // The helper splits on these.
+    expect([...pending, ...browsers].some(entry => /[\t|\n]/.test(entry))).toBe(false)
   })
 })
 

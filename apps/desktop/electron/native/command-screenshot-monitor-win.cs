@@ -1,15 +1,26 @@
 // Built by the C# compiler included with Windows' .NET Framework, together with
-// raw-input-win.cs (the passive Raw Input plumbing), window-identity-win.cs and
-// command-screenshot-gesture.cs. It reports which window is in front when the
-// chord fires and never captures pixels; Electron's desktopCapturer does that
-// in the main process. While main shows the sensitive-app prompt it also reports,
-// content-free, whether the person moved on (ConsentWatch). Right after a chord it
-// may bring Hermes's own window forward, when main asks (RaiseGate).
+// raw-input-win.cs (the passive Raw Input plumbing), window-identity-win.cs,
+// address-bar-win.cs and command-screenshot-gesture.cs. It reports which window is
+// in front when the chord fires. When main's policy says the window needs no
+// consent (GrabGate), it grabs that one window at once into main's private grab
+// directory (WindowGrabber); everything else is left to main, which asks first and
+// captures with Electron's desktopCapturer. While main shows the sensitive-app
+// prompt it also reports, content-free, whether the person moved on (ConsentWatch).
+// Right after a chord it may bring Hermes's own window forward, when main asks
+// (RaiseGate).
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 // What the sensitive-app prompt's watch reports while the prompt is up but not in
@@ -147,6 +158,606 @@ internal sealed class RaiseGate
     }
 }
 
+// Main's "policy <gen>\t<chord>\t<hermesPid>\t<pending>\t<browsers>": the chord the person set
+// ("alt" or "ctrl"), Hermes's own process id, the sensitive entries that still ask (exe names
+// and site entries, '|'-joined, lower case) and the browsers whose address bar is checked for a
+// sensitive site. gen > 0 numbers it; capture lines echo it. Never changed once parsed: the input
+// thread hands the same instance to a chord's worker.
+internal sealed class GrabPolicy
+{
+    internal const string Prefix = "policy ";
+    internal readonly long Generation;
+    internal readonly string Chord;
+    internal readonly uint HermesPid;
+    internal readonly ReadOnlyCollection<string> Sites;
+    private readonly HashSet<string> pending, browsers;
+
+    private GrabPolicy(long generation, string chord, uint hermesPid, List<string> pending, List<string> browsers)
+    {
+        Generation = generation;
+        Chord = chord;
+        HermesPid = hermesPid;
+        this.pending = new HashSet<string>(pending, StringComparer.Ordinal);
+        this.browsers = new HashSet<string>(browsers, StringComparer.Ordinal);
+        List<string> sites = new List<string>();
+        foreach (string entry in pending)
+            if (SiteMatch.IsSite(entry)) sites.Add(entry);
+        Sites = sites.AsReadOnly();
+    }
+
+    internal bool Asks(string process)
+    {
+        return pending.Contains(process);
+    }
+
+    internal bool Browser(string process)
+    {
+        return browsers.Contains(process);
+    }
+
+    // Null for anything but a well-formed policy line.
+    internal static GrabPolicy Parse(string line)
+    {
+        if (!line.StartsWith(Prefix, StringComparison.Ordinal)) return null;
+        string[] parts = line.Substring(Prefix.Length).Split('\t');
+        long generation;
+        uint hermesPid;
+        if (parts.Length != 5 ||
+            !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out generation) || generation <= 0 ||
+            (parts[1] != "alt" && parts[1] != "ctrl") ||
+            !uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out hermesPid) || hermesPid == 0)
+            return null;
+        List<string> pending = Entries(parts[3]);
+        List<string> browsers = Entries(parts[4]);
+        return pending == null || browsers == null ? null : new GrabPolicy(generation, parts[1], hermesPid, pending, browsers);
+    }
+
+    // "" is no entry; an empty entry, or one that is not lower case, makes the line malformed.
+    private static List<string> Entries(string field)
+    {
+        List<string> entries = new List<string>();
+        if (field.Length == 0) return entries;
+        foreach (string entry in field.Split('|'))
+        {
+            if (entry.Length == 0 || entry != entry.ToLowerInvariant()) return null;
+            entries.Add(entry);
+        }
+        return entries;
+    }
+}
+
+// Whether the helper may grab the chord's window at once, before main has seen the chord.
+// "consent" does NOT mean "show a prompt": it means "no early grab", and main's own path
+// decides as it always has (approveAppshot: its own site probe, the prompt for a sensitive
+// entry, then the capture). So everything this gate cannot tell for sure (no policy yet, an
+// unidentified owner, a browser whose address bar is unreadable, password-protected, still
+// busy with an earlier read or not read within ReadMs) costs only the old, slower path, and no
+// pixel of a sensitive app or site is ever taken before it is known not to be one.
+// "skip": a chord that is not the one the person set, or Hermes's own window. Main ignores it as
+// it always has: no read, no grab, no request, no prompt.
+// The input thread keeps the current policy and answers Prefilter (no waiting); a chord's worker
+// answers Decide on the snapshot it was handed.
+internal sealed class GrabGate
+{
+    internal const string Allowed = "allowed", Consent = "consent", Skip = "skip";
+    // How long a chord's worker waits for a browser's address bar.
+    internal const int ReadMs = 150;
+    private GrabPolicy policy;
+
+    // The current policy, null while there is none. Read and written on the input thread only.
+    internal GrabPolicy Policy
+    {
+        get { return policy; }
+    }
+
+    // True for a policy line. A malformed one clears the policy: no early grab until a good one.
+    internal bool Command(string line)
+    {
+        if (line != "policy" && !line.StartsWith(GrabPolicy.Prefix, StringComparison.Ordinal)) return false;
+        policy = GrabPolicy.Parse(line);
+        return true;
+    }
+
+    internal void Clear()
+    {
+        policy = null;
+    }
+
+    // What can be told without reading anything: Skip, Consent, or null when a worker must decide.
+    // process: the owner's lower-case exe as the capture line reports it, null when unidentified;
+    // pid and ownerPid: the window's and its resolved owner's (0 when unidentified).
+    internal static string Prefilter(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process)
+    {
+        if (policy == null) return Consent;
+        if (chord != policy.Chord || pid == policy.HermesPid || ownerPid == policy.HermesPid) return Skip;
+        if (process == null || process == WindowIdentity.FrameHostProcess || policy.Asks(process)) return Consent;
+        return null;
+    }
+
+    // The whole answer. readUrl: the address bar's value, or null when it cannot tell (bounded by
+    // the caller); asked only for a browser while a sensitive site still asks, never on Prefilter's.
+    internal static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
+        Func<string> readUrl)
+    {
+        string known = Prefilter(policy, chord, pid, ownerPid, process);
+        if (known != null) return known;
+        if (policy.Browser(process) && policy.Sites.Count > 0 && !OffSite(readUrl, policy.Sites)) return Consent;
+        return Allowed;
+    }
+
+    // True only for a URL read in time that is on no pending site.
+    private static bool OffSite(Func<string> readUrl, IEnumerable<string> sites)
+    {
+        string url;
+        try
+        {
+            url = readUrl();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        bool plain;
+        return url != null && SiteMatch.Find(url, sites, out plain) == null && plain;
+    }
+}
+
+// At most one chord worker runs at a time: claimed on the input thread, released by the worker.
+internal sealed class WorkerSlot
+{
+    private int busy;
+
+    internal bool TryEnter()
+    {
+        return Interlocked.CompareExchange(ref busy, 1, 0) == 0;
+    }
+
+    internal void Exit()
+    {
+        Interlocked.Exchange(ref busy, 0);
+    }
+}
+
+// What a chord's worker needs, gathered on the input thread and never changed after.
+internal sealed class ChordTarget
+{
+    internal readonly string Chord, Process, IdentityLine;
+    internal readonly IntPtr Window;
+    internal readonly uint Pid, OwnerPid;
+    internal readonly long Seq, InputNs;
+
+    internal ChordTarget(string chord, IntPtr window, uint pid, uint ownerPid, string process, string identityLine,
+        long seq, long inputNs)
+    {
+        Chord = chord;
+        Window = window;
+        Pid = pid;
+        OwnerPid = ownerPid;
+        Process = process;
+        IdentityLine = identityLine;
+        Seq = seq;
+        InputNs = inputNs;
+    }
+}
+
+// matchSite (appshot-policy.ts) for the gate: the site entry an address bar's value is on, or
+// null. The scheme is optional and only http(s) can match; the host must equal the entry's
+// (case-folded, one trailing dot ignored, no subdomain wildcard), and an entry's one path
+// segment the URL's first (case-folded). plain is false when the value is one this small parser
+// may read differently from a browser's URL parser (a host that is not plain ASCII, a port that
+// is not a number, an escape or dot segment first): the gate then never grabs early.
+// site-match.samples.tsv holds the cases both implementations are checked against.
+internal static class SiteMatch
+{
+    private static readonly Regex Scheme = new Regex("^[a-z][a-z0-9+.-]*://",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Executable = new Regex("^[a-z0-9_.-][a-z0-9_ .-]{0,255}\\.exe\\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex SiteEntry = new Regex(
+        "^(?=[^/]{1,253}(?:/|\\z))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?" +
+        "(?:/[a-z0-9._~-]{1,64})?\\z", RegexOptions.CultureInvariant);
+    private static readonly char[] AuthorityEnd = { '/', '?', '#', '\\' };
+
+    // A site entry as appshot-policy.ts's site(): no exe name, a lower-case host and at most one segment.
+    internal static bool IsSite(string entry)
+    {
+        return !Executable.IsMatch(entry) && SiteEntry.IsMatch(entry);
+    }
+
+    internal static string Find(string url, IEnumerable<string> entries, out bool plain)
+    {
+        string host, segment;
+        plain = Parse(url, out host, out segment);
+        if (host == null) return null;
+        foreach (string entry in entries)
+        {
+            if (!IsSite(entry)) continue;
+            int slash = entry.IndexOf('/');
+            string entryHost = slash < 0 ? entry : entry.Substring(0, slash);
+            if (entryHost == host && (slash < 0 || entry.Substring(slash + 1) == segment)) return entry;
+        }
+        return null;
+    }
+
+    // host null: nothing can match (another scheme, or not plain).
+    private static bool Parse(string url, out string host, out string segment)
+    {
+        host = segment = null;
+        string rest = url;
+        if (Scheme.IsMatch(url))
+        {
+            int colon = url.IndexOf("://", StringComparison.Ordinal);
+            string scheme = url.Substring(0, colon).ToLowerInvariant();
+            // file:, chrome: and the like: never a site, read exactly as matchSite reads them.
+            if (scheme != "http" && scheme != "https") return true;
+            rest = url.Substring(colon + 3);
+        }
+        int end = rest.IndexOfAny(AuthorityEnd);
+        string authority = end < 0 ? rest : rest.Substring(0, end);
+        string path = end >= 0 && (rest[end] == '/' || rest[end] == '\\') ? rest.Substring(end + 1) : "";
+        authority = authority.Substring(authority.LastIndexOf('@') + 1);
+        int port = authority.IndexOf(':');
+        if (port >= 0)
+        {
+            if (!Port(authority.Substring(port + 1))) return false;
+            authority = authority.Substring(0, port);
+        }
+        string name = authority.ToLowerInvariant();
+        if (name.EndsWith(".", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 1);
+        int segmentEnd = path.IndexOfAny(AuthorityEnd);
+        string first = (segmentEnd < 0 ? path : path.Substring(0, segmentEnd)).ToLowerInvariant();
+        if (!PlainHost(name) || first == "." || first == ".." || first.IndexOf('%') >= 0) return false;
+        host = name;
+        segment = first;
+        return true;
+    }
+
+    // Empty, or digits up to 65535: what a URL parser accepts.
+    private static bool Port(string value)
+    {
+        if (value.Length == 0) return true;
+        int number;
+        return value.Length <= 5 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
+            number <= 65535;
+    }
+
+    private static bool PlainHost(string name)
+    {
+        if (name.Length == 0) return false;
+        foreach (char c in name)
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-')) return false;
+        return true;
+    }
+}
+
+// A PrintWindow of a window it cannot render (some GPU surfaces) comes back one flat colour,
+// mostly black. A 16 x 16 grid of samples, alpha ignored: all equal is blank.
+internal static class BlankCheck
+{
+    internal const int Grid = 16;
+
+    // The index-th of Grid sample positions along an edge of size pixels: cell centres.
+    internal static int Sample(int index, int size)
+    {
+        return (int)((2L * index + 1) * size / (2 * Grid));
+    }
+
+    // pixel(x, y): a 0xAARRGGBB value inside a width x height picture.
+    internal static bool Blank(int width, int height, Func<int, int, int> pixel)
+    {
+        int first = pixel(Sample(0, width), Sample(0, height)) & 0xFFFFFF;
+        for (int y = 0; y < Grid; y++)
+            for (int x = 0; x < Grid; x++)
+                if ((pixel(Sample(x, width), Sample(y, height)) & 0xFFFFFF) != first) return false;
+        return true;
+    }
+}
+
+// The chord's times in nanoseconds of the clock Node's process.hrtime.bigint() reads on
+// Windows: libuv's uv_hrtime() is uv__hrtime(UV__NANOSEC) (src/uv-common.c), which in
+// src/win/util.c divides QueryPerformanceCounter by QueryPerformanceFrequency / 1e9.
+// Stopwatch.GetTimestamp() and Stopwatch.Frequency are that same counter and frequency
+// (Stopwatch.IsHighResolution on every supported Windows), so main subtracts directly.
+internal static class ChordClock
+{
+    // Integer math in two parts, so a long uptime never overflows.
+    internal static long Nanoseconds(long timestamp, long frequency)
+    {
+        return timestamp / frequency * 1000000000L + timestamp % frequency * 1000000000L / frequency;
+    }
+
+    // The input's own time: when the helper saw it, less the milliseconds GetMessageTime's tick says it waited.
+    internal static long InputNs(long detectedNs, int ageMs)
+    {
+        return detectedNs - Math.Max(0, ageMs) * 1000000L;
+    }
+
+    internal static long Now()
+    {
+        return Nanoseconds(Stopwatch.GetTimestamp(), Stopwatch.Frequency);
+    }
+}
+
+// The grab worker's one line per allowed chord: a file name in main's grab directory, or a
+// failure from a fixed set. Never a title, a path or text.
+internal static class GrabLine
+{
+    internal const string Moved = "moved", PrintFailed = "printwindow", Blank = "blank", EncodeFailed = "encode",
+        WriteFailed = "write";
+
+    internal static string Saved(long seq, string name, long grabNs)
+    {
+        return string.Format(CultureInfo.InvariantCulture, "{{\"type\":\"grab\",\"seq\":{0},\"file\":\"{1}\",\"grabNs\":{2}}}",
+            seq, name, grabNs);
+    }
+
+    internal static string Failed(long seq, string code)
+    {
+        return string.Format(CultureInfo.InvariantCulture, "{{\"type\":\"grab\",\"seq\":{0},\"failed\":\"{1}\"}}", seq, code);
+    }
+}
+
+// The gate's address-bar read, on an MTA worker (UI Automation wants one, and a call into a hung
+// browser cannot be cancelled, only abandoned). One read at a time: while an abandoned read still
+// runs, Read answers null at once.
+internal sealed class AddressBarReader
+{
+    private int busy;
+
+    // The URL, or null: no browser or address bar, a password field, an error, or not done in timeoutMs.
+    internal string Read(IntPtr window, int timeoutMs)
+    {
+        string windowClass = WindowIdentity.ClassName(window);
+        if (!AddressBar.Browser(windowClass)) return null;
+        string[] url = new string[1];
+        return Run(delegate() { url[0] = AddressBar.Read(window, windowClass); }, timeoutMs) ? url[0] : null;
+    }
+
+    // Started from the input thread and never waited for.
+    internal void Warm()
+    {
+        Run(AddressBar.Warm, 0);
+    }
+
+    // False when busy, or not done within timeoutMs (0: not waited for at all).
+    private bool Run(Action read, int timeoutMs)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return false;
+        Thread worker = new Thread(delegate()
+        {
+            try
+            {
+                read();
+            }
+            catch (Exception)
+            {
+                // ElementNotAvailableException, COMException, a dead target: no URL.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref busy, 0);
+            }
+        });
+        worker.SetApartmentState(ApartmentState.MTA);
+        worker.IsBackground = true;
+        worker.Start();
+        return timeoutMs > 0 && worker.Join(timeoutMs);
+    }
+}
+
+// The early grab of a window GrabGate allowed, on that chord's worker (ChordWorker), into main's
+// grab directory under a random name: exactly one grab line. It first checks that the exact
+// window is still the one in front, as --verify does, and never captures another.
+internal sealed class WindowGrabber
+{
+    // The longer edge, as Electron's capture path bounds it (quick-entry-capture-win32.ts).
+    private const int MaxEdge = 4096;
+    // PW_RENDERFULLCONTENT: DirectComposition content too (Chromium, UWP), Windows 8.1 and later.
+    private const uint RenderFullContent = 2;
+    // DWMWA_EXTENDED_FRAME_BOUNDS; BI_RGB; DIB_RGB_COLORS.
+    private const int ExtendedFrameBounds = 9;
+    private const uint Rgb = 0, RgbColors = 0;
+
+    // Filled only by P/Invoke out parameters, which CS0649 cannot see under /warnaserror+.
+#pragma warning disable 0649
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GrabRect
+    {
+        internal int Left, Top, Right, Bottom;
+    }
+
+    // BITMAPINFOHEADER. A BI_RGB 32-bpp DIB has no colour table, so CreateDIBSection reads only this.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        internal uint Size;
+        internal int Width, Height;
+        internal ushort Planes, BitCount;
+        internal uint Compression, SizeImage;
+        internal int XPelsPerMeter, YPelsPerMeter;
+        internal uint ClrUsed, ClrImportant;
+    }
+#pragma warning restore 0649
+
+    [DllImport("user32.dll")]
+    private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out GrabRect rect);
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int DwmGetWindowBounds(IntPtr window, int attribute, out GrabRect value, int size);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfoHeader info, uint usage, out IntPtr bits,
+        IntPtr section, uint offset);
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr dc, IntPtr gdiObject);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr gdiObject);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr dc);
+
+    private readonly string directory;
+
+    // directory: main's --grab-dir, null without one (then nothing is ever grabbed).
+    internal WindowGrabber(string directory)
+    {
+        this.directory = directory;
+    }
+
+    internal bool Enabled
+    {
+        get { return directory != null; }
+    }
+
+    // The grab line. process, pid and ownerPid are the capture line's identity.
+    internal string Grab(long seq, IntPtr window, uint pid, uint ownerPid, string process)
+    {
+        if (!CommandScreenshotInput.InFront(window.ToInt64().ToString(CultureInfo.InvariantCulture),
+                pid.ToString(CultureInfo.InvariantCulture), ownerPid.ToString(CultureInfo.InvariantCulture), process))
+            return GrabLine.Failed(seq, GrabLine.Moved);
+        byte[] png;
+        string failure = Render(window, out png);
+        if (failure != null) return GrabLine.Failed(seq, failure);
+        string name;
+        return Write(png, out name) ? GrabLine.Saved(seq, name, ChordClock.Now()) : GrabLine.Failed(seq, GrabLine.WriteFailed);
+    }
+
+    // The window through PrintWindow into a 32-bpp top-down DIB the size of its window rect, cropped
+    // to the DWM extended frame (no invisible resize borders), as PNG; null png with a failure code.
+    private static string Render(IntPtr window, out byte[] png)
+    {
+        png = null;
+        GrabRect frame, bounds;
+        if (!GetWindowRect(window, out frame)) return GrabLine.PrintFailed;
+        if (DwmGetWindowBounds(window, ExtendedFrameBounds, out bounds, Marshal.SizeOf(typeof(GrabRect))) != 0)
+            bounds = frame;
+        int width = frame.Right - frame.Left;
+        int height = frame.Bottom - frame.Top;
+        Rectangle crop = Rectangle.Intersect(new Rectangle(0, 0, Math.Max(width, 0), Math.Max(height, 0)),
+            new Rectangle(bounds.Left - frame.Left, bounds.Top - frame.Top, bounds.Right - bounds.Left,
+                bounds.Bottom - bounds.Top));
+        if (crop.Width <= 0 || crop.Height <= 0) return GrabLine.PrintFailed;
+        IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+        if (dc == IntPtr.Zero) return GrabLine.PrintFailed;
+        IntPtr dib = IntPtr.Zero, previous = IntPtr.Zero;
+        try
+        {
+            BitmapInfoHeader header = new BitmapInfoHeader();
+            header.Size = (uint)Marshal.SizeOf(typeof(BitmapInfoHeader));
+            header.Width = width;
+            // Negative: top-down rows, so row y starts at y * width * 4.
+            header.Height = -height;
+            header.Planes = 1;
+            header.BitCount = 32;
+            header.Compression = Rgb;
+            IntPtr bits;
+            dib = CreateDIBSection(dc, ref header, RgbColors, out bits, IntPtr.Zero, 0);
+            if (dib == IntPtr.Zero) return GrabLine.PrintFailed;
+            previous = SelectObject(dc, dib);
+            if (!PrintWindow(window, dc, RenderFullContent)) return GrabLine.PrintFailed;
+            if (BlankCheck.Blank(crop.Width, crop.Height, delegate(int x, int y)
+                {
+                    return Marshal.ReadInt32(bits, ((crop.Top + y) * width + crop.Left + x) * 4);
+                }))
+                return GrabLine.Blank;
+            png = Encode(bits, width, height, crop);
+            return png == null ? GrabLine.EncodeFailed : null;
+        }
+        finally
+        {
+            if (previous != IntPtr.Zero) SelectObject(dc, previous);
+            if (dib != IntPtr.Zero) DeleteObject(dib);
+            DeleteDC(dc);
+        }
+    }
+
+    // Format32bppRgb throughout, so whatever PrintWindow left in the alpha byte never reaches the
+    // PNG. Bicubic downscaling to MaxEdge, else an exact copy. Null when GDI+ fails.
+    private static byte[] Encode(IntPtr bits, int width, int height, Rectangle crop)
+    {
+        double scale = Math.Min(1.0, (double)MaxEdge / Math.Max(crop.Width, crop.Height));
+        int outWidth = Math.Min(MaxEdge, Math.Max(1, (int)Math.Ceiling(crop.Width * scale)));
+        int outHeight = Math.Min(MaxEdge, Math.Max(1, (int)Math.Ceiling(crop.Height * scale)));
+        try
+        {
+            using (Bitmap source = new Bitmap(width, height, width * 4, PixelFormat.Format32bppRgb, bits))
+            using (Bitmap picture = scale < 1 ? Scaled(source, crop, outWidth, outHeight)
+                : source.Clone(crop, PixelFormat.Format32bppRgb))
+            using (MemoryStream stream = new MemoryStream())
+            {
+                picture.Save(stream, ImageFormat.Png);
+                return stream.ToArray();
+            }
+        }
+        catch (Exception)
+        {
+            // GDI+ reports a failed draw or encode as ExternalException, ArgumentException or OutOfMemoryException.
+            return null;
+        }
+    }
+
+    private static Bitmap Scaled(Bitmap source, Rectangle crop, int width, int height)
+    {
+        Bitmap picture = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+        using (Graphics graphics = Graphics.FromImage(picture))
+        using (ImageAttributes edges = new ImageAttributes())
+        {
+            graphics.CompositingMode = CompositingMode.SourceCopy;
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            // Mirrors the edge pixels instead of blending in transparent black.
+            edges.SetWrapMode(WrapMode.TileFlipXY);
+            graphics.DrawImage(source, new Rectangle(0, 0, width, height), crop.X, crop.Y, crop.Width, crop.Height,
+                GraphicsUnit.Pixel, edges);
+        }
+        return picture;
+    }
+
+    // "<32 lower-case hex>.png", created new: never an existing file.
+    private bool Write(byte[] png, out string name)
+    {
+        byte[] random = new byte[16];
+        using (RNGCryptoServiceProvider generator = new RNGCryptoServiceProvider())
+            generator.GetBytes(random);
+        name = BitConverter.ToString(random).Replace("-", "").ToLowerInvariant() + ".png";
+        string path = Path.Combine(directory, name);
+        bool created = false;
+        try
+        {
+            using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                file.Write(png, 0, png.Length);
+            }
+            return true;
+        }
+        catch (Exception)
+        {
+            // IOException, UnauthorizedAccessException: a full disk, a removed directory. An exception
+            // left on this worker would end the helper.
+            if (created) Delete(path);
+            return false;
+        }
+    }
+
+    private static void Delete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Main clears leftovers when its monitor next starts.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // As above.
+        }
+    }
+}
+
 // --verify: after "Allow", the prompt hides and Windows hands the foreground back,
 // which can take a moment. Poll for the exact target until the deadline; never
 // accept another window.
@@ -163,6 +774,55 @@ internal static class ForegroundWait
             if (left <= 0) return false;
             sleep((int)Math.Min(StepMs, left));
         }
+    }
+}
+
+// One background thread per chord the input thread cannot answer at once: the gate (with its
+// bounded address-bar read), then the capture line, then, when allowed, the grab and its line.
+// Both lines come from this one thread, so a chord's capture line always comes before its grab
+// line. At most one runs at a time (WorkerSlot), and the input thread never waits for it: it is a
+// plain MTA thread, so the read's bounded Join pumps no window messages.
+internal sealed class ChordWorker
+{
+    private readonly WorkerSlot slot = new WorkerSlot();
+    private readonly AddressBarReader addressBar;
+    private readonly WindowGrabber grabber;
+
+    internal ChordWorker(AddressBarReader addressBar, WindowGrabber grabber)
+    {
+        this.addressBar = addressBar;
+        this.grabber = grabber;
+    }
+
+    // False, and nothing started, while an earlier chord's worker still runs. policy: the input
+    // thread's snapshot, which this chord is decided on whatever arrives meanwhile.
+    internal bool TryStart(GrabPolicy policy, ChordTarget target)
+    {
+        if (!slot.TryEnter()) return false;
+        Thread worker = new Thread(delegate()
+        {
+            try
+            {
+                Run(policy, target);
+            }
+            finally
+            {
+                slot.Exit();
+            }
+        });
+        worker.IsBackground = true;
+        worker.Start();
+        return true;
+    }
+
+    private void Run(GrabPolicy policy, ChordTarget target)
+    {
+        string decision = GrabGate.Decide(policy, target.Chord, target.Pid, target.OwnerPid, target.Process,
+            delegate() { return addressBar.Read(target.Window, GrabGate.ReadMs); });
+        RawInputMonitor.Emit(CommandScreenshotInput.GatedLine(target.IdentityLine, decision, policy.Generation, target.Seq,
+            target.InputNs, ChordClock.Now()));
+        if (decision == GrabGate.Allowed)
+            RawInputMonitor.Emit(grabber.Grab(target.Seq, target.Window, target.Pid, target.OwnerPid, target.Process));
     }
 }
 
@@ -251,9 +911,22 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private long clock;
     private readonly ConsentWatch consent = new ConsentWatch();
     private readonly RaiseGate raise = new RaiseGate();
+    private readonly GrabGate gate = new GrabGate();
+    private readonly AddressBarReader addressBar = new AddressBarReader();
+    private readonly WindowGrabber grabber;
+    private readonly ChordWorker chords;
+    // Numbers each capture line, so its grab line can name it. Input thread only.
+    private long seq;
+    private bool warmed;
     // Held while hooked: the hook calls back through this delegate, so it must not be collected.
     private WinEventProc foregroundProc;
     private IntPtr foregroundHook;
+
+    internal CommandScreenshotInput(string grabDirectory)
+    {
+        grabber = new WindowGrabber(grabDirectory);
+        chords = new ChordWorker(addressBar, grabber);
+    }
 
     public void Key(int key, bool down, bool synthetic)
     {
@@ -264,7 +937,7 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         long now = clock;
         if (down) gesture.Prune(KeyDown, now);
         int chord = gesture.Update(key, down, synthetic, now);
-        if (chord != 0 && Capture(chord == 1 ? "alt" : "ctrl")) raise.Chord(now);
+        if (chord != 0 && Capture(chord == 1 ? "alt" : "ctrl", tick)) raise.Chord(now);
         if (consent.Active) Report(consent.Key(key, down, Root(GetForegroundWindow())));
     }
 
@@ -283,9 +956,9 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
             Report(consent.Mouse(buttonFlags, Root(GetForegroundWindow()), RootUnderCursor()));
     }
 
-    // Main's raise line after an appshot, and its watch/unwatch lines for the sensitive-app
-    // prompt. The foreground hook lives only while a watch does; out of context, it calls
-    // back on this thread.
+    // Main's raise line after an appshot, its policy lines for the early grab, and its
+    // watch/unwatch lines for the sensitive-app prompt. The foreground hook lives only while a
+    // watch does; out of context, it calls back on this thread.
     public void Command(string line)
     {
         long window;
@@ -294,6 +967,13 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (raised != null)
         {
             RawInputMonitor.Emit(RaiseGate.Line(raised == RaiseGate.Ok ? Raise(window, pid) : raised));
+            return;
+        }
+        if (gate.Command(line))
+        {
+            // UI Automation loads on a worker now, not inside the first chord's site check.
+            if (!warmed) addressBar.Warm();
+            warmed = true;
             return;
         }
         if (!consent.Command(line)) return;
@@ -312,6 +992,12 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         }
         // Something else may already have come to the front before the prompt showed.
         Report(consent.Foreground(Root(GetForegroundWindow())));
+    }
+
+    // The lost line may have been a policy: no early grab until main sends its next one.
+    public void Dropped()
+    {
+        gate.Clear();
     }
 
     private void OnForeground(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint thread,
@@ -398,9 +1084,12 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         return DwmGetWindowFlag(window, 14, out cloaked, 4) == 0 && cloaked != 0;
     }
 
-    // True when a capture line went out.
-    private static bool Capture(string chord)
+    // True when the chord had a target (RaiseGate counts it). inputTick: the chord's key, by
+    // GetMessageTime. Only the cheap identification runs here, on the input thread; whatever
+    // needs a read or a grab goes to the chord's worker, which sends the capture line then.
+    private bool Capture(string chord, int inputTick)
     {
+        long detected = ChordClock.Now();
         // The desktop, the taskbar or a hidden window is not a capture target,
         // and a missed target never broadens into a full-display capture.
         IntPtr window = GetForegroundWindow();
@@ -421,9 +1110,34 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // the app itself. A limited process query only: no window content is read.
         WindowOwner owner;
         bool found = WindowIdentity.Identify(window, out owner) == WindowLookup.Found;
-        RawInputMonitor.Emit(CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid,
-            found ? owner.Process : null, owner == null ? 0 : owner.Pid, found ? owner.App : null));
+        // The process exactly as the line reports it, which is what main's checks see.
+        string process = found && PlainProcessName(owner.Process) ? owner.Process : null;
+        uint ownerPid = owner == null ? 0 : owner.Pid;
+        string line = CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid, process, ownerPid,
+            found ? owner.App : null);
+        long chordSeq = ++seq;
+        long inputNs = ChordClock.InputNs(detected, unchecked(Environment.TickCount - inputTick));
+        // The worker decides on this snapshot, whatever policy line arrives meanwhile.
+        GrabPolicy policy = gate.Policy;
+        string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process);
+        if (known == null && !grabber.Enabled) known = GrabGate.Consent;
+        // Only a chord its policy may allow goes to a worker; while one still runs, main's own path decides.
+        if (known != null || !chords.TryStart(policy, new ChordTarget(chord, window, pid, ownerPid, process, line,
+                chordSeq, inputNs)))
+            RawInputMonitor.Emit(GatedLine(line, known ?? GrabGate.Consent, policy == null ? 0 : policy.Generation,
+                chordSeq, inputNs, ChordClock.Now()));
         return true;
+    }
+
+    // The capture line with the gate's answer and the chord's times appended: gen is the policy the
+    // gate used (0: none), seq names this chord's grab line, inputNs and lineNs are ChordClock times
+    // of the chord's key and of this line.
+    internal static string GatedLine(string captureLine, string gate, long generation, long seq, long inputNs,
+        long lineNs)
+    {
+        return captureLine.Substring(0, captureLine.Length - 1) + string.Format(CultureInfo.InvariantCulture,
+            ",\"gate\":\"{0}\",\"gen\":{1},\"seq\":{2},\"inputNs\":{3},\"lineNs\":{4}}}", gate, generation, seq,
+            inputNs, lineNs);
     }
 
     // The rect is physical pixels (the helper is per-monitor DPI aware). pid is
@@ -493,12 +1207,31 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         SetProcessDPIAware();
     }
 
-    // args: --verify <hwnd> <pid> <ownerPid> <process>.
-    private static bool InFront(string[] args)
+    // The exact window (decimal HWND) is the one in front, shown and owned as named: --verify's
+    // check, and the early grab's before it renders.
+    internal static bool InFront(string window, string pid, string ownerPid, string process)
     {
         IntPtr target = GetForegroundWindow();
-        return target.ToInt64().ToString(CultureInfo.InvariantCulture) == args[1] && IsWindowVisible(target) &&
-            !IsIconic(target) && !Cloaked(target) && WindowIdentity.Matches(target, args[2], args[3], args[4]);
+        return target.ToInt64().ToString(CultureInfo.InvariantCulture) == window && IsWindowVisible(target) &&
+            !IsIconic(target) && !Cloaked(target) && WindowIdentity.Matches(target, pid, ownerPid, process);
+    }
+
+    // --grab-dir <path>: main's private directory for early grabs, absolute and existing. Null
+    // without a usable one: then nothing is ever grabbed early.
+    private static string GrabDirectory(string[] args)
+    {
+        int index = Array.IndexOf(args, "--grab-dir");
+        if (index < 0 || index + 1 >= args.Length) return null;
+        string path = args[index + 1];
+        try
+        {
+            return Path.IsPathRooted(path) && Directory.Exists(path) ? path : null;
+        }
+        catch (ArgumentException)
+        {
+            // Invalid path characters: the chord still works, only never grabbed early.
+            return null;
+        }
     }
 
     [STAThread]
@@ -511,13 +1244,13 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         {
             if (args.Length != 5) return 1;
             Stopwatch elapsed = Stopwatch.StartNew();
-            return ForegroundWait.Until(delegate() { return InFront(args); },
+            return ForegroundWait.Until(delegate() { return InFront(args[1], args[2], args[3], args[4]); },
                 delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep) ? 0 : 1;
         }
         return RawInputMonitor.Run(args, "Hermes screenshot chord input", delegate()
         {
             MakeDpiAware();
-            return new CommandScreenshotInput();
+            return new CommandScreenshotInput(GrabDirectory(args));
         });
     }
 }

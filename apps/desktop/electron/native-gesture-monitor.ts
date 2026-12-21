@@ -30,6 +30,8 @@ export interface NativeGestureOptions {
 
 interface MonitorOptions<T> extends NativeGestureOptions {
   path: string
+  /** Passed on every start, before the permission flag; never through a shell. */
+  args?: readonly string[]
   parseGesture: (value: Record<string, unknown>) => T | null
 }
 
@@ -49,7 +51,8 @@ export class NativeGestureMonitor<T> {
     let child: MonitorChild
 
     try {
-      child = (this.options.spawn ?? nodeSpawn)(this.options.path, requestPermission ? ['--request-permission'] : [], {
+      const args = [...(this.options.args ?? []), ...(requestPermission ? ['--request-permission'] : [])]
+      child = (this.options.spawn ?? nodeSpawn)(this.options.path, args, {
         stdio: ['pipe', 'pipe', 'ignore'],
         shell: false,
         detached: false,

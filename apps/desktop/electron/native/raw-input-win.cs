@@ -30,6 +30,9 @@ internal interface IRawInputListener
 internal interface IRawInputCommands
 {
     void Command(string line);
+    // A line was dropped (the queue was full), after the lines queued with it ran:
+    // whatever state a lost line would have set is unknown.
+    void Dropped();
 }
 
 internal static class RawInput
@@ -138,6 +141,8 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     private readonly IntPtr buffer = Marshal.AllocHGlobal(64);
     private readonly int headerSize = Marshal.SizeOf(typeof(RawHeader));
     private readonly IntPtr handle;
+    // 1 while a dropped line has not been reported to the listener.
+    private int dropped;
 
     internal RawInputWindow(string caption, IRawInputListener listener)
     {
@@ -164,8 +169,9 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     // Safe from any thread: hands one stdin line to the listener on the window's thread.
     internal void Post(string line)
     {
-        if (commandListener == null || commands.Count >= MaxQueuedCommands) return;
-        commands.Enqueue(line);
+        if (commandListener == null) return;
+        if (commands.Count >= MaxQueuedCommands) Interlocked.Exchange(ref dropped, 1);
+        else commands.Enqueue(line);
         PostMessage(handle, WmCommand, IntPtr.Zero, IntPtr.Zero);
     }
 
@@ -173,6 +179,7 @@ internal sealed class RawInputWindow : NativeWindow, IDisposable
     {
         string line;
         while (commands.TryDequeue(out line)) commandListener.Command(line);
+        if (Interlocked.Exchange(ref dropped, 0) != 0) commandListener.Dropped();
     }
 
     private void ReadInput(IntPtr input)
@@ -229,8 +236,10 @@ internal static class RawInputMonitor
     // an unbounded queue. Stdin EOF tears down Raw Input registration on exit.
     private static readonly BlockingCollection<string> Output = new BlockingCollection<string>(16);
 
-    // Longer stdin lines are dropped whole: main's commands are a few short words.
-    private const int MaxLineChars = 128;
+    // Longer stdin lines are dropped whole. The longest command is the appshot policy line:
+    // at most 256 sensitive entries of at most 319 chars each, plus the browser list, about
+    // 82,000 chars.
+    internal const int MaxLineChars = 128 * 1024;
 
     internal static void Emit(string message)
     {

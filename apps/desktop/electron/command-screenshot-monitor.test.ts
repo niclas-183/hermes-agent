@@ -341,6 +341,144 @@ test('Windows: asks the helper to raise Hermes over stdin and settles only on a 
   }
 })
 
+test("Windows: hands the helper main's grab directory and its policy, never before it is ready", () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const written = () => write.mock.calls.map(call => String(call[0]))
+  const spawn = vi.fn((_command: string, _args: string[], _options: SpawnOptions) => child)
+  const grabDir = 'C:\\Users\\me\\AppData\\Local\\Temp\\hermes-appshot'
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn, grabDir })
+  const policy = {
+    chord: 'alt' as const,
+    hermesPid: 4321,
+    pending: ['signal.exe', 'web.whatsapp.com', 'discord.com/channels'],
+    browsers: ['chrome.exe', 'msedge.exe']
+  }
+  monitor.start(
+    () => undefined,
+    () => undefined,
+    true
+  )
+
+  // An argument, never through a shell: a path with spaces stays one argument.
+  assert.deepEqual(spawn.mock.calls[0]?.[1], ['--grab-dir', grabDir, '--request-permission'])
+  assert.equal(spawn.mock.calls[0]?.[2].shell, false)
+  assert.equal(monitor.policy(1, policy), false)
+  child.stdout.write('{"type":"ready"}\n')
+
+  for (const gen of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+    assert.equal(monitor.policy(gen, policy), false)
+  }
+  for (const bad of [{ chord: 'shift' }, { hermesPid: 0 }, { hermesPid: 1.5 }, { hermesPid: 0x100000000 }]) {
+    assert.equal(monitor.policy(3, { ...policy, ...bad } as typeof policy), false)
+  }
+  assert.equal(monitor.policy(3, policy), true)
+  assert.equal(monitor.policy(4, { chord: 'ctrl', hermesPid: 1, pending: [], browsers: [] }), true)
+  assert.deepEqual(written(), [
+    'policy 3\talt\t4321\tsignal.exe|web.whatsapp.com|discord.com/channels\tchrome.exe|msedge.exe\n',
+    'policy 4\tctrl\t1\t\t\n'
+  ])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test('macOS: the helper gets no grab directory and no policy line', () => {
+  const child = new FakeChild()
+  const write = vi.spyOn(child.stdin, 'write')
+  const spawn = vi.fn((_command: string, _args: string[], _options: SpawnOptions) => child)
+  const monitor = new CommandScreenshotMonitor({ platform: 'darwin', spawn, grabDir: '/tmp/hermes-appshot' })
+  monitor.start(
+    () => undefined,
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+
+  assert.deepEqual(spawn.mock.calls[0]?.[1], [])
+  assert.equal(monitor.policy(1, { chord: 'alt', hermesPid: 1, pending: [], browsers: [] }), false)
+  assert.equal(write.mock.calls.length, 0)
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test("Windows: keeps the gate's answer whole or not at all, and the chord's times only when well-formed", () => {
+  const child = new FakeChild()
+  const captures: CommandScreenshotCapture[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+  const base = { type: 'capture', windowId: 9, width: 10, height: 20, pid: 7 }
+  const times = { inputNs: 8_640_000_000_000_000, lineNs: 8_640_000_012_000_000 }
+  const lines = [
+    { gate: 'allowed', gen: 3, seq: 7, ...times },
+    { gate: 'consent', gen: 0, seq: 1 },
+    { gate: 'skip', gen: 3, seq: 2 },
+    { gate: 'maybe', gen: 3, seq: 7 },
+    { gate: 'allowed', gen: 3 },
+    { gate: 'allowed', gen: -1, seq: 7 },
+    { gate: 'allowed', gen: 3, seq: 0 },
+    { gate: 'allowed', gen: '3', seq: 7 },
+    { inputNs: -1, lineNs: 1.5 }
+  ]
+  for (const extra of lines) {
+    child.stdout.write(`${JSON.stringify({ ...base, ...extra })}\n`)
+  }
+
+  assert.deepEqual(
+    captures.map(({ gate, gen, seq, inputNs, lineNs }) => ({ gate, gen, seq, inputNs, lineNs })),
+    [
+      { gate: 'allowed', gen: 3, seq: 7, ...times },
+      { gate: 'consent', gen: 0, seq: 1, inputNs: undefined, lineNs: undefined },
+      { gate: 'skip', gen: 3, seq: 2, inputNs: undefined, lineNs: undefined },
+      ...Array(6).fill({ gate: undefined, gen: undefined, seq: undefined, inputNs: undefined, lineNs: undefined })
+    ]
+  )
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test('Windows: routes only well-formed grab lines, a file name or a fixed failure code, to the grab listener', () => {
+  const child = new FakeChild()
+  const captures: CommandScreenshotCapture[] = []
+  const grabs: unknown[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+  child.stdout.write('{"type":"grab","seq":1,"failed":"blank"}\n')
+  const off = monitor.onGrab(grab => grabs.push(grab))
+  child.stdout.write('{"type":"ready"}\n')
+  const name = `${'ab'.repeat(16)}.png`
+  for (const line of [
+    { seq: 1, file: name, grabNs: 5 },
+    { seq: 2, failed: 'blank' },
+    { seq: 3, failed: 'printwindow' },
+    { seq: 4, failed: 'Notepad' },
+    { seq: 5, file: name, failed: 'blank' },
+    { seq: 0, file: name },
+    { seq: 6 },
+    { seq: 7, file: 'x'.repeat(65) },
+    { seq: 8, file: name, grabNs: -3, title: 'secret' }
+  ]) {
+    child.stdout.write(`${JSON.stringify({ type: 'grab', ...line })}\n`)
+  }
+  off()
+  child.stdout.write(`{"type":"grab","seq":9,"failed":"moved"}\n`)
+
+  assert.deepEqual(grabs, [
+    { type: 'grab', seq: 1, file: name, grabNs: 5 },
+    { type: 'grab', seq: 2, failed: 'blank' },
+    { type: 'grab', seq: 3, failed: 'printwindow' },
+    { type: 'grab', seq: 8, file: name }
+  ])
+  assert.deepEqual(captures, [])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
 test('macOS: the helper never gets a raise line', async () => {
   const child = new FakeChild()
   const write = vi.spyOn(child.stdin, 'write')

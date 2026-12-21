@@ -196,11 +196,13 @@ export function useComposerScreenshot({
       // Whatever the read comes to, the chip stops saying the text is being read.
       const attachText = () => readText().finally(() => setAppshotReading(appshotId, false))
 
-      // Create a draft only after approval and successful image capture. Main fronts no window
-      // before the text read is done or timed out; the chip waits for that landing, not for the text.
+      // Asked once, before the capture: main plays the overlay as soon as the image is ready.
+      const motion = appshotMotion()
+
+      // Create a draft only after approval and successful image capture. Main starts the flash and
+      // the raise as soon as the image is ready; the chip waits for that landing, not for the text.
       const attachAppshot = async ({ png, app, text }: CapturedAppshot) => {
         let attached = false
-        const motion = appshotMotion()
 
         try {
           if (plan) {destination = await plan.resolve()}
@@ -254,7 +256,7 @@ export function useComposerScreenshot({
         let captured: CapturedAppshot | undefined
 
         try {
-          const result = await api.capture(requestId)
+          const result = await api.capture(requestId, motion)
 
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)

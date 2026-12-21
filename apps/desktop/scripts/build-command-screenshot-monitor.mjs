@@ -54,12 +54,21 @@ export function uiAutomationReferences(compiler) {
     .map(name => `/reference:${win32.join(win32.dirname(compiler), 'WPF', name)}`)
 }
 
+// The resident monitor's assemblies: Windows Forms for its message window, System.Drawing for
+// the early grab's PNG and UI Automation for its address-bar check before that grab.
+export function monitorReferences(compiler) {
+  return ['/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', ...uiAutomationReferences(compiler)]
+}
+
 // The C# files csc compiles into each Windows helper, from electron/native. The
 // native tests build from this same table, and every file in it is an input of
 // the prepared native build (prepared-native-deps.mjs, desktop_build_cache.py).
 export const WINDOWS_HELPER_SOURCES = {
-  'command-screenshot-monitor': ['raw-input-win.cs', 'window-identity-win.cs', 'command-screenshot-monitor-win.cs', 'command-screenshot-gesture.cs'],
-  'command-screenshot-text': ['window-identity-win.cs', 'command-screenshot-text-win.cs'],
+  'command-screenshot-monitor': [
+    'raw-input-win.cs', 'window-identity-win.cs', 'address-bar-win.cs', 'command-screenshot-monitor-win.cs',
+    'command-screenshot-gesture.cs',
+  ],
+  'command-screenshot-text': ['window-identity-win.cs', 'address-bar-win.cs', 'command-screenshot-text-win.cs'],
 }
 
 // Windows' in-box .NET Framework compiler, the same flags as the HUD helper. A
@@ -87,7 +96,7 @@ function buildWindows({ source, distDir }) {
   }
   const sources = name => WINDOWS_HELPER_SOURCES[name].map(nativeSource)
   const output = compile('command-screenshot-monitor', [
-    '/reference:System.Windows.Forms.dll', ...sources('command-screenshot-monitor'),
+    ...monitorReferences(compiler), ...sources('command-screenshot-monitor'),
   ])
   // One short-lived process per gesture with window text on, killable by main.
   compile('command-screenshot-text', [
