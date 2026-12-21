@@ -37,13 +37,14 @@ internal static class CommandScreenshotTextTest
         {
             if (line.Length == 0 || line[0] == '#') continue;
             string[] sample = line.Split(new char[] { '\t' }, 2);
-            Expect("name sample " + sample[1], DeniedNames.Matches(names, sample[1]) ? "deny" : "allow", sample[0]);
+            Expect("name sample " + sample[1], DeniedNames.Matches(names, sample[1]) ? "deny" : "allow",
+                sample[0] == "allow" ? "allow" : "deny");
         }
     }
 
     private static string Verdict(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
     {
-        string by = CommandScreenshotText.Denial(owner, title, processes, names);
+        string by = WindowDenial.By(owner, title, processes, names);
         return by == null ? "allowed" : CommandScreenshotText.Denied(owner, by);
     }
 

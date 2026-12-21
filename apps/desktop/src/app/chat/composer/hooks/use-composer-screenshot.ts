@@ -102,6 +102,8 @@ const CAPTURE_NOTICES: Record<
   unavailable: (_copy, locale) => appshotCopy(locale).lost,
   // Allowed in the sensitive-app prompt, but the app was not back in front: say what to do.
   'not-in-front': (_copy, locale, app) => appshotCopy(locale).notInFront(appshotAppName(app)),
+  // A Windows sign-in, UAC or security prompt: nobody can allow it.
+  blocked: (_copy, locale) => appshotCopy(locale).blockedWindow,
   expired: copy => copy.captureFailed,
   'screen-permission': copy => copy.captureFailed
 }

@@ -1,51 +1,55 @@
-# The name deny-list rule's shared samples: "deny" or "allow", a tab, then a
-# window title, app name, package id or URL host. command-screenshot-text.test.ts
-# checks isWindowNameDenied against them and command-screenshot-text.test.cs
-# checks the helper's DeniedNames.Matches, both with WINDOW_TEXT_DENIED_NAME_RULES.
-deny	1Password
-deny	Login – 1Password
-deny	AgileBits.1Password_8wekyb3d8bbwe!1Password
-deny	Vaults | Bitwarden Web vault
-deny	bitwarden_desktop
-deny	vault.bitwarden.com
-deny	KeePass
-deny	Database.kdbx [Locked] - KeePassXC
-deny	KeeWeb
-deny	Dashlane
-deny	LastPass: Free Password Manager
-deny	Keeper
-deny	Keepers
-deny	keeper
-deny	KEEPER Security — Sign in
-deny	Keeper Password Manager
-deny	Keeper® Password Manager & Digital Vault
-deny	Keeper Vault
-deny	Keeper® Web Vault
-deny	keepersecurity.com
-deny	KeeperSecurityInc.KeeperPasswordManager_8wekyb3d8bbwe!App
-deny	Enpass
-deny	NordPass
-deny	Proton Pass
-deny	ProtonPass
-deny	Proton-Pass
-deny	proton   pass
-deny	RoboForm
-deny	Sticky Password
-deny	StickyPassword
-deny	Zoho Vault
-deny	Credential Manager
-deny	Git Credential Manager
-deny	Enter credentials
-deny	Enter your credentials
-deny	Credentials
-deny	CREDENTIAL
-deny	Windows Security
-deny	Windows-Sicherheit
-deny	Windows Sicherheit
-deny	Anmeldeinformationsverwaltung
-deny	Anmeldeinformationen eingeben
-deny	Anmeldeinformationen
-deny	Grüße «Bitwarden»
+# The name deny-list rule's shared samples: the window's class ("password" manager or
+# "system" sign-in or security window, both denied) or "allow", a tab, then a window title,
+# app name, package id or URL host. command-screenshot-text.test.ts checks the lists in
+# command-screenshot-text.ts against them, command-screenshot-text.test.cs the text helper's
+# DeniedNames.Matches with every rule, and command-screenshot-gesture.test.cs the monitor's
+# WindowGuard with the rules of each class. In a browser's window a "system" name gives the monitor no
+# class (its text is still denied).
+password	1Password
+password	Login – 1Password
+password	AgileBits.1Password_8wekyb3d8bbwe!1Password
+password	Vaults | Bitwarden Web vault
+password	bitwarden_desktop
+password	vault.bitwarden.com
+password	KeePass
+password	Database.kdbx [Locked] - KeePassXC
+password	KeeWeb
+password	Dashlane
+password	LastPass: Free Password Manager
+password	Keeper
+password	Keepers
+password	keeper
+password	KEEPER Security — Sign in
+password	Keeper Password Manager
+password	Keeper® Password Manager & Digital Vault
+password	Keeper Vault
+password	Keeper® Web Vault
+password	keepersecurity.com
+password	KeeperSecurityInc.KeeperPasswordManager_8wekyb3d8bbwe!App
+password	Enpass
+password	NordPass
+password	Proton Pass
+password	ProtonPass
+password	Proton-Pass
+password	proton   pass
+password	RoboForm
+password	Sticky Password
+password	StickyPassword
+password	Zoho Vault
+system	Credential Manager
+system	Git Credential Manager
+system	KeePass - Windows Security
+system	Enter credentials
+system	Enter your credentials
+system	Credentials
+system	CREDENTIAL
+system	Windows Security
+system	Windows-Sicherheit
+system	Windows Sicherheit
+system	Anmeldeinformationsverwaltung
+system	Anmeldeinformationen eingeben
+system	Anmeldeinformationen
+password	Grüße «Bitwarden»
 allow	notes.txt - Notepad
 allow	Zookeeper
 allow	Zookeeper Admin - Notepad

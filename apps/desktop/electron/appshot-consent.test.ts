@@ -300,9 +300,10 @@ describe('appshot consent window', () => {
     expectTornDown(prompt)
   })
 
-  it('takes "always" as cancel when the question never offered it, and still takes "once"', async () => {
-    const asked = { kind: 'unknown-site', app: 'Google Chrome', level: 'full' } as const
-
+  it.each([
+    { kind: 'unknown-site', app: 'Google Chrome', level: 'full' },
+    { kind: 'password', level: 'full' }
+  ] as const)('takes "always" as cancel when the question ($kind) never offered it, and still takes "once"', async asked => {
     for (const [choice, decision] of [['always', 'cancel'], ['once', 'once']] as const) {
       const prompt = open({ asked })
       prompt.fit()

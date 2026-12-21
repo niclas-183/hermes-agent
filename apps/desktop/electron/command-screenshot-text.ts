@@ -15,12 +15,11 @@ import {
 import { redactLinkTarget, redactSecrets, redactUrl } from './redact-secrets'
 
 /**
- * Apps whose window text is never read: password managers and the Windows
- * credential, sign-in, UAC and Windows Security windows. This list is the single
- * authority: it is passed to the helper as `--deny`, and a result naming one of
- * these processes is treated as denied even if it carried text (a stale helper).
+ * Windows whose text is never read, by class: a password manager's picture is taken only after the
+ * person agrees, a Windows sign-in, UAC or security prompt's never. These lists are the single
+ * authority: both Windows helpers get them as arguments.
  */
-export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
+export const PASSWORD_MANAGER_PROCESSES: readonly string[] = [
   '1password.exe',
   'bitwarden.exe',
   'keepass.exe',
@@ -30,7 +29,11 @@ export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
   'keeperpasswordmanager.exe',
   'lastpass.exe',
   'nordpass.exe',
-  'stpass.exe',
+  'stpass.exe'
+]
+
+/** The Windows credential, sign-in, UAC and Windows Security windows. */
+export const SYSTEM_WINDOW_PROCESSES: readonly string[] = [
   'credentialuibroker.exe',
   'logonui.exe',
   'consent.exe',
@@ -38,12 +41,20 @@ export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
 ]
 
 /**
- * Names that deny a window whatever its process: matched by `isWindowNameDenied` against its title
- * and app name (and, in the helper, its package id; here, its URL's host). That catches a password
- * manager's web vault in a browser tab and a UWP app whose frame host could not be resolved.
- * Settings lists these as the blocked apps.
+ * Every process whose window text is never read, passed to the text helper as `--deny`. A result
+ * naming one is treated as denied even if it carried text (a stale helper).
  */
-export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
+export const WINDOW_TEXT_DENIED_PROCESSES: readonly string[] = [
+  ...PASSWORD_MANAGER_PROCESSES,
+  ...SYSTEM_WINDOW_PROCESSES
+]
+
+/**
+ * Names that deny a window whatever its process: matched against its title and app name (and, in
+ * the helpers, its package id; here, its URL's host). That catches a password manager's web vault in
+ * a browser tab and a UWP app whose frame host could not be resolved.
+ */
+const PASSWORD_MANAGER_NAMES: readonly string[] = [
   '1Password',
   'Bitwarden',
   'KeePass',
@@ -57,24 +68,35 @@ export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [
   'Proton Pass',
   'RoboForm',
   'Sticky Password',
-  'Zoho Vault',
+  'Zoho Vault'
+]
+
+const SYSTEM_WINDOW_NAMES: readonly string[] = [
   'Credential Manager',
   'Anmeldeinformationsverwaltung',
   'Windows Security',
   'Windows-Sicherheit'
 ]
 
+/** Settings lists these as the blocked apps. */
+export const WINDOW_TEXT_DENIED_NAMES: readonly string[] = [...PASSWORD_MANAGER_NAMES, ...SYSTEM_WINDOW_NAMES]
+
 /**
- * "Keeper", "Credential" and German "Anmeldeinformationen" alone are ordinary words ("Managing
- * credentials – GitHub", "The Keeper"): they deny only in context, as a phrase, or, marked "=",
- * as the whole value ("Credentials", "Keeper").
- * Matched like the names, but not shown in Settings.
+ * Every name rule of a class: its names, and the phrases that are matched like them but not shown in
+ * Settings. "Keeper", "Credential" and German "Anmeldeinformationen" alone are ordinary words
+ * ("Managing credentials – GitHub", "The Keeper"): they deny only in context, as a phrase, or, marked
+ * "=", as the whole value ("Credentials", "Keeper").
  */
-export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
+export const PASSWORD_MANAGER_NAME_RULES: readonly string[] = [
+  ...PASSWORD_MANAGER_NAMES,
   '=Keeper',
   'Keeper Security',
   'Keeper Vault',
-  'Keeper Web Vault',
+  'Keeper Web Vault'
+]
+
+export const SYSTEM_WINDOW_NAME_RULES: readonly string[] = [
+  ...SYSTEM_WINDOW_NAMES,
   '=Credential',
   'Enter credential',
   'Enter your credential',
@@ -82,10 +104,26 @@ export const WINDOW_TEXT_DENIED_PHRASES: readonly string[] = [
   'Anmeldeinformationen eingeben'
 ]
 
-/** Every name rule, passed to the helper as `--deny-names`: the single authority for both checks. */
+/** Every name rule, passed to the text helper as `--deny-names`. */
 export const WINDOW_TEXT_DENIED_NAME_RULES: readonly string[] = [
-  ...WINDOW_TEXT_DENIED_NAMES,
-  ...WINDOW_TEXT_DENIED_PHRASES
+  ...PASSWORD_MANAGER_NAME_RULES,
+  ...SYSTEM_WINDOW_NAME_RULES
+]
+
+/**
+ * The Windows helper's deny lists by class (WindowGuard in command-screenshot-monitor-win.cs), in the text
+ * helper's comma form. Arguments, not part of the policy line, so it never judges a chord
+ * without them; its `--verify` gets them too.
+ */
+export const WINDOW_GUARD_ARGS: readonly string[] = [
+  '--deny-passwords',
+  PASSWORD_MANAGER_PROCESSES.join(','),
+  '--deny-system',
+  SYSTEM_WINDOW_PROCESSES.join(','),
+  '--deny-password-names',
+  PASSWORD_MANAGER_NAME_RULES.join(','),
+  '--deny-system-names',
+  SYSTEM_WINDOW_NAME_RULES.join(',')
 ]
 
 export function isWindowTextDenied(process: string): boolean {
@@ -119,15 +157,8 @@ const nameKey = (name: string) => {
   return key && name.startsWith('=') ? `=${key}` : key
 }
 
-const DENIED_NAME_KEYS: ReadonlySet<string> = new Set(WINDOW_TEXT_DENIED_NAME_RULES.map(nameKey).filter(Boolean))
-
-const LONGEST_NAME_KEY = Math.max(...[...DENIED_NAME_KEYS].map(key => key.length))
-
-const isDeniedKey = (key: string) =>
-  DENIED_NAME_KEYS.has(key) || (key.endsWith('s') && DENIED_NAME_KEYS.has(key.slice(0, -1)))
-
 /**
- * The name deny-list's one rule, mirrored by `DeniedNames.Matches` in the helper (the same samples
+ * The name deny-list's one rule, mirrored by `DeniedNames.Matches` in the helpers (the same samples
  * test both): a value splits into words (runs of letters and digits), ASCII letters fold to lower
  * case, and a name matches when one or more consecutive words joined spell the name's own words
  * joined, alone or with a plural "s". A name marked "=" matches only when ALL the value's words
@@ -135,30 +166,42 @@ const isDeniedKey = (key: string) =>
  * "Credentials" matches =Credential but "Managing credentials – GitHub" does not, and "Zookeeper"
  * and "The Keeper" do not match =Keeper. Linear: no run grows past the longest name.
  */
-export function isWindowNameDenied(value: string): boolean {
-  const words = nameWords(value)
+function nameMatcher(rules: readonly string[]): (value: string) => boolean {
+  const keys: ReadonlySet<string> = new Set(rules.map(nameKey).filter(Boolean))
+  const longest = Math.max(...[...keys].map(key => key.length))
+  const isKey = (key: string) => keys.has(key) || (key.endsWith('s') && keys.has(key.slice(0, -1)))
 
-  if (isDeniedKey(`=${words.join('')}`)) {
-    return true
-  }
+  return value => {
+    const words = nameWords(value)
 
-  for (let i = 0; i < words.length; i++) {
-    let joined = ''
+    if (isKey(`=${words.join('')}`)) {
+      return true
+    }
 
-    for (let j = i; j < words.length && joined.length <= LONGEST_NAME_KEY; j++) {
-      joined += words[j]
+    for (let i = 0; i < words.length; i++) {
+      let joined = ''
 
-      if (isDeniedKey(joined)) {
-        return true
+      for (let j = i; j < words.length && joined.length <= longest; j++) {
+        joined += words[j]
+
+        if (isKey(joined)) {
+          return true
+        }
       }
     }
-  }
 
-  return false
+    return false
+  }
 }
 
+export const isPasswordManagerName = nameMatcher(PASSWORD_MANAGER_NAME_RULES)
+export const isSystemWindowName = nameMatcher(SYSTEM_WINDOW_NAME_RULES)
+
+/** Whether a title, app name or URL host keeps the window's text, title and URL from being read, a browser tab's too. */
+export const isWindowNameDenied = (value: string): boolean => isSystemWindowName(value) || isPasswordManagerName(value)
+
 // The host of a URL as the address bar shows it, with or without a scheme; '' when it has none.
-function urlHost(url: string): string {
+export function urlHost(url: string): string {
   try {
     return new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(url) ? url : `https://${url}`).hostname
   } catch {

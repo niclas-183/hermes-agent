@@ -1,6 +1,14 @@
 import { execFile } from 'node:child_process'
 
-import type { AppshotDecision, AppshotOptions, AppshotPrompt, ScreenshotWindow } from './command-screenshot-types'
+import {
+  isPasswordManagerName,
+  isSystemWindowName,
+  PASSWORD_MANAGER_PROCESSES,
+  SYSTEM_WINDOW_PROCESSES,
+  urlHost,
+  WINDOW_GUARD_ARGS
+} from './command-screenshot-text'
+import type { AppshotDecision, AppshotOptions, AppshotPrompt, ScreenshotWindow, WindowGuard } from './command-screenshot-types'
 
 /**
  * The sensitive list's defaults, one list: apps by lower-case exe name, and their web versions by
@@ -218,9 +226,14 @@ export function changeOptions(options: AppshotOptions, change: unknown): Appshot
 /**
  * The helper polls up to 400 ms for the exact target to be in front (after "Allow" the prompt
  * hides and Windows hands the foreground back); the rest of the budget is the helper's start.
+ *
+ * A browser keeps its window and process when its tab changes, so the helper also judges the window's
+ * class again: it fails when the window became a password manager's or a system one since the chord. A
+ * sensitive SITE is not probed again: a switch to one after the probe is still captured.
  */
 export function verifyForeground(helper: string, target: ScreenshotWindow): Promise<boolean> {
-  const args = ['--verify', String(target.windowId), String(target.pid), String(target.ownerPid), target.process!]
+  const args = ['--verify', String(target.windowId), String(target.pid), String(target.ownerPid), target.process!,
+    windowGuard(target) ?? 'none', ...WINDOW_GUARD_ARGS]
   return new Promise(resolve => {
     execFile(helper, args, { timeout: 2000, windowsHide: true, shell: false }, error => resolve(!error))
   })
@@ -234,24 +247,69 @@ export function targetName({ app, process = '' }: ScreenshotWindow): string {
 /**
  * `entry` is the sensitive-list entry the question was about (a site entry or the process name),
  * so "Always allow" stores exactly that; null when nothing was asked, or when the question was
- * about an unknown site: that answer is never remembered.
+ * about an unknown site or a password manager: that answer is never remembered.
  */
 export interface AppshotApproval {
-  /** `not-in-front`: the person allowed it, but the target was not back in front in time. */
-  decision: 'once' | 'always' | 'cancelled' | 'unavailable' | 'not-in-front'
+  /**
+   * `not-in-front`: the person allowed it, but the target was not back in front in time. `blocked`: a
+   * Windows sign-in, UAC or security prompt, which nobody can allow.
+   */
+  decision: 'once' | 'always' | 'cancelled' | 'unavailable' | 'not-in-front' | 'blocked'
   entry: string | null
+  /** A password manager: its text is not even read, whatever the level. */
+  pictureOnly?: true
 }
 
 /**
- * Asks before a sensitive window is captured at all, at every level: the picture is covered too.
- * While a sensitive site still asks, `probe` reads a known browser's address bar (null when it can't).
- * The first that applies asks:
+ * Whether a chord's window may be captured only after the person agrees, or never. The helper already
+ * judged it (`guard`), over the title too; its process and app name are checked here again, so a stale
+ * helper that knows no classes cannot let one through. A window in both classes is `system`.
+ *
+ * As in the helper, the system names say nothing about a browser: Windows' own windows are never one,
+ * and a page may be titled "Windows Security | Microsoft Learn". The text helper still denies that page
+ * by its name, which withholds its text, title and URL; `system` would refuse the picture too.
+ */
+export function windowGuard({ process = '', app = '', guard }: ScreenshotWindow): WindowGuard | null {
+  const systemName = !BROWSERS.has(process) && isSystemWindowName(app)
+  if (guard === 'system' || systemName || SYSTEM_WINDOW_PROCESSES.includes(process)) {return 'system'}
+  return guard || isPasswordManagerName(app) || PASSWORD_MANAGER_PROCESSES.includes(process) ? 'password' : null
+}
+
+/** What to ask about the target, if anything, and the list entry an "always" stores. */
+interface AppshotQuestion {
+  prompt: AppshotPrompt | null
+  entry: string | null
+}
+
+const pendingSites = ({ sensitive, allowed }: AppshotOptions) => sensitive.filter(item => site(item) && !allowed.includes(item))
+
+/**
+ * The question the sensitive list calls for. `url` is a known browser's address while a sensitive site
+ * still asks, null when it can't be read; undefined for a window that is not probed. The first that
+ * applies asks:
  * 1. the sensitive site it is on;
  * 2. `unknown-site`, when the address can't be read: it may be such a site. A website
  *    installed as an app has no address bar, and its app id can't stand in for one: the process is
  *    plain chrome.exe or msedge.exe, and the window's own id is a hash that names no site;
  * 3. the process. Asked last, because allowing a browser never covers a site shown in it.
  * The URL is matched here and dropped: it is never logged, stored or put in the question.
+ */
+function sensitiveQuestion(target: ScreenshotWindow, name: string, options: AppshotOptions, url: string | null | undefined): AppshotQuestion {
+  const { sensitive, allowed, level } = options
+  const matched = url ? matchSite(url, pendingSites(options)) : null
+  if (url !== undefined && !matched && !(url && isPlainAddress(url)))
+    {return { prompt: { kind: 'unknown-site', app: targetName(target), level }, entry: null }}
+  const entry = matched ?? (sensitive.includes(name) && !allowed.includes(name) ? name : null)
+  return { prompt: entry ? { kind: 'sensitive', app: entry, level } : null, entry }
+}
+
+/**
+ * Decides before a window is captured at all, at every level: the picture is covered too. A Windows
+ * sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified; a
+ * password manager always asks, before any probe and whatever the sensitive list allows; anything
+ * else asks by the sensitive list. While a sensitive site still asks, `probe` reads a known browser's
+ * address bar (null when it can't), and a password manager's host there asks as its title would. With
+ * no such site there is no probe, so then nothing tells a vault whose tab title does not name it.
  */
 export async function approveAppshot(
   target: ScreenshotWindow,
@@ -260,25 +318,20 @@ export async function approveAppshot(
   verify: (target: ScreenshotWindow) => Promise<boolean>,
   probe: (target: ScreenshotWindow) => Promise<string | null> = async () => null
 ): Promise<AppshotApproval> {
+  const guard = windowGuard(target)
+  if (guard === 'system') {return { decision: 'blocked', entry: null }}
   const name = target.process
   if (!target.pid || !target.ownerPid || !name || !target.bounds || name === 'applicationframehost.exe')
     {return { decision: 'unavailable', entry: null }}
-  const pending = options.sensitive.filter(item => site(item) && !options.allowed.includes(item))
-  const probed = BROWSERS.has(name) && pending.length > 0
-  const url = probed ? await probe(target) : null
-  const matched = url ? matchSite(url, pending) : null
-  const unknown = probed && !matched && !(url && isPlainAddress(url))
-  const asksByName = !unknown && options.sensitive.includes(name) && !options.allowed.includes(name)
-  const entry = matched ?? (asksByName ? name : null)
-  const { level } = options
-  const question: AppshotPrompt | null = unknown
-    ? { kind: 'unknown-site', app: targetName(target), level }
-    : entry
-      ? { kind: 'sensitive', app: entry, level }
-      : null
-  const choice = question ? await confirm(question) : 'once'
+  const probed = !guard && BROWSERS.has(name) && pendingSites(options).length > 0
+  const url = probed ? await probe(target) : undefined
+  const vault = guard === 'password' || (!!url && isPasswordManagerName(urlHost(url)))
+  const { prompt, entry }: AppshotQuestion = vault
+    ? { prompt: { kind: 'password', level: options.level }, entry: null }
+    : sensitiveQuestion(target, name, options, url)
+  const choice = prompt ? await confirm(prompt) : 'once'
   if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry }}
-  if (await verify(target)) {return { decision: choice, entry }}
+  if (await verify(target)) {return { decision: choice, entry, ...(vault ? { pictureOnly: true } : {}) }}
   // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
-  return { decision: question ? 'not-in-front' : 'unavailable', entry }
+  return { decision: prompt ? 'not-in-front' : 'unavailable', entry }
 }

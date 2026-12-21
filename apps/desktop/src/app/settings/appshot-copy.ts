@@ -41,12 +41,13 @@ const en = {
   frontText:
     'Hermes captures just the focused window you pressed the keys in. Other windows, apps and browser tabs are never included.',
   neverTitle: 'Never read, even in front',
-  never: ['Password fields', 'Password managers', 'Sign-in and admin prompts'] as Three,
+  never: ['Password fields', 'Text in password managers', 'Sign-in and admin prompts (UAC)'] as Three,
   secretsTitle: 'Keys and tokens are hidden',
   secretsText:
     'API keys, tokens and passwords in the window text, title and links are removed on this PC before anything is sent. The picture itself is not changed.',
   askFirst: 'Sensitive apps and sites ask first',
-  askFirstText: 'Messengers and email apps, and their websites, ask before anything is captured, even the picture.',
+  askFirstText:
+    'Messengers and email apps, and their websites, ask before anything is captured, even the picture. Password managers ask too, and then attach only the picture.',
   shortcut: 'Shortcut',
   capture: 'Capture',
   level: 'What an appshot includes',
@@ -83,11 +84,11 @@ const en = {
   duplicate: (app: string) => `${app} is already on the list.`,
   add: 'Add',
   reset: 'Reset list and permissions',
-  empty: 'No sensitive apps or websites. Everything is captured without asking.',
+  empty: 'No sensitive apps or websites. Only password managers still ask first.',
   website: 'Website',
   blocked: 'Blocked apps',
   blockedDesc:
-    'Hermes never reads text or app info from password managers or Windows sign-in, admin and security windows. An appshot of them is only the picture. This cannot be changed.',
+    'Hermes never attaches text or app info from password managers. A password manager asks before its picture is taken, and then only the picture is attached. Windows sign-in, admin (UAC) and security prompts are never captured, not even the picture. This cannot be changed.',
   learnMore: 'Learn more',
   learnMoreDesc: 'How Hermes reads a window and hides secrets',
   learnRead:
@@ -109,6 +110,10 @@ const en = {
   unknownSiteTitle: 'Hermes couldn’t check which website this is',
   unknownSiteReason: (app: string) =>
     `Hermes couldn’t read the address in this ${app} window, so it can’t tell whether it shows a sensitive site like a messenger or email.`,
+  passwordTitle: 'This looks like a password manager',
+  passwordReason:
+    'Its text, title and address are never attached. Only the picture would be, and any password visible in the window would be in it.',
+  passwordAsk: 'Attach the picture anyway?',
   once: 'Allow once',
   cancel: 'Cancel',
   remove: 'Remove',
@@ -121,6 +126,7 @@ const en = {
   open: 'Open draft',
   elevated: (app: string) => `${app} runs as administrator, so only the picture and app info were attached.`,
   lost: "Hermes couldn't identify the window, or it changed during capture. Nothing was attached.",
+  blockedWindow: 'Hermes never captures sign-in, admin (UAC) and security prompts. Nothing was attached.',
   notInFront: (app: string) =>
     `${app} wasn’t in front anymore after you allowed it, so nothing was captured. Click into ${app} and try the shortcut again.`,
   appInfo: 'App info',
@@ -162,12 +168,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes erfasst nur das aktive Fenster, in dem Sie die Tasten gedrückt haben. Andere Fenster, Apps und Browser-Tabs sind nie dabei.',
     neverTitle: 'Nie gelesen, auch im Vordergrund',
-    never: ['Passwortfelder', 'Passwortmanager', 'Anmelde- und Administratorabfragen'],
+    never: ['Passwortfelder', 'Text in Passwort-Managern', 'Anmelde- und Administratorabfragen (UAC)'],
     secretsTitle: 'Schlüssel und Tokens werden ausgeblendet',
     secretsText:
       'API-Schlüssel, Tokens und Passwörter im Fenstertext, im Titel und in Links werden auf diesem PC entfernt, bevor etwas gesendet wird. Das Bild selbst wird nicht verändert.',
     askFirst: 'Sensible Apps und Websites fragen zuerst',
-    askFirstText: 'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser.',
+    askFirstText:
+      'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser. Passwort-Manager fragen ebenfalls nach und hängen dann nur das Bild an.',
     shortcut: 'Tastenkürzel',
     capture: 'Aufnahme',
     level: 'Was ein Appshot enthält',
@@ -205,11 +212,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} steht schon auf der Liste.`,
     add: 'Hinzufügen',
     reset: 'Liste und Freigaben zurücksetzen',
-    empty: 'Keine sensiblen Apps oder Websites. Alles wird ohne Nachfrage aufgenommen.',
+    empty: 'Keine sensiblen Apps oder Websites. Nur Passwort-Manager fragen weiterhin nach.',
     website: 'Website',
     blocked: 'Gesperrte Apps',
     blockedDesc:
-      'Aus Passwortmanagern sowie Anmelde-, Administrator- und Sicherheitsfenstern von Windows liest Hermes nie Text oder App-Infos. Ein Appshot davon ist nur das Bild. Das lässt sich nicht ändern.',
+      'Aus Passwort-Managern hängt Hermes nie Text oder App-Infos an. Ein Passwort-Manager fragt nach, bevor sein Bild aufgenommen wird, und dann wird nur das Bild angehängt. Anmelde-, Administrator- (UAC) und Sicherheitsabfragen von Windows werden nie aufgenommen, auch nicht als Bild. Das lässt sich nicht ändern.',
     learnMore: 'Mehr erfahren',
     learnMoreDesc: 'Wie Hermes ein Fenster liest und Geheimnisse verbirgt',
     learnRead:
@@ -231,6 +238,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes konnte nicht prüfen, welche Website das ist',
     unknownSiteReason: app =>
       `Hermes konnte die Adresse in diesem Fenster von ${app} nicht lesen und kann daher nicht erkennen, ob es eine sensible Website zeigt, etwa einen Messenger oder ein E-Mail-Postfach.`,
+    passwordTitle: 'Das sieht nach einem Passwort-Manager aus',
+    passwordReason:
+      'Text, Titel und Adresse werden nie angehängt. Angehängt würde nur das Bild, und jedes sichtbare Passwort wäre darin zu sehen.',
+    passwordAsk: 'Bild trotzdem anhängen?',
     once: 'Einmal erlauben',
     cancel: 'Abbrechen',
     remove: 'Entfernen',
@@ -243,6 +254,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Entwurf öffnen',
     elevated: app => `${app} läuft als Administrator, daher wurden nur das Bild und die App-Infos angehängt.`,
     lost: 'Hermes konnte das Fenster nicht erkennen, oder es hat sich während der Aufnahme geändert. Es wurde nichts angehängt.',
+    blockedWindow: 'Hermes nimmt Anmelde-, Administrator- (UAC) und Sicherheitsabfragen nie auf. Es wurde nichts angehängt.',
     notInFront: app =>
       `${app} war nach Ihrer Freigabe nicht mehr im Vordergrund, daher wurde nichts aufgenommen. Klicken Sie in ${app} und versuchen Sie die Tastenkombination erneut.`,
     appInfo: 'App-Infos',
@@ -281,12 +293,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes captura solo la ventana activa en la que pulsaste las teclas. Nunca incluye otras ventanas, apps ni pestañas del navegador.',
     neverTitle: 'Nunca se lee, ni siquiera en primer plano',
-    never: ['Campos de contraseña', 'Gestores de contraseñas', 'Avisos de inicio de sesión y de administrador'],
+    never: ['Campos de contraseña', 'Texto de los gestores de contraseñas', 'Avisos de inicio de sesión y de administrador (UAC)'],
     secretsTitle: 'Las claves y los tokens se ocultan',
     secretsText:
       'Las claves de API, los tokens y las contraseñas del texto de la ventana, del título y de los enlaces se eliminan en tu PC antes de enviar nada. La imagen en sí no se modifica.',
     askFirst: 'Las apps y webs sensibles preguntan antes',
-    askFirstText: 'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen.',
+    askFirstText:
+      'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen. Los gestores de contraseñas también preguntan, y entonces solo se adjunta la imagen.',
     shortcut: 'Atajo',
     capture: 'Captura',
     level: 'Qué incluye un Appshot',
@@ -323,11 +336,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} ya está en la lista.`,
     add: 'Añadir',
     reset: 'Restablecer lista y permisos',
-    empty: 'No hay apps ni webs sensibles. Todo se captura sin preguntar.',
+    empty: 'No hay apps ni webs sensibles. Solo los gestores de contraseñas siguen preguntando antes.',
     website: 'Sitio web',
     blocked: 'Apps bloqueadas',
     blockedDesc:
-      'Hermes nunca lee texto ni datos de la app en gestores de contraseñas ni en ventanas de inicio de sesión, administrador y seguridad de Windows. Un Appshot de ellas es solo la imagen. Esto no se puede cambiar.',
+      'Hermes nunca adjunta texto ni datos de la app de los gestores de contraseñas. Un gestor de contraseñas pregunta antes de que se tome su imagen, y entonces solo se adjunta la imagen. Los avisos de inicio de sesión, de administrador (UAC) y de seguridad de Windows no se capturan nunca, ni siquiera como imagen. Esto no se puede cambiar.',
     learnMore: 'Más información',
     learnMoreDesc: 'Cómo lee Hermes una ventana y oculta secretos',
     learnRead:
@@ -349,6 +362,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes no pudo comprobar qué web es esta',
     unknownSiteReason: app =>
       `Hermes no pudo leer la dirección en esta ventana de ${app}, así que no sabe si muestra una web sensible, como una de mensajería o de correo.`,
+    passwordTitle: 'Esto parece un gestor de contraseñas',
+    passwordReason:
+      'Su texto, su título y su dirección nunca se adjuntan. Solo se adjuntaría la imagen, y en ella aparecería cualquier contraseña visible en la ventana.',
+    passwordAsk: '¿Adjuntar la imagen de todos modos?',
     once: 'Permitir una vez',
     cancel: 'Cancelar',
     remove: 'Quitar',
@@ -361,6 +378,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Abrir borrador',
     elevated: app => `${app} se ejecuta como administrador, así que solo se adjuntaron la imagen y los datos de la app.`,
     lost: 'Hermes no pudo identificar la ventana o esta cambió durante la captura. No se adjuntó nada.',
+    blockedWindow: 'Hermes nunca captura avisos de inicio de sesión, de administrador (UAC) ni de seguridad. No se adjuntó nada.',
     notInFront: app =>
       `${app} ya no estaba en primer plano después de que lo permitieras, así que no se capturó nada. Haz clic en ${app} y vuelve a usar el atajo.`,
     appInfo: 'Datos de la app',
@@ -399,12 +417,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes ne capture que la fenêtre active dans laquelle vous avez appuyé sur les touches. Les autres fenêtres, applis et onglets du navigateur n’en font jamais partie.',
     neverTitle: 'Jamais lu, même au premier plan',
-    never: ['Les champs de mot de passe', 'Les gestionnaires de mots de passe', 'Les invites de connexion et d’administrateur'],
+    never: ['Les champs de mot de passe', 'Le texte des gestionnaires de mots de passe', 'Les invites de connexion et d’administrateur (UAC)'],
     secretsTitle: 'Les clés et les jetons sont masqués',
     secretsText:
       'Les clés d’API, jetons et mots de passe présents dans le texte de la fenêtre, le titre et les liens sont supprimés sur votre PC avant tout envoi. L’image elle-même n’est pas modifiée.',
     askFirst: 'Les applis et sites sensibles demandent d’abord',
-    askFirstText: 'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image.',
+    askFirstText:
+      'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image. Les gestionnaires de mots de passe demandent aussi, et seule l’image est alors jointe.',
     shortcut: 'Raccourci',
     capture: 'Capture',
     level: 'Contenu d’un Appshot',
@@ -442,11 +461,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} est déjà dans la liste.`,
     add: 'Ajouter',
     reset: 'Réinitialiser la liste et les autorisations',
-    empty: 'Aucune appli ni aucun site sensible. Tout est capturé sans demander.',
+    empty: 'Aucune appli ni aucun site sensible. Seuls les gestionnaires de mots de passe demandent encore avant.',
     website: 'Site web',
     blocked: 'Applis bloquées',
     blockedDesc:
-      'Hermes ne lit jamais de texte ni d’infos d’appli dans les gestionnaires de mots de passe ni dans les fenêtres de connexion, d’administrateur et de sécurité de Windows. Un Appshot de celles-ci n’est que l’image. Ce réglage ne peut pas être modifié.',
+      'Hermes ne joint jamais de texte ni d’infos d’appli provenant des gestionnaires de mots de passe. Un gestionnaire de mots de passe demande avant que son image soit prise, et seule l’image est alors jointe. Les invites de connexion, d’administrateur (UAC) et de sécurité de Windows ne sont jamais capturées, pas même en image. Ce réglage ne peut pas être modifié.',
     learnMore: 'En savoir plus',
     learnMoreDesc: 'Comment Hermes lit une fenêtre et masque les secrets',
     learnRead:
@@ -468,6 +487,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes n’a pas pu vérifier de quel site il s’agit',
     unknownSiteReason: app =>
       `Hermes n’a pas pu lire l’adresse dans cette fenêtre ${app} et ne peut donc pas savoir si elle affiche un site sensible, comme une messagerie ou des courriels.`,
+    passwordTitle: 'Cela ressemble à un gestionnaire de mots de passe',
+    passwordReason:
+      'Son texte, son titre et son adresse ne sont jamais joints. Seule l’image le serait, et tout mot de passe visible dans la fenêtre y figurerait.',
+    passwordAsk: 'Joindre l’image quand même ?',
     once: 'Autoriser une fois',
     cancel: 'Annuler',
     remove: 'Retirer',
@@ -480,6 +503,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Ouvrir le brouillon',
     elevated: app => `${app} s’exécute en tant qu’administrateur : seuls l’image et les infos de l’app ont été joints.`,
     lost: 'Hermes n’a pas pu identifier la fenêtre, ou elle a changé pendant la capture. Rien n’a été joint.',
+    blockedWindow: 'Hermes ne capture jamais les invites de connexion, d’administrateur (UAC) et de sécurité. Rien n’a été joint.',
     notInFront: app =>
       `${app} n’était plus au premier plan après votre autorisation, donc rien n’a été capturé. Cliquez dans ${app} et réessayez le raccourci.`,
     appInfo: 'Infos de l’app',
@@ -518,12 +542,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes снимает только активное окно, в котором вы нажали клавиши. Другие окна, приложения и вкладки браузера никогда не попадают в снимок.',
     neverTitle: 'Не читается даже в активном окне',
-    never: ['Поля паролей', 'Менеджеры паролей', 'Запросы входа и прав администратора'],
+    never: ['Поля паролей', 'Текст в менеджерах паролей', 'Запросы входа и прав администратора (UAC)'],
     secretsTitle: 'Ключи и токены скрываются',
     secretsText:
       'Ключи API, токены и пароли в тексте окна, заголовке и ссылках удаляются на вашем ПК, прежде чем что-либо будет отправлено. Само изображение не изменяется.',
     askFirst: 'Конфиденциальные приложения и сайты спрашивают заранее',
-    askFirstText: 'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением.',
+    askFirstText:
+      'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением. Менеджеры паролей тоже спрашивают, и тогда прикрепляется только изображение.',
     shortcut: 'Сочетание клавиш',
     capture: 'Снимок',
     level: 'Содержимое Appshot',
@@ -560,11 +585,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} уже в списке.`,
     add: 'Добавить',
     reset: 'Сбросить список и разрешения',
-    empty: 'Нет конфиденциальных приложений и сайтов. Всё снимается без вопросов.',
+    empty: 'Нет конфиденциальных приложений и сайтов. Заранее спрашивают только менеджеры паролей.',
     website: 'Сайт',
     blocked: 'Заблокированные приложения',
     blockedDesc:
-      'Hermes никогда не читает текст и сведения из менеджеров паролей и окон входа, повышения прав и безопасности Windows. Appshot таких окон — только изображение. Это нельзя изменить.',
+      'Hermes никогда не прикрепляет текст и сведения о приложении из менеджеров паролей. Менеджер паролей спрашивает, прежде чем будет снято его изображение, и тогда прикрепляется только изображение. Запросы входа, прав администратора (UAC) и безопасности Windows никогда не снимаются, даже как изображение. Это нельзя изменить.',
     learnMore: 'Подробнее',
     learnMoreDesc: 'Как Hermes читает окно и скрывает секреты',
     learnRead:
@@ -586,6 +611,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes не удалось проверить, какой это сайт',
     unknownSiteReason: app =>
       `Hermes не удалось прочитать адрес в этом окне ${app}, поэтому неизвестно, открыт ли в нём конфиденциальный сайт, например мессенджер или почта.`,
+    passwordTitle: 'Похоже, это менеджер паролей',
+    passwordReason:
+      'Его текст, заголовок и адрес никогда не прикрепляются. Будет прикреплено только изображение, и любой видимый в окне пароль окажется на нём.',
+    passwordAsk: 'Всё равно прикрепить изображение?',
     once: 'Разрешить один раз',
     cancel: 'Отмена',
     remove: 'Удалить',
@@ -598,6 +627,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'Открыть черновик',
     elevated: app => `${app} запущено от имени администратора, поэтому прикреплены только снимок и данные приложения.`,
     lost: 'Hermes не удалось определить окно, или оно изменилось во время съёмки. Ничего не прикреплено.',
+    blockedWindow: 'Hermes никогда не снимает запросы входа, прав администратора (UAC) и безопасности. Ничего не прикреплено.',
     notInFront: app =>
       `После вашего разрешения ${app} уже не было на переднем плане, поэтому ничего не снято. Щёлкните в ${app} и нажмите сочетание клавиш ещё раз.`,
     appInfo: 'Данные приложения',
@@ -636,12 +666,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes が撮影するのは、キーを押したときの最前面のウィンドウだけです。他のウィンドウ、アプリ、ブラウザーのタブは含まれません。',
     neverTitle: '最前面でも読み取らないもの',
-    never: ['パスワード欄', 'パスワードマネージャー', 'サインインと管理者の確認画面'],
+    never: ['パスワード欄', 'パスワードマネージャーのテキスト', 'サインインと管理者（UAC）の確認画面'],
     secretsTitle: 'キーとトークンは隠されます',
     secretsText:
       'ウィンドウのテキスト、タイトル、リンクに含まれる API キー、トークン、パスワードは、何かを送信する前にこの PC 上で削除されます。画像自体は加工されません。',
     askFirst: '機密アプリとサイトは事前に確認します',
-    askFirstText: 'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。',
+    askFirstText:
+      'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。パスワードマネージャーでも確認し、許可した場合も添付するのは画像だけです。',
     shortcut: 'ショートカット',
     capture: '撮影',
     level: 'Appshot に含める内容',
@@ -677,11 +708,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} はすでにリストにあります。`,
     add: '追加',
     reset: 'リストと許可をリセット',
-    empty: '機密アプリや Web サイトはありません。すべて確認なしで撮影します。',
+    empty: '機密アプリや Web サイトはありません。事前に確認するのはパスワードマネージャーだけです。',
     website: 'Web サイト',
     blocked: 'ブロック対象のアプリ',
     blockedDesc:
-      'パスワードマネージャーと Windows のサインイン・管理者確認・セキュリティ画面からは、テキストもアプリ情報も読み取りません。これらの Appshot は画像のみです。この設定は変更できません。',
+      'パスワードマネージャーのテキストやアプリ情報を添付することはありません。画像を撮影する前に確認し、許可した場合も添付するのは画像だけです。Windows のサインイン・管理者（UAC）・セキュリティの確認画面は、画像も含めて一切撮影しません。この設定は変更できません。',
     learnMore: '詳細',
     learnMoreDesc: 'Hermes がウィンドウを読み取り、機密情報を隠すしくみ',
     learnRead:
@@ -703,6 +734,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'どの Web サイトか確認できませんでした',
     unknownSiteReason: app =>
       `この ${app} ウィンドウのアドレスを読み取れなかったため、メッセージやメールなどの機密サイトが表示されているかどうかを判断できません。`,
+    passwordTitle: 'パスワードマネージャーのようです',
+    passwordReason:
+      'テキスト、タイトル、アドレスが添付されることはありません。添付されるのは画像だけですが、ウィンドウに表示されているパスワードはすべて画像に写ります。',
+    passwordAsk: 'それでも画像を添付しますか？',
     once: '今回のみ許可',
     cancel: 'キャンセル',
     remove: '削除',
@@ -715,6 +750,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '下書きを開く',
     elevated: app => `${app} は管理者として実行されているため、画像とアプリ情報だけを添付しました。`,
     lost: 'ウィンドウを特定できなかったか、撮影中に変わりました。何も添付されていません。',
+    blockedWindow: 'Hermes はサインイン、管理者（UAC）、セキュリティの確認画面を撮影しません。何も添付されていません。',
     notInFront: app =>
       `許可した後、${app} が最前面になかったため、何も取り込まれませんでした。${app} をクリックしてから、もう一度ショートカットを押してください。`,
     appInfo: 'アプリ情報',
@@ -751,12 +787,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontTitle: '仅最前面的窗口',
     frontText: 'Hermes 只截取你按下快捷键时最前面的那个窗口。其他窗口、应用和浏览器标签页都不会包含在内。',
     neverTitle: '即使在最前面也不读取',
-    never: ['密码字段', '密码管理器', '登录和管理员提示'],
+    never: ['密码字段', '密码管理器中的文本', '登录和管理员提示（UAC）'],
     secretsTitle: '密钥和令牌会被隐藏',
     secretsText:
       '在发送任何内容之前，窗口文本、标题和链接中的 API 密钥、令牌和密码会在你的电脑上被移除。图片本身不会被修改。',
     askFirst: '敏感应用和网站会先询问',
-    askFirstText: '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。',
+    askFirstText:
+      '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。密码管理器也会先询问，并且只附加图片。',
     shortcut: '快捷键',
     capture: '截取',
     level: 'Appshot 包含的内容',
@@ -791,11 +828,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} 已在列表中。`,
     add: '添加',
     reset: '重置列表和权限',
-    empty: '没有敏感应用或网站。所有内容都会直接截取，不再询问。',
+    empty: '没有敏感应用或网站。只有密码管理器仍会先询问。',
     website: '网站',
     blocked: '已屏蔽的应用',
     blockedDesc:
-      'Hermes 从不读取密码管理器以及 Windows 登录、管理员和安全窗口中的文本或应用信息。对它们的 Appshot 只有图片。此设置无法更改。',
+      'Hermes 从不附加密码管理器中的文本或应用信息。截取密码管理器的图片之前会先询问，并且只附加图片。Windows 登录、管理员（UAC）和安全提示从不截取，连图片也不会。此设置无法更改。',
     learnMore: '了解更多',
     learnMoreDesc: 'Hermes 如何读取窗口并隐藏机密',
     learnRead:
@@ -816,6 +853,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes 无法确认这是哪个网站',
     unknownSiteReason: app =>
       `Hermes 无法读取此 ${app} 窗口中的地址，因此无法判断其中是否显示聊天或邮件等敏感网站。`,
+    passwordTitle: '这看起来像密码管理器',
+    passwordReason:
+      '其中的文本、标题和地址绝不会被附加。只会附加图片，但窗口中可见的任何密码都会出现在图片里。',
+    passwordAsk: '仍要附加图片吗？',
     once: '允许一次',
     cancel: '取消',
     remove: '移除',
@@ -828,6 +869,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '打开草稿',
     elevated: app => `${app} 以管理员身份运行，因此只附加了图片和应用信息。`,
     lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
+    blockedWindow: 'Hermes 从不截取登录、管理员（UAC）和安全提示。未附加任何内容。',
     notInFront: app => `你允许后，${app} 已不在最前面，因此未截取任何内容。请点击 ${app}，然后再次使用快捷键。`,
     appInfo: '应用信息',
     readingText: '正在读取窗口文本…',
@@ -863,12 +905,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontTitle: '僅限最前方的視窗',
     frontText: 'Hermes 只擷取你按下快速鍵時最前方的那個視窗。其他視窗、應用程式和瀏覽器分頁都不會包含在內。',
     neverTitle: '即使在最前方也不讀取',
-    never: ['密碼欄位', '密碼管理工具', '登入和系統管理員提示'],
+    never: ['密碼欄位', '密碼管理工具中的文字', '登入和系統管理員提示（UAC）'],
     secretsTitle: '金鑰和權杖會被隱藏',
     secretsText:
       '在傳送任何內容之前，視窗文字、標題和連結中的 API 金鑰、權杖和密碼會在你的電腦上被移除。圖片本身不會被修改。',
     askFirst: '敏感應用程式和網站會先詢問',
-    askFirstText: '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。',
+    askFirstText:
+      '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。密碼管理工具也會先詢問，而且只附加圖片。',
     shortcut: '快速鍵',
     capture: '擷取',
     level: 'Appshot 包含的內容',
@@ -903,11 +946,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} 已在清單中。`,
     add: '新增',
     reset: '重設清單和權限',
-    empty: '沒有敏感應用程式或網站。所有內容都會直接擷取，不再詢問。',
+    empty: '沒有敏感應用程式或網站。只有密碼管理工具仍會先詢問。',
     website: '網站',
     blocked: '已封鎖的應用程式',
     blockedDesc:
-      'Hermes 從不讀取密碼管理工具以及 Windows 登入、系統管理員和安全性視窗中的文字或應用程式資訊。對它們的 Appshot 只有圖片。此設定無法變更。',
+      'Hermes 從不附加密碼管理工具中的文字或應用程式資訊。擷取密碼管理工具的圖片前會先詢問，而且只附加圖片。Windows 登入、系統管理員（UAC）和安全性提示一律不擷取，連圖片也不會。此設定無法變更。',
     learnMore: '深入了解',
     learnMoreDesc: 'Hermes 如何讀取視窗並隱藏機密',
     learnRead:
@@ -928,6 +971,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'Hermes 無法確認這是哪個網站',
     unknownSiteReason: app =>
       `Hermes 無法讀取此 ${app} 視窗中的網址，因此無法判斷其中是否顯示通訊或電子郵件等敏感網站。`,
+    passwordTitle: '這看起來像密碼管理工具',
+    passwordReason:
+      '其中的文字、標題和網址絕不會被附加。只會附加圖片，但視窗中看得到的任何密碼都會出現在圖片裡。',
+    passwordAsk: '仍要附加圖片嗎？',
     once: '允許一次',
     cancel: '取消',
     remove: '移除',
@@ -940,6 +987,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: '開啟草稿',
     elevated: app => `${app} 以系統管理員身分執行，因此只附加了圖片和應用程式資訊。`,
     lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
+    blockedWindow: 'Hermes 從不擷取登入、系統管理員（UAC）和安全性提示。未附加任何內容。',
     notInFront: app => `你允許後，${app} 已不在最前方，因此未擷取任何內容。請點一下 ${app}，然後再次使用快速鍵。`,
     appInfo: '應用程式資訊',
     readingText: '正在讀取視窗文字…',
@@ -976,12 +1024,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'يلتقط Hermes النافذة الأمامية التي ضغطت فيها المفاتيح فقط. لا تُضمَّن أبدًا النوافذ الأخرى أو التطبيقات الأخرى أو علامات تبويب المتصفح.',
     neverTitle: 'لا يُقرأ أبدًا، حتى في المقدمة',
-    never: ['حقول كلمات المرور', 'مديري كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول'],
+    never: ['حقول كلمات المرور', 'النص في مديري كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول (UAC)'],
     secretsTitle: 'تُخفى المفاتيح والرموز المميزة',
     secretsText:
       'تُزال مفاتيح API والرموز المميزة وكلمات المرور الموجودة في نص النافذة وعنوانها وروابطها على جهازك قبل إرسال أي شيء. لا تُعدَّل الصورة نفسها.',
     askFirst: 'التطبيقات والمواقع الحساسة تسأل أولًا',
-    askFirstText: 'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة.',
+    askFirstText:
+      'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة. ويسأل مديرو كلمات المرور أيضًا، ثم تُرفق الصورة فقط.',
     shortcut: 'الاختصار',
     capture: 'الالتقاط',
     level: 'محتوى Appshot',
@@ -1017,11 +1066,11 @@ const COPY: Record<BundledLocale, typeof en> = {
     duplicate: app => `${app} موجود في القائمة بالفعل.`,
     add: 'إضافة',
     reset: 'إعادة ضبط القائمة والأذونات',
-    empty: 'لا توجد تطبيقات أو مواقع حساسة. يُلتقط كل شيء دون سؤال.',
+    empty: 'لا توجد تطبيقات أو مواقع حساسة. مديرو كلمات المرور وحدهم ما زالوا يسألون أولًا.',
     website: 'موقع ويب',
     blocked: 'التطبيقات المحظورة',
     blockedDesc:
-      'لا يقرأ Hermes أبدًا النص أو معلومات التطبيق من مديري كلمات المرور أو نوافذ تسجيل الدخول والمسؤول والأمان في Windows. يكون Appshot لها صورة فقط. لا يمكن تغيير ذلك.',
+      'لا يُرفق Hermes أبدًا النص أو معلومات التطبيق من مديري كلمات المرور. يسأل مدير كلمات المرور قبل التقاط صورته، ثم تُرفق الصورة فقط. لا تُلتقط أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان في Windows، ولا حتى كصورة. لا يمكن تغيير ذلك.',
     learnMore: 'معرفة المزيد',
     learnMoreDesc: 'كيف يقرأ Hermes النافذة ويخفي الأسرار',
     learnRead:
@@ -1042,6 +1091,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteTitle: 'تعذّر على Hermes معرفة هذا الموقع',
     unknownSiteReason: app =>
       `تعذّر على Hermes قراءة العنوان في نافذة ${app} هذه، لذا لا يمكنه معرفة ما إذا كانت تعرض موقعًا حساسًا، مثل موقع مراسلة أو بريد إلكتروني.`,
+    passwordTitle: 'تبدو هذه النافذة كمدير كلمات مرور',
+    passwordReason:
+      'لا يُرفق أبدًا نصها أو عنوانها أو رابطها. ستُرفق الصورة فقط، وستظهر فيها أي كلمة مرور مرئية في النافذة.',
+    passwordAsk: 'هل تريد إرفاق الصورة على أي حال؟',
     once: 'السماح مرة واحدة',
     cancel: 'إلغاء',
     remove: 'إزالة',
@@ -1054,6 +1107,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     open: 'فتح المسودة',
     elevated: app => `يعمل ${app} بصلاحيات المسؤول، لذا أُرفقت الصورة ومعلومات التطبيق فقط.`,
     lost: 'تعذّر على Hermes تحديد النافذة، أو تغيّرت أثناء الالتقاط. لم يُرفق أي شيء.',
+    blockedWindow: 'لا يلتقط Hermes أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان. لم يُرفق أي شيء.',
     notInFront: app =>
       `لم يعد ${app} في المقدمة بعد أن سمحت به، لذا لم يُلتقط أي شيء. انقر داخل ${app} ثم جرّب الاختصار مرة أخرى.`,
     appInfo: 'معلومات التطبيق',

@@ -26,13 +26,13 @@ function renderPrompt(
   level: (typeof LEVELS)[number],
   app = 'signal.exe',
   fit = vi.fn<(size: AppshotPromptSize) => void>(),
-  kind: AppshotPrompt['kind'] = 'sensitive'
+  prompt: AppshotPrompt = { kind: 'sensitive', app, level }
 ) {
   const decide = vi.fn<(choice: AppshotDecision) => void>()
 
   render(
     <I18nProvider configClient={null}>
-      <AppshotConsent decide={decide} fit={fit} prompt={{ kind, app, level }} />
+      <AppshotConsent decide={decide} fit={fit} prompt={prompt} />
     </I18nProvider>
   )
 
@@ -153,13 +153,27 @@ describe('AppshotConsent', () => {
   })
 
   it.each(LEVELS)('says why it asks about an unknown site, and offers only this once (%s)', level => {
-    const decide = renderPrompt(level, 'Google Chrome', undefined, 'unknown-site')
+    const decide = renderPrompt(level, undefined, undefined, { kind: 'unknown-site', app: 'Google Chrome', level })
     const prompt = screen.getByRole('alertdialog', { name: c.unknownSiteTitle })
 
     for (const text of [c.unknownSiteReason('Google Chrome'), c.consentScope[level], c.consentAsk]) {
       expect(prompt.textContent).toContain(text)
     }
 
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.once])
+    expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
+
+    act(() => void vi.advanceTimersByTime(500))
+    fireEvent.click(screen.getByRole('button', { name: c.once }))
+    expect(decide).toHaveBeenCalledExactlyOnceWith('once')
+  })
+
+  it.each(LEVELS)('says a password manager gives only its picture, naming no app and no scope (%s)', level => {
+    const decide = renderPrompt(level, undefined, undefined, { kind: 'password', level })
+    const prompt = screen.getByRole('alertdialog', { name: c.passwordTitle })
+
+    // Every word of the card: whatever is not here (an app name, a level's scope) is not shown.
+    expect(prompt.textContent).toBe([c.passwordTitle, c.passwordReason, c.passwordAsk, c.cancel, c.once].join(''))
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.once])
     expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
 

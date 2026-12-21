@@ -7,7 +7,16 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
 import { type AppshotGrabsDeps, createAppshotGrabs, type GrabResult } from './appshot-grab'
 import { APPSHOT_OVERLAY_CAP_MS, type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
-import { approveAppshot, changeOptions, grabPolicy, readOptions, savedOptions, targetName, verifyForeground } from './appshot-policy'
+import {
+  approveAppshot,
+  changeOptions,
+  grabPolicy,
+  readOptions,
+  savedOptions,
+  targetName,
+  verifyForeground,
+  windowGuard
+} from './appshot-policy'
 import { raiseForAppshot } from './appshot-raise'
 import { createAppshotTiming } from './appshot-timing'
 import { createScreenshotCapture } from './command-screenshot-capture'
@@ -288,9 +297,10 @@ export function installCommandScreenshot({
       return
     }
 
-    if (window.gen !== policyGeneration) {
-      // Its grab line only deletes its file; main's own path decides under the current policy.
-      log('[screenshot] appshot grab: stale')
+    if (window.gen !== policyGeneration || windowGuard(window)) {
+      // Its grab line only deletes its file; main's own path decides, under the current policy and
+      // about a guarded window, which the gate never allows (a stale helper might).
+      log(`[screenshot] appshot grab: ${window.gen !== policyGeneration ? 'stale' : 'guarded'}`)
 
       return
     }
@@ -328,11 +338,11 @@ export function installCommandScreenshot({
     }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
-    const { decision, entry } = await approveAppshot(target, options, question => ask(rendererUrl, preload,
+    const { decision, entry, pictureOnly } = await approveAppshot(target, options, question => ask(rendererUrl, preload,
       target, question, signal), checkTarget, probeSite)
     timing?.mark(request, 'policy')
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
-    if (decision === 'cancelled' || decision === 'unavailable') {return { ok: false, reason: decision } as const}
+    if (decision === 'cancelled' || decision === 'unavailable' || decision === 'blocked') {return { ok: false, reason: decision } as const}
     if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? targetName(target) } as const}
     if (decision === 'always' && entry) {
       const next = changeOptions(options, { allow: entry })
@@ -341,7 +351,9 @@ export function installCommandScreenshot({
       changePolicy()
       publish()
     }
-    if (options.level !== 'image') {startTextJob(request, owner, target, options.level)}
+    // The person agreed to a picture alone. The text helper judges the window by its title only when it runs,
+    // up to a prompt's 30 s later: by then the title may no longer name the vault.
+    if (options.level !== 'image' && !pictureOnly) {startTextJob(request, owner, target, options.level)}
     return 'ready' as const
   }
 

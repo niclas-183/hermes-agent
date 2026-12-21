@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url'
 
 import { GRAB_FAILURES, type GrabMessage } from './appshot-grab'
 import type { GrabPolicy } from './appshot-policy'
-import type { ConsentEvent, ScreenshotChord, ScreenshotWindow } from './command-screenshot-types'
+import { WINDOW_GUARD_ARGS } from './command-screenshot-text'
+import type { ConsentEvent, ScreenshotChord, ScreenshotWindow, WindowGuard } from './command-screenshot-types'
 import { NativeGestureMonitor, type NativeGestureOptions, type NativeGestureStatus } from './native-gesture-monitor'
 
 export interface CommandScreenshotCapture extends ScreenshotWindow {
@@ -145,7 +146,7 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     return null
   }
 
-  const { app, chord, pid, ownerPid, process, x, y } = message
+  const { app, chord, guard, pid, ownerPid, process, x, y } = message
 
   return {
     type: 'capture',
@@ -157,6 +158,7 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     ...(typeof ownerPid === 'number' ? { ownerPid } : {}),
     ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
     ...(isAppName(app) ? { app } : {}),
+    ...(isGuard(guard) ? { guard } : {}),
     ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {}),
     ...chordFields(message)
   }
@@ -170,6 +172,8 @@ const CONTROL_CHAR = /\p{Cc}/u
 const isAppName = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= APP_NAME_MAX && /\S/.test(value) && !CONTROL_CHAR.test(value)
 
+const isGuard = (value: unknown): value is WindowGuard => value === 'password' || value === 'system'
+
 const isWindowHandle = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff
 
 function isInteger(value: unknown): value is number {
@@ -177,12 +181,14 @@ function isInteger(value: unknown): value is number {
 }
 
 // The Windows helper's optional fields. A malformed one rejects the whole
-// capture: main's sensitive-app check must never see a dropped process.
-function windowsFieldsValid({ chord, pid, ownerPid, process, x, y, width, height }: Record<string, unknown>): boolean {
+// capture: main's sensitive-app check must never see a dropped process or guard.
+function windowsFieldsValid(message: Record<string, unknown>): boolean {
+  const { chord, guard, pid, ownerPid, process, x, y, width, height } = message
   const rectSent = x !== undefined || y !== undefined
 
   return (
     (chord === undefined || chord === 'alt' || chord === 'ctrl') &&
+    (guard === undefined || isGuard(guard)) &&
     (pid === undefined || (isInteger(pid) && pid > 0 && pid <= 0xffffffff)) &&
     (ownerPid === undefined || (isInteger(ownerPid) && ownerPid > 0 && ownerPid <= 0xffffffff)) &&
     (process === undefined || (typeof process === 'string' && PROCESS_NAME.test(process))) &&
@@ -203,7 +209,7 @@ export class CommandScreenshotMonitor {
     this.monitor = new NativeGestureMonitor({
       ...options,
       path: resolveCommandScreenshotMonitorPath(options.appPath, options.platform),
-      args: windows && options.grabDir ? ['--grab-dir', options.grabDir] : [],
+      args: windows ? [...WINDOW_GUARD_ARGS, ...(options.grabDir ? ['--grab-dir', options.grabDir] : [])] : [],
       parseGesture: parseMessage
     })
   }

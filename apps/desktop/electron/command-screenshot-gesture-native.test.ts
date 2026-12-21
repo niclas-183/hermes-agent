@@ -10,6 +10,7 @@ import { monitorReferences, WINDOWS_HELPER_SOURCES } from '../scripts/build-comm
 import { resolveWindowsFrameworkCompiler, WINDOWS_HUD_SOURCES } from '../scripts/build-hud-modifier-monitor.mjs'
 
 import { readOptions } from './appshot-policy'
+import { WINDOW_GUARD_ARGS } from './command-screenshot-text'
 
 const source = (name: string) => resolve(import.meta.dirname, 'native', name)
 
@@ -17,14 +18,20 @@ const source = (name: string) => resolve(import.meta.dirname, 'native', name)
 // runs. Compile it with a script-replaying driver, using the in-box csc and the
 // helper's own flags and references, and run it where that compiler ships:
 // Windows. The appshot driver also checks the early grab's gate against the
-// site samples matchSite is checked against, with the default sensitive list.
+// site samples matchSite is checked against, with the default sensitive list,
+// and the deny classes against the name samples, with main's own arguments.
 test.skipIf(process.platform !== 'win32').each([
   {
     driver: 'CommandScreenshotGestureTest',
     sources: WINDOWS_HELPER_SOURCES['command-screenshot-monitor'],
     file: 'command-screenshot-gesture.test.cs',
     references: monitorReferences,
-    args: () => [source('site-match.samples.tsv'), readOptions().sensitive.join('|')]
+    args: () => [
+      source('site-match.samples.tsv'),
+      readOptions().sensitive.join('|'),
+      source('denied-names.samples.tsv'),
+      ...WINDOW_GUARD_ARGS
+    ]
   },
   {
     driver: 'HudModifierGestureTest',

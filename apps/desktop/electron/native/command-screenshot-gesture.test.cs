@@ -1,9 +1,10 @@
 // Replays input scripts against command-screenshot-gesture.cs, and Raw Input
 // events through raw-input-win.cs's normaliser into it, and checks the early
-// grab's pure parts (GrabGate, SiteMatch, BlankCheck, ChordClock, the lines).
+// grab's pure parts (WindowGuard, GrabGate, SiteMatch, BlankCheck, ChordClock, the lines).
 // Built with the helper's own sources and run on Windows by
 // command-screenshot-gesture-native.test.ts with the in-box csc, which passes
-// site-match.samples.tsv and the default sensitive list ('|'-joined).
+// site-match.samples.tsv, the default sensitive list ('|'-joined), denied-names.samples.tsv
+// and then the arguments main starts the helper with (the four deny lists).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -339,14 +340,15 @@ internal static class CommandScreenshotGestureTest
     // The gate's whole answer for an Alt chord on an app's window, and how often it read the address bar.
     private static string Decide(GrabPolicy policy, string process, Func<string> readUrl)
     {
-        return Decide(policy, "alt", App, App, process, readUrl);
+        return Decide(policy, "alt", App, App, process, null, readUrl);
     }
 
     private static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
-        Func<string> readUrl)
+        string guard, Func<string> readUrl)
     {
         int reads = 0;
-        string decision = GrabGate.Decide(policy, chord, pid, ownerPid, process, delegate() { reads++; return readUrl(); });
+        string decision = GrabGate.Decide(policy, chord, pid, ownerPid, process, guard,
+            delegate() { reads++; return readUrl(); }, delegate(string url) { return url == "vault.example/"; });
         return decision + " read " + reads;
     }
 
@@ -376,23 +378,32 @@ internal static class CommandScreenshotGestureTest
         Expect("a sensitive process is never read", "consent read 0", Decide(policy, "signal.exe", never));
         Expect("an unidentified owner is left to main", "consent read 0", Decide(policy, null, never));
         Expect("a frame host is left to main", "consent read 0", Decide(policy, "applicationframehost.exe", never));
+        foreach (string guard in new[] { WindowGuard.PasswordManager, WindowGuard.SystemWindow })
+        {
+            Expect("a guarded window is left to main, unread: " + guard, "consent read 0",
+                Decide(policy, "alt", App, App, "notepad.exe", guard, never));
+            Expect("a guarded browser tab is left to main, unread: " + guard, "consent read 0",
+                Decide(policy, "alt", App, App, "chrome.exe", guard, never));
+            Expect("a guarded window never reaches a worker: " + guard, "consent",
+                Show(GrabGate.Prefilter(policy, "alt", App, App, "notepad.exe", guard), "worker"));
+        }
         Expect("an app off the list is allowed without a read", "allowed read 0", Decide(policy, "notepad.exe", never));
 
         Expect("the other chord is skipped, unread", "skip read 0",
-            Decide(policy, "ctrl", App, App, "chrome.exe", never));
+            Decide(policy, "ctrl", App, App, "chrome.exe", null, never));
         Expect("Hermes's own window is skipped, unread", "skip read 0",
-            Decide(policy, "alt", Hermes, Hermes, "hermes.exe", never));
-        Expect("a window Hermes's process owns is skipped", "skip read 0", Decide(policy, "alt", Hermes, App, "notepad.exe", never));
+            Decide(policy, "alt", Hermes, Hermes, "hermes.exe", null, never));
+        Expect("a window Hermes's process owns is skipped", "skip read 0", Decide(policy, "alt", Hermes, App, "notepad.exe", null, never));
         Expect("an app Hermes's process resolves to is skipped", "skip read 0",
-            Decide(policy, "alt", App, Hermes, "notepad.exe", never));
-        Expect("skip comes before the sensitive list", "skip read 0", Decide(policy, "ctrl", App, App, "signal.exe", never));
+            Decide(policy, "alt", App, Hermes, "notepad.exe", null, never));
+        Expect("skip comes before the sensitive list", "skip read 0", Decide(policy, "ctrl", App, App, "signal.exe", null, never));
         Expect("without a policy nothing is skipped: main decides", "consent read 0",
-            Decide(null, "ctrl", Hermes, Hermes, "hermes.exe", never));
+            Decide(null, "ctrl", Hermes, Hermes, "hermes.exe", null, never));
         Expect("the input thread answers what needs no read", "skip|consent|consent|worker",
-            Show(GrabGate.Prefilter(policy, "ctrl", App, App, "notepad.exe"), "worker") + "|" +
-            Show(GrabGate.Prefilter(null, "alt", App, App, "notepad.exe"), "worker") + "|" +
-            Show(GrabGate.Prefilter(policy, "alt", App, App, "signal.exe"), "worker") + "|" +
-            Show(GrabGate.Prefilter(policy, "alt", App, App, "chrome.exe"), "worker"));
+            Show(GrabGate.Prefilter(policy, "ctrl", App, App, "notepad.exe", null), "worker") + "|" +
+            Show(GrabGate.Prefilter(null, "alt", App, App, "notepad.exe", null), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "signal.exe", null), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "chrome.exe", null), "worker"));
 
         Expect("a browser on a sensitive site", "consent read 1",
             Decide(policy, "chrome.exe", delegate() { return Url("web.whatsapp.com/"); }));
@@ -400,6 +411,8 @@ internal static class CommandScreenshotGestureTest
             Decide(policy, "firefox.exe", delegate() { return Url("https://discord.com/channels/1/2"); }));
         Expect("a browser elsewhere is allowed after the read", "allowed read 1",
             Decide(policy, "chrome.exe", delegate() { return Url("discord.com/app"); }));
+        Expect("a browser on a password manager's host", "consent read 1",
+            Decide(policy, "chrome.exe", delegate() { return Url("vault.example/"); }));
         Expect("no URL in time (or no bar, a password field, a busy reader)", "consent read 1",
             Decide(policy, "chrome.exe", delegate() { return Url(null); }));
         Expect("a failed read", "consent read 1", Decide(policy, "chrome.exe", never));
@@ -411,7 +424,7 @@ internal static class CommandScreenshotGestureTest
         Expect("no sensitive site still asks: no read", "allowed read 0",
             Decide(Parsed("policy 4\talt\t500\tsignal.exe\tchrome.exe"), "chrome.exe", never));
         Expect("an empty pending list", "allowed read 0", Decide(Parsed("policy 9\tctrl\t1\t\t"), "ctrl", App, App,
-            "signal.exe", never));
+            "signal.exe", null, never));
 
         foreach (string bad in new[] { "policy", "policy 0\talt\t1\t\t", "policy -1\talt\t1\t\t",
             "policy 3\talt\t1\t\t\t", "policy 3\t\t", "policy 3\tshift\t1\t\t", "policy 3\tALT\t1\t\t",
@@ -439,6 +452,111 @@ internal static class CommandScreenshotGestureTest
         WorkerSlot slot = new WorkerSlot();
         Expect("one chord worker at a time", "True False True",
             slot.TryEnter() + " " + slot.TryEnter() + " " + ExitThenEnter(slot));
+    }
+
+    private static string Guard(WindowGuard guard, string process, string app, string aumid, string title,
+        string windowClass)
+    {
+        return guard.Class(new WindowOwner(App, process, app, false, aumid), title, windowClass) ?? "none";
+    }
+
+    private static string Guard(WindowGuard guard, string process, string app, string aumid, string title)
+    {
+        return Guard(guard, process, app, aumid, title, "#32770");
+    }
+
+    // lists: main's arguments. denied-names.samples.tsv: "<password, system or allow>\t<title or name>".
+    private static void WindowGuardCases(string samples, string[] lists)
+    {
+        WindowGuard guard = WindowGuard.Parse(lists);
+        Expect("the four lists are accepted", "True", (guard != null).ToString());
+        if (guard == null) return;
+        int count = 0;
+        foreach (string line in File.ReadAllLines(samples, Encoding.UTF8))
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            string[] sample = line.Split(new char[] { '\t' }, 2);
+            string expected = sample[0] == "allow" ? "none" : sample[0];
+            Expect("title " + sample[1], expected, Guard(guard, "app.exe", "App", "", sample[1]));
+            Expect("app name " + sample[1], expected, Guard(guard, "app.exe", sample[1], "", "Main"));
+            Expect("package id " + sample[1], expected, Guard(guard, "app.exe", "App", sample[1], "Main"));
+            Expect("unidentified owner, title " + sample[1], expected,
+                guard.Class(null, sample[1], "#32770") ?? "none");
+            if (expected != "system")
+                Expect("browser tab " + sample[1], expected, Guard(guard, "chrome.exe", "Google Chrome", "",
+                    sample[1], AddressBar.ChromiumWindowClass));
+            count++;
+        }
+        Expect("name samples were read", "True", (count >= 60).ToString());
+
+        Expect("a password manager's process", "password", Guard(guard, "keepassxc.exe", "App", "", "Main"));
+        Expect("a system window's process", "system", Guard(guard, "consent.exe", "App", "", "Main"));
+        Expect("the stricter class wins: system process, password title", "system",
+            Guard(guard, "consent.exe", "App", "", "KeePass"));
+        Expect("the stricter class wins: password process, system title", "system",
+            Guard(guard, "keepassxc.exe", "KeePassXC", "", "Windows Security"));
+
+        string page = "Windows Security | Microsoft Learn";
+        foreach (string browser in new[] { AddressBar.ChromiumWindowClass, AddressBar.FirefoxWindowClass })
+        {
+            Expect("a page about Windows Security, " + browser, "none",
+                Guard(guard, "browser.exe", "Browser", "", page, browser));
+            Expect("the same, unidentified owner, " + browser, "none", guard.Class(null, page, browser) ?? "none");
+            Expect("a web vault, " + browser, "password",
+                Guard(guard, "browser.exe", "Browser", "", "Vaults | Bitwarden Web vault", browser));
+            Expect("a web vault whose title names a system window too, " + browser, "password",
+                Guard(guard, "browser.exe", "Browser", "", "KeePass - Windows Security", browser));
+            Expect("a system window's process, " + browser, "system",
+                Guard(guard, "consent.exe", "App", "", "Main", browser));
+        }
+        foreach (string window in new[] { "ApplicationFrameWindow", "#32770" })
+            Expect("the same title on " + window, "system", Guard(guard, "app.exe", "App", "", page, window));
+
+        foreach (string vault in new[] { "vault.bitwarden.com/#/login", "https://my.1password.com/home",
+            "HTTPS://Keepersecurity.com.", "vault.bitwarden.com:443" })
+            Expect("a vault's address " + vault, "True", guard.Vault(vault).ToString());
+        foreach (string other in new[] { "github.com/bitwarden/clients?q=keeper", "zookeeper.apache.org",
+            "windows-security.example.com", "chrome://settings/", "[::1]/", "" })
+            Expect("no vault's address " + other, "False", guard.Vault(other).ToString());
+
+        foreach (string pair in new[] { "none none True", "none password False", "none system False",
+            "password none True", "password password True", "password system False", "system system False" })
+        {
+            string[] step = pair.Split(' ');
+            Expect("a yes for class " + step[0] + ", now " + step[1], step[2],
+                WindowGuard.Covers(step[0], step[1] == "none" ? null : step[1]).ToString());
+        }
+
+        for (int i = 0; i < lists.Length; i += 2)
+        {
+            string[] missing = new string[lists.Length - 2];
+            Array.Copy(lists, 0, missing, 0, i);
+            Array.Copy(lists, i + 2, missing, i, lists.Length - i - 2);
+            Expect("no helper without " + lists[i], "True", (WindowGuard.Parse(missing) == null).ToString());
+            foreach (string empty in new[] { "", " , ", "--check" })
+            {
+                string[] blank = (string[])lists.Clone();
+                blank[i + 1] = empty;
+                Expect("no helper with " + lists[i] + " \"" + empty + "\"", "True",
+                    (WindowGuard.Parse(blank) == null).ToString());
+            }
+        }
+        Expect("no helper without arguments", "True", (WindowGuard.Parse(new string[0]) == null).ToString());
+        string[] cut = new string[lists.Length - 1];
+        Array.Copy(lists, cut, cut.Length);
+        Expect("no helper when the last list has no value", "True", (WindowGuard.Parse(cut) == null).ToString());
+
+        string secret = "Bank login - Bitwarden";
+        string captured = CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "chrome.exe", 2, "Google Chrome",
+            guard.Class(new WindowOwner(2, "chrome.exe", "Google Chrome", false, ""), secret, AddressBar.ChromiumWindowClass));
+        Expect("the capture line carries the class, never the title or the name that matched",
+            "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
+            "\"height\":1,\"pid\":1,\"ownerPid\":2,\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"," +
+            "\"guard\":\"password\",\"gate\":\"consent\",\"gen\":3,\"seq\":7,\"inputNs\":1,\"lineNs\":2}",
+            CommandScreenshotInput.GatedLine(captured, GrabGate.Consent, 3, 7, 1, 2));
+        Expect("an unnamed system window's line", "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1," +
+            "\"x\":0,\"y\":0,\"width\":1,\"height\":1,\"pid\":1,\"guard\":\"system\"}",
+            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, null, 0, null, WindowGuard.SystemWindow));
     }
 
     private static bool ExitThenEnter(WorkerSlot slot)
@@ -501,7 +619,7 @@ internal static class CommandScreenshotGestureTest
         Expect("a tick from the future counts as no age", "1000000000",
             ChordClock.InputNs(1000000000, -5).ToString(CultureInfo.InvariantCulture));
 
-        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43, "Notepad");
+        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43, "Notepad", null);
         Expect("the gate's fields follow the identity",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
             "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"," +
@@ -515,9 +633,10 @@ internal static class CommandScreenshotGestureTest
 
     private static int Main(string[] args)
     {
-        if (args.Length != 2)
+        if (args.Length != 11)
         {
-            Console.WriteLine("Usage: gesture-test.exe <site-match.samples.tsv> <default sensitive list, |-joined>");
+            Console.WriteLine("Usage: gesture-test.exe <site-match.samples.tsv> <default sensitive list, |-joined> " +
+                "<denied-names.samples.tsv> <the helper's four deny flags, each with its list>");
             return 2;
         }
         Expect("both Alt fires once, at the second press", "1@1",
@@ -659,17 +778,17 @@ internal static class CommandScreenshotGestureTest
                 Press(RightCtrlKey, 230), Release(RightCtrlKey, 300), Release(LeftCtrlKey, 320)));
 
         string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43,
-            "Notepad");
+            "Notepad", null);
         Expect("the capture line carries the rect, the resolved process and its app name",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
             "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"}", line);
         Expect("an unidentified owner leaves process and app out",
             "{\"type\":\"capture\",\"chord\":\"ctrl\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
-            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0, null));
+            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0, null, null));
         Expect("an app name is kept when the process is not a plain name",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
             "\"height\":1,\"pid\":1,\"app\":\"Caf\\u00e9\"}",
-            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "caf\u00e9.exe", 0, "Caf\u00e9"));
+            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "caf\u00e9.exe", 0, "Caf\u00e9", null));
         AppNameCases();
         Expect("a name needing escaping is left out", "False",
             CommandScreenshotInput.PlainProcessName("a\"b.exe").ToString());
@@ -689,6 +808,9 @@ internal static class CommandScreenshotGestureTest
         ReadLinesCases();
         GrabGateCases();
         SiteMatchCases(args[0], args[1]);
+        string[] lists = new string[8];
+        Array.Copy(args, 3, lists, 0, lists.Length);
+        WindowGuardCases(args[2], lists);
         BlankCheckCases();
         ClockAndLineCases();
 

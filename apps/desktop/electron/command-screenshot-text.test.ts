@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   extractWindowText,
+  isPasswordManagerName,
+  isSystemWindowName,
   isWindowNameDenied,
   isWindowTextDenied,
   parseWindowTextResult,
@@ -254,6 +256,10 @@ describe('parseWindowTextResult', () => {
       process: 'pp.exe',
       app: 'Proton Pass'
     })
+    // Only its picture may be taken (windowGuard): a page named like a Windows security window.
+    expect(
+      parseWindowTextResult(line({ ...chrome, title: 'Windows Security | Microsoft Learn', url: 'learn.microsoft.com' }))
+    ).toEqual(deniedChrome)
     // A UWP window whose hosted app the helper could not resolve: its title is all there is to check.
     expect(
       parseWindowTextResult(
@@ -284,14 +290,16 @@ describe('parseWindowTextResult', () => {
 })
 
 describe('isWindowNameDenied', () => {
-  // The same table the helper's DeniedNames.Matches is checked against in command-screenshot-text.test.cs.
+  // The same table the helpers are checked against in command-screenshot-text.test.cs and command-screenshot-gesture.test.cs.
   const samples = readFileSync(resolve(import.meta.dirname, 'native/denied-names.samples.tsv'), 'utf8')
     .split(/\r?\n/)
     .filter(row => row && !row.startsWith('#'))
     .map(row => row.split('\t') as [string, string])
 
   it.each(samples)('%s: %s', (verdict, value) => {
-    expect(isWindowNameDenied(value) ? 'deny' : 'allow').toBe(verdict)
+    // The stricter class wins, as in a window that is no browser's.
+    expect(isSystemWindowName(value) ? 'system' : isPasswordManagerName(value) ? 'password' : 'allow').toBe(verdict)
+    expect(isWindowNameDenied(value)).toBe(verdict !== 'allow')
   })
 
   it('denies nothing for an empty or separator-only value', () => {

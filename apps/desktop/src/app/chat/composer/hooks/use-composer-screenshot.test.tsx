@@ -264,6 +264,18 @@ describe('screenshot composer routing', () => {
     expect(onAttach).not.toHaveBeenCalled()
   })
 
+  it('says a sign-in or security window is never captured', async () => {
+    bridge()
+    mount('main', 'primary')
+
+    capture.mockResolvedValueOnce({ ok: false, reason: 'blocked' })
+    fire('system')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]!.message).toBe(appshotCopy('en').blockedWindow)
+    expect(onAttach).not.toHaveBeenCalled()
+    expect(present).not.toHaveBeenCalled()
+  })
+
   it('after an allowed prompt, names the app that was no longer in front and what to do', async () => {
     bridge()
     mount('main', 'primary')
@@ -542,6 +554,7 @@ describe('the shutter click', () => {
     ['the sensitive-app prompt was declined', { ok: false, reason: 'cancelled' }],
     ['main lost the window', { ok: false, reason: 'unavailable' }],
     ['the app left the front after Allow', { ok: false, reason: 'not-in-front', app: 'signal.exe' }],
+    ['Windows owns the window', { ok: false, reason: 'blocked' }],
     ['the gesture expired', { ok: false, reason: 'expired' }],
     ['screen recording is not allowed', { ok: false, reason: 'screen-permission' }]
   ] as const)('stays silent when nothing was taken because %s', async (_case, result) => {

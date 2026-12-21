@@ -1,9 +1,15 @@
+import type * as ChildProcess from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions } from './appshot-policy'
+import { approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
+import { WINDOW_GUARD_ARGS } from './command-screenshot-text'
+import type { ScreenshotWindow } from './command-screenshot-types'
+
+const execFile = vi.hoisted(() => vi.fn())
+vi.mock('node:child_process', async importOriginal => ({ ...(await importOriginal<typeof ChildProcess>()), execFile }))
 
 const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0, y: 0, width: 900, height: 600 }
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
@@ -312,6 +318,140 @@ describe('a browser whose site is unknown', () => {
       expect((await approveAppshot({ ...fixture, process }, readOptions(), confirm, inFront(), probe)).decision).toBe('once')
     }
     expect(probe).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('a window whose text is never read', () => {
+  const plain = { ...fixture, process: 'notes.exe', app: 'Notes' }
+  const LEVELS = ['image', 'info', 'full'] as const
+
+  function deciding(answer = 'cancel') {
+    const confirm = vi.fn().mockResolvedValue(answer)
+    const verify = vi.fn().mockResolvedValue(true)
+    const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
+    const approve = (window: ScreenshotWindow, level: (typeof LEVELS)[number] = 'info', options = readOptions()) =>
+      approveAppshot(window, { ...options, level }, confirm, verify, probe)
+
+    return { approve, confirm, probe, verify }
+  }
+
+  const passwordManagers: [string, ScreenshotWindow][] = [
+    ['its process', { ...plain, process: 'keepassxc.exe' }],
+    ["the helper's guard, for a vault in a browser tab", { ...plain, process: 'chrome.exe', app: 'Google Chrome', guard: 'password' }],
+    ['its app name', { ...plain, process: 'pm.exe', app: 'Proton Pass' }]
+  ]
+
+  it.each(LEVELS.flatMap(level => passwordManagers.map(([by, window]) => [level, by, window] as const)))(
+    'asks about a password manager before a %s capture, by %s, and before any probe',
+    async (level, _by, window) => {
+      const { approve, confirm, probe, verify } = deciding()
+      expect(await approve(window, level)).toEqual({ decision: 'cancelled', entry: null })
+      // The kind alone: no app name, which for a web vault would be the browser's.
+      expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level })
+      expect(probe).not.toHaveBeenCalled()
+      expect(verify).not.toHaveBeenCalled()
+    }
+  )
+
+  it('never remembers an answer about a password manager, not even one put on the list and allowed', async () => {
+    const window = { ...plain, process: '1password.exe', app: '1Password' }
+    const { approve, confirm, verify } = deciding('always')
+    const allowed = changeOptions(changeOptions(readOptions(), { add: '1password.exe' }), { allow: '1password.exe' })
+
+    expect((await approve(window, 'full', allowed)).entry).toBeNull()
+    verify.mockResolvedValue(false)
+    expect(await approve(window, 'full', allowed)).toEqual({ decision: 'not-in-front', entry: null })
+    expect(confirm.mock.calls).toEqual(Array(2).fill([{ kind: 'password', level: 'full' }]))
+  })
+
+  it.each<[string, ScreenshotWindow]>([
+    ['its process', { ...plain, process: 'credentialuibroker.exe' }],
+    ["the helper's guard", { ...plain, guard: 'system' }],
+    ["the helper's guard, with no owner to identify", { ...plain, process: undefined, ownerPid: undefined, app: undefined, guard: 'system' }],
+    ['its app name', { ...plain, app: 'Windows-Sicherheit' }],
+    ['its process, over a password name', { ...plain, process: 'consent.exe', app: 'KeePass', guard: 'password' }],
+    ['its app name, over a password process', { ...plain, process: 'keepass.exe', app: 'Credential Manager' }],
+    ["the helper's guard, over a password process", { ...plain, process: 'keepass.exe', guard: 'system' }]
+  ])('blocks a Windows sign-in or security window, by %s: no question, no check, no probe', async (_by, window) => {
+    const { approve, confirm, probe, verify } = deciding('once')
+    for (const level of LEVELS) {
+      expect(await approve(window, level)).toEqual({ decision: 'blocked', entry: null })
+    }
+    expect(confirm).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it("takes the stricter class, whether the helper's guard, the process or the app name says it", () => {
+    const window = { windowId: 1, width: 1, height: 1, process: 'app.exe', app: 'App' }
+
+    expect(windowGuard(window)).toBeNull()
+    expect(windowGuard({ windowId: 1, width: 1, height: 1 })).toBeNull()
+    expect(windowGuard({ ...window, guard: 'password' })).toBe('password')
+    expect(windowGuard({ ...window, guard: 'password', app: 'Windows Security' })).toBe('system')
+    expect(windowGuard({ ...window, guard: 'password', process: 'logonui.exe' })).toBe('system')
+    expect(windowGuard({ ...window, guard: 'system', process: 'bitwarden.exe', app: 'Bitwarden' })).toBe('system')
+  })
+
+  it.each([...BROWSERS])('never blocks %s for a system name, and still asks about a password manager in it', async process => {
+    const { approve, confirm } = deciding()
+    const browser = { ...plain, process }
+    const options = { ...readOptions(), sensitive: [] }
+
+    expect(await approve({ ...browser, app: 'Windows Security' }, 'full', options)).toEqual({ decision: 'once', entry: null })
+    expect(confirm).not.toHaveBeenCalled()
+
+    for (const window of [{ app: 'Bitwarden' }, { app: 'KeePass - Windows Security' }, { guard: 'password' as const }]) {
+      expect((await approve({ ...browser, ...window }, 'full', options)).decision).toBe('cancelled')
+    }
+
+    expect(confirm.mock.calls).toEqual(Array(3).fill([{ kind: 'password', level: 'full' }]))
+  })
+
+  it('has the helper judge the window again against its class at the chord, by the same lists', async () => {
+    execFile.mockImplementation((_helper, _args, _options, done: (error: Error | null) => void) => done(null))
+    for (const [window, expected] of [
+      [plain, 'none'],
+      [{ ...plain, process: 'chrome.exe', guard: 'password' }, 'password'],
+      [{ ...plain, process: 'keepassxc.exe' }, 'password']
+    ] as [ScreenshotWindow, string][]) {
+      expect(await verifyForeground('monitor.exe', window)).toBe(true)
+      expect(execFile.mock.lastCall!.slice(0, 2)).toEqual([
+        'monitor.exe',
+        ['--verify', '456', '7', '8', window.process, expected, ...WINDOW_GUARD_ARGS]
+      ])
+    }
+    execFile.mockImplementation((_helper, _args, _options, done: (error: Error | null) => void) => done(new Error('1')))
+    expect(await verifyForeground('monitor.exe', plain)).toBe(false)
+  })
+
+  it.each(['vault.bitwarden.com/#/vault', 'https://my.1password.com/home', 'keepersecurity.com'])(
+    'asks about a password manager only the address names (%s), and takes only its picture',
+    async address => {
+      const { approve, confirm, probe } = deciding('once')
+      probe.mockResolvedValue(address)
+      const window = { ...plain, process: 'chrome.exe', app: 'Google Chrome' }
+
+      expect(await approve(window, 'full')).toEqual({ decision: 'once', entry: null, pictureOnly: true })
+      expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level: 'full' })
+    }
+  )
+
+  it('asks nothing for a password manager outside the host, or a system name in it', async () => {
+    const { approve, confirm, probe } = deciding()
+
+    for (const address of ['github.com/bitwarden/clients?q=keeper', 'windows-security.example.com']) {
+      probe.mockResolvedValue(address)
+      expect(await approve({ ...plain, process: 'chrome.exe', app: 'Google Chrome' })).toEqual({ decision: 'once', entry: null })
+    }
+
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('leaves an ordinary window alone', async () => {
+    const { approve, confirm } = deciding()
+    expect(await approve(plain)).toEqual({ decision: 'once', entry: null })
     expect(confirm).not.toHaveBeenCalled()
   })
 })

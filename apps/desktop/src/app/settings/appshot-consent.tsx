@@ -21,15 +21,23 @@ const ARMING =
 
 interface Question {
   title: string
-  /** Why Hermes asks, when the title does not say it all. */
-  reason?: string
+  /** One paragraph each: why Hermes asks when the title does not say it all, what an appshot takes, the ask. */
+  body: readonly string[]
   /** Main cancels an Always allow for a question that does not offer it (electron/appshot-consent.ts). */
   always: boolean
 }
 
-const QUESTIONS: Record<AppshotPrompt['kind'], (c: ReturnType<typeof appshotCopy>, app: string) => Question> = {
-  sensitive: (c, app) => ({ title: c.consentTitle(app), always: true }),
-  'unknown-site': (c, app) => ({ title: c.unknownSiteTitle, reason: c.unknownSiteReason(app), always: false })
+type Ask = (c: ReturnType<typeof appshotCopy>, app: string, level: AppshotPrompt['level']) => Question
+
+const QUESTIONS: Record<AppshotPrompt['kind'], Ask> = {
+  sensitive: (c, app, level) => ({ title: c.consentTitle(app), body: [c.consentScope[level], c.consentAsk], always: true }),
+  'unknown-site': (c, app, level) => ({
+    title: c.unknownSiteTitle,
+    body: [c.unknownSiteReason(app), c.consentScope[level], c.consentAsk],
+    always: false
+  }),
+  // No scope line: at every level only the picture is attached, which the reason says.
+  password: c => ({ title: c.passwordTitle, body: [c.passwordReason, c.passwordAsk], always: false })
 }
 
 interface ConsentProps {
@@ -59,8 +67,8 @@ function measure(frame: HTMLElement, card: HTMLElement): AppshotPromptSize {
 export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const app = appshotAppName(prompt.app)
-  const { title, reason, always } = QUESTIONS[prompt.kind](c, app)
+  const app = 'app' in prompt ? appshotAppName(prompt.app) : ''
+  const { title, body, always } = QUESTIONS[prompt.kind](c, app, prompt.level)
   const frame = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLElement>(null)
   const [armed, setArmed] = useState(false)
@@ -99,9 +107,9 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           className="space-y-1 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-secondary)"
           id="appshot-consent-scope"
         >
-          {reason && <p>{reason}</p>}
-          <p>{c.consentScope[prompt.level]}</p>
-          <p>{c.consentAsk}</p>
+          {body.map(line => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
         <div className="flex flex-wrap justify-end gap-1.5">
           <Button autoFocus onClick={() => decide('cancel')} size="sm" variant="ghost">

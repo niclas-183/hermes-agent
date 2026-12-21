@@ -11,6 +11,12 @@ import {
   type CommandScreenshotStatus,
   resolveCommandScreenshotMonitorPath
 } from './command-screenshot-monitor'
+import {
+  PASSWORD_MANAGER_NAME_RULES,
+  PASSWORD_MANAGER_PROCESSES,
+  SYSTEM_WINDOW_NAME_RULES,
+  SYSTEM_WINDOW_PROCESSES
+} from './command-screenshot-text'
 
 class FakeChild extends EventEmitter {
   stdin = new PassThrough()
@@ -407,7 +413,7 @@ test("Windows: hands the helper main's grab directory and its policy, never befo
   )
 
   // An argument, never through a shell: a path with spaces stays one argument.
-  assert.deepEqual(spawn.mock.calls[0]?.[1], ['--grab-dir', grabDir, '--request-permission'])
+  assert.deepEqual(spawn.mock.calls[0]?.[1].slice(-3), ['--grab-dir', grabDir, '--request-permission'])
   assert.equal(spawn.mock.calls[0]?.[2].shell, false)
   assert.equal(monitor.policy(1, policy), false)
   child.stdout.write('{"type":"ready"}\n')
@@ -424,6 +430,48 @@ test("Windows: hands the helper main's grab directory and its policy, never befo
     'policy 3\talt\t4321\tsignal.exe|web.whatsapp.com|discord.com/channels\tchrome.exe|msedge.exe\n',
     'policy 4\tctrl\t1\t\t\n'
   ])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test('Windows: starts the helper with every deny list by class, before it can report a chord', () => {
+  const child = new FakeChild()
+  const spawn = vi.fn((_command: string, _args: string[], _options: SpawnOptions) => child)
+  // Without a grab directory too: the class decides about main's own capture as well.
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn })
+  monitor.start(
+    () => undefined,
+    () => undefined
+  )
+  const args = spawn.mock.calls[0]![1]
+  // Each list as the helper splits it: no entry may hold the separator.
+  const lists = Object.fromEntries(args.flatMap((flag, i) => (i % 2 ? [] : [[flag, args[i + 1]!.split(',')]])))
+
+  assert.deepEqual(lists, {
+    '--deny-passwords': PASSWORD_MANAGER_PROCESSES,
+    '--deny-system': SYSTEM_WINDOW_PROCESSES,
+    '--deny-password-names': PASSWORD_MANAGER_NAME_RULES,
+    '--deny-system-names': SYSTEM_WINDOW_NAME_RULES
+  })
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
+test("Windows: passes on the helper's guard, and drops a line whose guard it does not know", () => {
+  const child = new FakeChild()
+  const captures: CommandScreenshotCapture[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+  const base = { type: 'capture', windowId: 9, width: 10, height: 20, pid: 7 }
+  for (const guard of ['password', 'system', 'other', '', true, null, undefined]) {
+    child.stdout.write(`${JSON.stringify({ ...base, guard })}\n`)
+  }
+
+  assert.deepEqual(captures, [{ ...base, guard: 'password' }, { ...base, guard: 'system' }, base])
   monitor.stop()
   child.emit('close', 0, null)
 })

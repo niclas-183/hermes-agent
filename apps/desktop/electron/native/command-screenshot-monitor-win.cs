@@ -1,10 +1,11 @@
 // Built by the C# compiler included with Windows' .NET Framework, together with
 // raw-input-win.cs (the passive Raw Input plumbing), window-identity-win.cs,
-// address-bar-win.cs and command-screenshot-gesture.cs. It reports which window is
-// in front when the chord fires. When main's policy says the window needs no
-// consent (GrabGate), it grabs that one window at once into main's private grab
-// directory (WindowGrabber); everything else is left to main, which asks first and
-// captures with Electron's desktopCapturer. While main shows the sensitive-app
+// denied-names-win.cs, address-bar-win.cs and command-screenshot-gesture.cs. It
+// reports which window is in front when the chord fires, and whether it is a password
+// manager or a Windows sign-in or security window (WindowGuard). When main's policy
+// says the window needs no consent (GrabGate), it grabs that one window at once into
+// main's private grab directory (WindowGrabber); everything else is left to main, which
+// asks first and captures with Electron's desktopCapturer. While main shows the sensitive-app
 // prompt it also reports, content-free, whether the person moved on (ConsentWatch).
 // Right after a chord it may bring Hermes's own window forward, when main asks
 // (RaiseGate), and it turns off Windows' open transition on main's overlay windows
@@ -254,13 +255,103 @@ internal sealed class GrabPolicy
     }
 }
 
+// Which windows never have a picture taken unasked: password managers (main asks first) and
+// Windows' own sign-in, UAC and security prompts (never captured). The same rules the text
+// helper refuses to read a window by (WindowDenial). The lists are arguments, not part of the
+// policy line, so no chord is ever judged without them: without all four the helper does not run.
+internal sealed class WindowGuard
+{
+    internal const string PasswordManager = "password", SystemWindow = "system";
+    private const string PasswordProcesses = "--deny-passwords", SystemProcesses = "--deny-system",
+        PasswordNames = "--deny-password-names", SystemNames = "--deny-system-names";
+    internal const string Usage = "Usage: command-screenshot-monitor.exe " + PasswordProcesses + " a.exe,b.exe " +
+        SystemProcesses + " a.exe,b.exe " + PasswordNames + " \"Name One,Name Two\" " + SystemNames +
+        " \"Name One,Name Two\" [--grab-dir path]\n   or: command-screenshot-monitor.exe --verify window pid owner-pid " +
+        "process none|password <the same four lists>";
+    private static readonly HashSet<string> NoNames = new HashSet<string>();
+    private readonly HashSet<string> passwordProcesses, systemProcesses, passwordNames, systemNames;
+
+    private WindowGuard(HashSet<string> passwordProcesses, HashSet<string> systemProcesses,
+        HashSet<string> passwordNames, HashSet<string> systemNames)
+    {
+        this.passwordProcesses = passwordProcesses;
+        this.systemProcesses = systemProcesses;
+        this.passwordNames = passwordNames;
+        this.systemNames = systemNames;
+    }
+
+    // Null unless all four lists are there, each with an entry.
+    internal static WindowGuard Parse(string[] args)
+    {
+        WindowGuard guard = new WindowGuard(WindowDenial.Processes(Value(args, PasswordProcesses)),
+            WindowDenial.Processes(Value(args, SystemProcesses)), DeniedNames.Keys(Value(args, PasswordNames)),
+            DeniedNames.Keys(Value(args, SystemNames)));
+        return guard.passwordProcesses.Count == 0 || guard.systemProcesses.Count == 0 ||
+            guard.passwordNames.Count == 0 || guard.systemNames.Count == 0 ? null : guard;
+    }
+
+    // "" when the flag or its value is missing: the next flag is no value.
+    private static string Value(string[] args, string flag)
+    {
+        int index = Array.IndexOf(args, flag);
+        return index < 0 || index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal)
+            ? "" : args[index + 1];
+    }
+
+    // PasswordManager, SystemWindow or null; a window on both lists is the stricter SystemWindow.
+    // owner is null for a window whose process could not be identified: its title still counts.
+    // The system names do not count in a browser's (or an Electron app's) window: Windows' own
+    // windows are never one, and a page may well be titled "Windows Security | Microsoft Learn".
+    // The text helper still denies such a page by its name: it costs only text, title and URL,
+    // while this class would refuse the picture too, with nothing the person could allow.
+    // They are not narrowed further, to Explorer's and unidentified windows say, though that also
+    // catches a Word document called "Windows Security": the credential dialog Windows draws inside
+    // any app's own process has exactly that title, and only its title tells it apart.
+    internal string Class(WindowOwner owner, string title, string windowClass)
+    {
+        if (Matches(owner, title, systemProcesses, AddressBar.Browser(windowClass) ? NoNames : systemNames))
+            return SystemWindow;
+        return Matches(owner, title, passwordProcesses, passwordNames) ? PasswordManager : null;
+    }
+
+    // The window's class as it is now: a browser keeps its window and process when the tab changes.
+    internal string Of(IntPtr window)
+    {
+        WindowOwner owner;
+        WindowIdentity.Identify(window, out owner);
+        return Class(owner, WindowDenial.Title(window), WindowIdentity.ClassName(window));
+    }
+
+    // Whether what was decided about a window of class expected ("none" or PasswordManager) still
+    // covers it, now that its class is now: a password manager needs its own yes, a system window has none.
+    internal static bool Covers(string expected, string now)
+    {
+        return now == null || (now == PasswordManager && expected == PasswordManager);
+    }
+
+    // Whether an address bar's value is on a password manager's host, as main checks it
+    // (approveAppshot): a web vault whose tab title does not name it. False when the host is unclear.
+    internal bool Vault(string url)
+    {
+        string host = SiteMatch.Host(url);
+        return host != null && DeniedNames.Matches(passwordNames, host);
+    }
+
+    private static bool Matches(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
+    {
+        return owner == null ? DeniedNames.Matches(names, title)
+            : WindowDenial.By(owner, title, processes, names) != null;
+    }
+}
+
 // Whether the helper may grab the chord's window at once, before main has seen the chord.
 // "consent" does NOT mean "show a prompt": it means "no early grab", and main's own path
 // decides as it always has (approveAppshot: its own site probe, the prompt for a sensitive
-// entry, then the capture). So everything this gate cannot tell for sure (no policy yet, an
-// unidentified owner, a browser whose address bar is unreadable, password-protected, still
-// busy with an earlier read or not read within ReadMs) costs only the old, slower path, and no
-// pixel of a sensitive app or site is ever taken before it is known not to be one.
+// entry, then the capture). A window WindowGuard names is always "consent" too: main asks about it,
+// or refuses it. So everything this gate cannot tell for sure (no policy yet, an unidentified
+// owner, a browser whose address bar is unreadable, password-protected, still busy with an earlier
+// read or not read within ReadMs) costs only the old, slower path, and no pixel of a sensitive app
+// or site is ever taken before it is known not to be one.
 // "skip": a chord that is not the one the person set, or Hermes's own window. Main ignores it as
 // it always has: no read, no grab, no request, no prompt.
 // The input thread keeps the current policy and answers Prefilter (no waiting); a chord's worker
@@ -293,28 +384,34 @@ internal sealed class GrabGate
 
     // What can be told without reading anything: Skip, Consent, or null when a worker must decide.
     // process: the owner's lower-case exe as the capture line reports it, null when unidentified;
-    // pid and ownerPid: the window's and its resolved owner's (0 when unidentified).
-    internal static string Prefilter(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process)
+    // pid and ownerPid: the window's and its resolved owner's (0 when unidentified);
+    // guard: the window's WindowGuard class, null for an ordinary window.
+    internal static string Prefilter(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
+        string guard)
     {
         if (policy == null) return Consent;
         if (chord != policy.Chord || pid == policy.HermesPid || ownerPid == policy.HermesPid) return Skip;
-        if (process == null || process == WindowIdentity.FrameHostProcess || policy.Asks(process)) return Consent;
+        if (guard != null || process == null || process == WindowIdentity.FrameHostProcess || policy.Asks(process))
+            return Consent;
         return null;
     }
 
     // The whole answer. readUrl: the address bar's value, or null when it cannot tell (bounded by
     // the caller); asked only for a browser while a sensitive site still asks, never on Prefilter's.
+    // vault: whether that address is a password manager's (WindowGuard.Vault). While no site asks,
+    // nothing is read, so there is no such check before the picture.
     internal static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
-        Func<string> readUrl)
+        string guard, Func<string> readUrl, Func<string, bool> vault)
     {
-        string known = Prefilter(policy, chord, pid, ownerPid, process);
+        string known = Prefilter(policy, chord, pid, ownerPid, process, guard);
         if (known != null) return known;
-        if (policy.Browser(process) && policy.Sites.Count > 0 && !OffSite(readUrl, policy.Sites)) return Consent;
+        if (policy.Browser(process) && policy.Sites.Count > 0 && !OffSite(readUrl, policy.Sites, vault))
+            return Consent;
         return Allowed;
     }
 
-    // True only for a URL read in time that is on no pending site.
-    private static bool OffSite(Func<string> readUrl, IEnumerable<string> sites)
+    // True only for a URL read in time that is on no pending site and no password manager's.
+    private static bool OffSite(Func<string> readUrl, IEnumerable<string> sites, Func<string, bool> vault)
     {
         string url;
         try
@@ -326,7 +423,7 @@ internal sealed class GrabGate
             return false;
         }
         bool plain;
-        return url != null && SiteMatch.Find(url, sites, out plain) == null && plain;
+        return url != null && SiteMatch.Find(url, sites, out plain) == null && plain && !vault(url);
     }
 }
 
@@ -349,19 +446,20 @@ internal sealed class WorkerSlot
 // What a chord's worker needs, gathered on the input thread and never changed after.
 internal sealed class ChordTarget
 {
-    internal readonly string Chord, Process, IdentityLine;
+    internal readonly string Chord, Process, Guard, IdentityLine;
     internal readonly IntPtr Window;
     internal readonly uint Pid, OwnerPid;
     internal readonly long Seq, InputNs;
 
-    internal ChordTarget(string chord, IntPtr window, uint pid, uint ownerPid, string process, string identityLine,
-        long seq, long inputNs)
+    internal ChordTarget(string chord, IntPtr window, uint pid, uint ownerPid, string process, string guard,
+        string identityLine, long seq, long inputNs)
     {
         Chord = chord;
         Window = window;
         Pid = pid;
         OwnerPid = ownerPid;
         Process = process;
+        Guard = guard;
         IdentityLine = identityLine;
         Seq = seq;
         InputNs = inputNs;
@@ -406,6 +504,14 @@ internal static class SiteMatch
             if (Bare(entryHost) == bare && (slash < 0 || entry.Substring(slash + 1) == segment)) return entry;
         }
         return null;
+    }
+
+    // The lower-case host of an http(s) address, or null: another scheme, or not plain.
+    internal static string Host(string url)
+    {
+        string host, segment;
+        Parse(url, out host, out segment);
+        return host;
     }
 
     // Chrome's address bar hides a leading "www.", so an entry with one must match without it.
@@ -583,7 +689,9 @@ internal sealed class AddressBarReader
 
 // The early grab of a window GrabGate allowed, on that chord's worker (ChordWorker), into main's
 // grab directory under a random name: exactly one grab line. It first checks that the exact
-// window is still the one in front, as --verify does, and never captures another.
+// window is still the one in front, as --verify does, and never captures another. The window's class
+// is judged again just before and just after its pixels: since the chord, the address bar's read alone
+// can take ReadMs, long enough for the person to switch to a vault's tab.
 internal sealed class WindowGrabber
 {
     // The longer edge, as Electron's capture path bounds it (quick-entry-capture-win32.ts).
@@ -633,11 +741,13 @@ internal sealed class WindowGrabber
     [DllImport("gdi32.dll")]
     private static extern bool DeleteDC(IntPtr dc);
 
+    private readonly WindowGuard guard;
     private readonly string directory;
 
     // directory: main's --grab-dir, null without one (then nothing is ever grabbed).
-    internal WindowGrabber(string directory)
+    internal WindowGrabber(WindowGuard guard, string directory)
     {
+        this.guard = guard;
         this.directory = directory;
     }
 
@@ -650,7 +760,8 @@ internal sealed class WindowGrabber
     internal string Grab(long seq, IntPtr window, uint pid, uint ownerPid, string process)
     {
         if (!CommandScreenshotInput.InFront(window.ToInt64().ToString(CultureInfo.InvariantCulture),
-                pid.ToString(CultureInfo.InvariantCulture), ownerPid.ToString(CultureInfo.InvariantCulture), process))
+                pid.ToString(CultureInfo.InvariantCulture), ownerPid.ToString(CultureInfo.InvariantCulture), process) ||
+            guard.Of(window) != null)
             return GrabLine.Failed(seq, GrabLine.Moved);
         byte[] png;
         string failure = Render(window, out png);
@@ -661,7 +772,7 @@ internal sealed class WindowGrabber
 
     // The window through PrintWindow into a 32-bpp top-down DIB the size of its window rect, cropped
     // to the DWM extended frame (no invisible resize borders), as PNG; null png with a failure code.
-    private static string Render(IntPtr window, out byte[] png)
+    private string Render(IntPtr window, out byte[] png)
     {
         png = null;
         GrabRect frame, bounds;
@@ -692,6 +803,8 @@ internal sealed class WindowGrabber
             if (dib == IntPtr.Zero) return GrabLine.PrintFailed;
             previous = SelectObject(dc, dib);
             if (!PrintWindow(window, dc, RenderFullContent)) return GrabLine.PrintFailed;
+            // Never encoded or written; the bitmap goes in finally.
+            if (guard.Of(window) != null) return GrabLine.Moved;
             if (BlankCheck.Blank(crop.Width, crop.Height, delegate(int x, int y)
                 {
                     return Marshal.ReadInt32(bits, ((crop.Top + y) * width + crop.Left + x) * 4);
@@ -822,11 +935,13 @@ internal sealed class ChordWorker
 {
     private readonly WorkerSlot slot = new WorkerSlot();
     private readonly AddressBarReader addressBar;
+    private readonly WindowGuard guard;
     private readonly WindowGrabber grabber;
 
-    internal ChordWorker(AddressBarReader addressBar, WindowGrabber grabber)
+    internal ChordWorker(AddressBarReader addressBar, WindowGuard guard, WindowGrabber grabber)
     {
         this.addressBar = addressBar;
+        this.guard = guard;
         this.grabber = grabber;
     }
 
@@ -854,7 +969,7 @@ internal sealed class ChordWorker
     private void Run(GrabPolicy policy, ChordTarget target)
     {
         string decision = GrabGate.Decide(policy, target.Chord, target.Pid, target.OwnerPid, target.Process,
-            delegate() { return addressBar.Read(target.Window, GrabGate.ReadMs); });
+            target.Guard, delegate() { return addressBar.Read(target.Window, GrabGate.ReadMs); }, guard.Vault);
         RawInputMonitor.Emit(CommandScreenshotInput.GatedLine(target.IdentityLine, decision, policy.Generation, target.Seq,
             target.InputNs, ChordClock.Now()));
         if (decision == GrabGate.Allowed)
@@ -953,6 +1068,7 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private readonly RaiseGate raise = new RaiseGate();
     private readonly GrabGate gate = new GrabGate();
     private readonly AddressBarReader addressBar = new AddressBarReader();
+    private readonly WindowGuard guard;
     private readonly WindowGrabber grabber;
     private readonly ChordWorker chords;
     // Numbers each capture line, so its grab line can name it. Input thread only.
@@ -962,10 +1078,11 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     private WinEventProc foregroundProc;
     private IntPtr foregroundHook;
 
-    internal CommandScreenshotInput(string grabDirectory)
+    internal CommandScreenshotInput(WindowGuard guard, string grabDirectory)
     {
-        grabber = new WindowGrabber(grabDirectory);
-        chords = new ChordWorker(addressBar, grabber);
+        this.guard = guard;
+        grabber = new WindowGrabber(guard, grabDirectory);
+        chords = new ChordWorker(addressBar, guard, grabber);
     }
 
     public void Key(int key, bool down, bool synthetic)
@@ -1173,17 +1290,20 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // The process exactly as the line reports it, which is what main's checks see.
         string process = found && PlainProcessName(owner.Process) ? owner.Process : null;
         uint ownerPid = owner == null ? 0 : owner.Pid;
+        // GetWindowText never sends a message to another process's window, so a hung app cannot hang
+        // this thread. The title serves only this check: the line carries the class, never the title.
+        string guarded = guard.Class(owner, WindowDenial.Title(window), WindowIdentity.ClassName(window));
         string line = CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid, process, ownerPid,
-            found ? owner.App : null);
+            found ? owner.App : null, guarded);
         long chordSeq = ++seq;
         long inputNs = ChordClock.InputNs(detected, unchecked(Environment.TickCount - inputTick));
         // The worker decides on this snapshot, whatever policy line arrives meanwhile.
         GrabPolicy policy = gate.Policy;
-        string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process);
+        string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process, guarded);
         if (known == null && !grabber.Enabled) known = GrabGate.Consent;
         // Only a chord its policy may allow goes to a worker; while one still runs, main's own path decides.
-        if (known != null || !chords.TryStart(policy, new ChordTarget(chord, window, pid, ownerPid, process, line,
-                chordSeq, inputNs)))
+        if (known != null || !chords.TryStart(policy, new ChordTarget(chord, window, pid, ownerPid, process, guarded,
+                line, chordSeq, inputNs)))
             RawInputMonitor.Emit(GatedLine(line, known ?? GrabGate.Consent, policy == null ? 0 : policy.Generation,
                 chordSeq, inputNs, ChordClock.Now()));
         return true;
@@ -1204,8 +1324,10 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     // the window's own owner; process, the resolved app, is left out when
     // unidentified or not a plain name. app, the owner's display name (the chip's
     // label in Hermes, never sent to a model), is left out when unidentified or empty.
+    // guard, the window's WindowGuard class, is left out for an ordinary window: what
+    // matched, a title above all, is never said.
     internal static string CaptureLine(string chord, long windowId, int x, int y, int width, int height, uint pid,
-        string process, uint ownerPid, string app)
+        string process, uint ownerPid, string app, string guard)
     {
         string line = string.Format(CultureInfo.InvariantCulture,
             "{{\"type\":\"capture\",\"chord\":\"{0}\",\"windowId\":{1},\"x\":{2},\"y\":{3},\"width\":{4},\"height\":{5},\"pid\":{6}",
@@ -1213,7 +1335,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (ownerPid > 0) line += ",\"ownerPid\":" + ownerPid.ToString(CultureInfo.InvariantCulture);
         if (PlainProcessName(process)) line += ",\"process\":\"" + process + "\"";
         string name = AppJson(app);
-        return line + (name == null ? "}" : ",\"app\":" + name + "}");
+        if (name != null) line += ",\"app\":" + name;
+        return line + (guard == null ? "}" : ",\"guard\":\"" + guard + "\"}");
     }
 
     // An app name as a JSON string, or null when nothing is left of it. Control chars are
@@ -1297,20 +1420,32 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     [STAThread]
     private static int Main(string[] args)
     {
+        WindowGuard guard = WindowGuard.Parse(args);
+        if (guard == null)
+        {
+            Console.Error.WriteLine(WindowGuard.Usage);
+            return 2;
+        }
         // A separate, short-lived, content-free check. Never look for another
         // window of the same app, even if the original HWND has disappeared.
-        // Every poll repeats every identity check (ForegroundWait).
-        if (Array.IndexOf(args, "--verify") >= 0)
+        // Every poll repeats every identity check (ForegroundWait) and judges the
+        // window's class again (WindowGuard.Covers).
+        if (args[0] == "--verify")
         {
-            if (args.Length != 5) return 1;
+            // The window as the chord saw it, its class then, and the four lists with their flags.
+            if (args.Length != 14) return 1;
             Stopwatch elapsed = Stopwatch.StartNew();
-            return ForegroundWait.Until(delegate() { return InFront(args[1], args[2], args[3], args[4]); },
-                delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep) ? 0 : 1;
+            return ForegroundWait.Until(delegate()
+                {
+                    return InFront(args[1], args[2], args[3], args[4]) &&
+                        WindowGuard.Covers(args[5],
+                            guard.Of(new IntPtr(long.Parse(args[1], CultureInfo.InvariantCulture))));
+                }, delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep) ? 0 : 1;
         }
         return RawInputMonitor.Run(args, "Hermes screenshot chord input", delegate()
         {
             MakeDpiAware();
-            return new CommandScreenshotInput(GrabDirectory(args));
+            return new CommandScreenshotInput(guard, GrabDirectory(args));
         });
     }
 }

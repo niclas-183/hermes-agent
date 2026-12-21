@@ -10,12 +10,12 @@
 // A UIA call into a hung app cannot be cancelled in-process, so this runs in
 // its own short-lived process that Hermes kills past its deadline. The resident
 // Raw Input monitor reads only the address bar, bounded and one read at a time
-// (GrabGate). Built together with window-identity-win.cs and address-bar-win.cs.
+// (GrabGate). Built together with window-identity-win.cs, denied-names-win.cs and
+// address-bar-win.cs.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Automation;
@@ -251,87 +251,11 @@ internal sealed class WindowTextWalker
     }
 }
 
-// The name deny-list's one rule, mirrored by isWindowNameDenied in
-// command-screenshot-text.ts against the same samples: a value splits into
-// words (runs of letters and digits; anything else separates), ASCII letters
-// fold to lower case, and a name matches when one or more consecutive words
-// joined spell the name's own words joined, alone or with a plural "s". A
-// name marked "=" matches only when ALL the value's words joined spell it. So
-// "Proton Pass", "ProtonPass" and "Proton-Pass" match Proton Pass,
-// "Credentials" matches =Credential but "Managing credentials - GitHub" does
-// not, and "Zookeeper" and "The Keeper" do not match =Keeper. Linear: no run
-// grows past the longest name.
-internal static class DeniedNames
-{
-    internal static List<string> Words(string value)
-    {
-        List<string> words = new List<string>();
-        StringBuilder word = new StringBuilder();
-        foreach (char c in value)
-        {
-            if (char.IsLetterOrDigit(c))
-            {
-                word.Append(c >= 'A' && c <= 'Z' ? (char)(c + 32) : c);
-            }
-            else if (word.Length > 0)
-            {
-                words.Add(word.ToString());
-                word.Clear();
-            }
-        }
-        if (word.Length > 0) words.Add(word.ToString());
-        return words;
-    }
-
-    // --deny-names: comma-separated names, each in the form it is matched in. A
-    // whole-value name keeps its "=", which no run of words can spell.
-    internal static HashSet<string> Keys(string names)
-    {
-        HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (string name in names.Split(','))
-        {
-            string key = string.Concat(Words(name));
-            if (key.Length > 0) keys.Add(name[0] == '=' ? "=" + key : key);
-        }
-        return keys;
-    }
-
-    private static bool IsKey(HashSet<string> keys, string key)
-    {
-        return keys.Contains(key) ||
-            (key[key.Length - 1] == 's' && keys.Contains(key.Substring(0, key.Length - 1)));
-    }
-
-    internal static bool Matches(HashSet<string> keys, string value)
-    {
-        int longest = 0;
-        foreach (string key in keys) longest = Math.Max(longest, key.Length);
-        List<string> words = Words(value);
-        if (IsKey(keys, "=" + string.Concat(words))) return true;
-        for (int i = 0; i < words.Count; i++)
-        {
-            string joined = "";
-            for (int j = i; j < words.Count && joined.Length <= longest; j++)
-            {
-                joined += words[j];
-                if (IsKey(keys, joined)) return true;
-            }
-        }
-        return false;
-    }
-}
-
 internal static class CommandScreenshotText
 {
     // Chromium builds its accessibility tree on the first UIA query.
     private const int ChromiumNearlyEmpty = 32;
     private const int ChromiumSettleMs = 300;
-    private const int TitleMaxChars = 512;
-
-    // For another process's window this reads the stored caption without
-    // sending WM_GETTEXT, so a hung target cannot block it.
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr window, StringBuilder text, int capacity);
 
     // Pure ASCII whatever the console code page: '"', '\\' and every char
     // outside 0x20..0x7E become escapes, so lone surrogates survive too.
@@ -371,29 +295,11 @@ internal static class CommandScreenshotText
     }
 
     // Never the title: it may name the vault entry that got the window denied.
-    // "by" says which list matched (Denial), so Hermes can word its notice.
+    // "by" says which list matched (WindowDenial), so Hermes can word its notice.
     internal static string Denied(WindowOwner owner, string by)
     {
         return "{\"status\":\"denied\",\"by\":\"" + by + "\",\"process\":" + Quote(owner.Process) +
             ",\"app\":" + Quote(owner.App) + "}";
-    }
-
-    // "process" for the hosted app's process for a UWP window, else "name" for
-    // its title, app name or package id: a password manager in a browser tab
-    // or a frame host window is denied too. Null: not denied.
-    internal static string Denial(WindowOwner owner, string title, HashSet<string> processes, HashSet<string> names)
-    {
-        if (processes.Contains(owner.Process)) return "process";
-        bool named = DeniedNames.Matches(names, title) || DeniedNames.Matches(names, owner.App) ||
-            DeniedNames.Matches(names, owner.Aumid);
-        return named ? "name" : null;
-    }
-
-    private static string Title(IntPtr window)
-    {
-        StringBuilder title = new StringBuilder(TitleMaxChars + 1);
-        GetWindowText(window, title, title.Capacity);
-        return title.ToString().Trim();
     }
 
     private static void Extract(IntPtr window, string windowClass, WindowContext context,
@@ -492,10 +398,10 @@ internal static class CommandScreenshotText
 
         // Before any UIA call and before the title leaves: a denied app's tree
         // is never touched, and its title (an entry name) never leaves this process.
-        string by = Denial(owner, "", deny, denyNames);
+        string by = WindowDenial.By(owner, "", deny, denyNames);
         if (by != null) return Denied(owner, by);
-        string title = Title(window);
-        by = Denial(owner, title, deny, denyNames);
+        string title = WindowDenial.Title(window);
+        by = WindowDenial.By(owner, title, deny, denyNames);
         if (by != null) return Denied(owner, by);
         // A site probe reports no context: the title only ever served the deny check.
         WindowContext context = siteOnly ? null : new WindowContext(owner.Process, owner.App, title);
@@ -564,8 +470,7 @@ internal static class CommandScreenshotText
                     if (!TryParseCount(value, 60000, out timeoutMs)) return Usage("Bad --timeout-ms: " + value);
                     break;
                 case "--deny":
-                    foreach (string name in value.Split(','))
-                        if (name.Trim().Length > 0) deny.Add(name.Trim());
+                    deny.UnionWith(WindowDenial.Processes(value));
                     break;
                 case "--deny-names":
                     denyNames.UnionWith(DeniedNames.Keys(value));

@@ -65,10 +65,12 @@ export function monitorReferences(compiler) {
 // the prepared native build (prepared-native-deps.mjs, desktop_build_cache.py).
 export const WINDOWS_HELPER_SOURCES = {
   'command-screenshot-monitor': [
-    'raw-input-win.cs', 'window-identity-win.cs', 'address-bar-win.cs', 'command-screenshot-monitor-win.cs',
-    'command-screenshot-gesture.cs',
+    'raw-input-win.cs', 'window-identity-win.cs', 'denied-names-win.cs', 'address-bar-win.cs',
+    'command-screenshot-monitor-win.cs', 'command-screenshot-gesture.cs',
   ],
-  'command-screenshot-text': ['window-identity-win.cs', 'address-bar-win.cs', 'command-screenshot-text-win.cs'],
+  'command-screenshot-text': [
+    'window-identity-win.cs', 'denied-names-win.cs', 'address-bar-win.cs', 'command-screenshot-text-win.cs',
+  ],
 }
 
 // Windows' in-box .NET Framework compiler, the same flags as the HUD helper. A

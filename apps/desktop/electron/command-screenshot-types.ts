@@ -10,12 +10,14 @@ export interface AppshotOptions {
 }
 export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
   { add: string } | { remove: string } | { allow: string } | { ask: string }
-/** What main asks before anything is captured, picture included; `app` is what the card names. */
+/** What main asks before anything is captured, picture included; `app` is what the card names, if anything. */
 export type AppshotPrompt =
   /** `app`: the sensitive-list entry (an exe name or a site), which Always allow stores. */
   | { kind: 'sensitive'; app: string; level: AppshotOptions['level'] }
   /** A known browser whose address could not be read. `app`: its display name. There is nothing to always allow. */
   | { kind: 'unknown-site'; app: string; level: AppshotOptions['level'] }
+  /** A password manager, by its process or a name rule. No app name: for its web vault it would name the browser. */
+  | { kind: 'password'; level: AppshotOptions['level'] }
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
 /** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
 export type AppshotPresentation = 'front' | 'background' | false
@@ -48,6 +50,12 @@ export interface ScreenshotStatus {
   blocked?: readonly string[]
 }
 
+/**
+ * A window whose text Hermes never reads: a `password` manager asks before its picture is taken, a
+ * Windows sign-in, UAC or security prompt (`system`) is never captured.
+ */
+export type WindowGuard = 'password' | 'system'
+
 export interface ScreenshotWindow {
   windowId: number
   width: number
@@ -62,6 +70,8 @@ export interface ScreenshotWindow {
   process?: string
   /** Windows helper only: the resolved owner's display name (FileDescription, else the exe stem), 1..128 chars, no control chars. */
   app?: string
+  /** Windows helper only: its verdict at the chord, over the title too, which it never sends; absent for an ordinary window. */
+  guard?: WindowGuard
   /** Windows helper only: the window rect in physical screen pixels. */
   bounds?: ScreenshotBounds
 }
@@ -88,6 +98,8 @@ export type ScreenshotResult =
   | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
   /** The person allowed it (`app`: the list entry asked about, or the browser's name), but it was not back in front in time. */
   | { ok: false; reason: 'not-in-front'; app: string }
+  /** A Windows sign-in, UAC or security prompt: never captured, not even as a picture. */
+  | { ok: false; reason: 'blocked' }
 export type ScreenshotFailure = Extract<ScreenshotResult, { ok: false }>
 
 /** The most window text one read returns; beyond it the read is `truncated`. */

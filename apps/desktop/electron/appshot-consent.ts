@@ -50,7 +50,8 @@ const MAX_WIDTH = 420
 const PROMPTS: Record<AppshotPrompt['kind'], { maxHeight: number; always: boolean }> = {
   sensitive: { maxHeight: 264, always: true },
   // Also says why it asks: with a wide interface font that is taller than 264, and the card would scroll.
-  'unknown-site': { maxHeight: 340, always: false }
+  'unknown-site': { maxHeight: 340, always: false },
+  password: { maxHeight: 300, always: false }
 }
 const TIMEOUT_MS = 30_000
 /** Allow once / Always allow ignore clicks and Enter this long after the show, as browser permission prompts do. */
