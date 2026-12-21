@@ -1,67 +1,199 @@
-/* The Appshots explainer (appshot-settings.tsx AppshotDemo), after explainer-prototype.html: both keys
-   press, the window flashes and folds away, the appshot rises with the parts the chosen level holds.
-   The resting frame is the last one (the card, no window), so a paused loop or reduced motion still
-   shows everything; only a playing loop with motion allowed draws the window and animates. */
-[data-demo-window] {
-  display: none;
+/* The Appshots explainer (appshot-settings.tsx AppshotDemo): one scene on one stage. Both keys
+   press, the app window flashes, a copy of it flies into the small Hermes window's composer and
+   becomes the appshot chip, the chip's "+" and the level's context rows rise from it, hold, and clear.
+
+   The CSS base is the composed scene (chip, "+" and rows in place; no ghost, no flash), so a paused
+   loop or reduced motion shows everything; only `data-appshot-demo='playing'` animates. The
+   geometry is in container units of the stage, so the flight lands on the chip's slot at any stage
+   width; only transform and opacity animate.
+
+   One loop is 4600ms (--appshot-loop); the keyframe percentages below are of that:
+     0–600 idle · 600–900 keys · 760–940 flash · 900–1500 fly · 1450–1600 land (ghost → chip)
+     1650 "+" · 1700–2120 rows, 120ms apart · hold to 3900 · 3900–4300 clear · 4300–4600 idle */
+
+[data-appshot-stage] {
+  container-type: size;
+  --appshot-loop: 4600ms;
+  --appshot-play: running;
+  /* The app window, front left. */
+  --app-x: 6cqw;
+  --app-y: 10cqh;
+  --app-w: min(46cqw, 80cqh);
+  --app-h: 44cqh;
+  /* The chip's thumbnail is the window at this scale, so the copy lands on it exactly. */
+  --shot: 0.22;
+  --thumb-w: calc(var(--app-w) * var(--shot));
+  --thumb-h: calc(var(--app-h) * var(--shot));
+  /* The Hermes window, right, taller than wide; it starts below the pause button. */
+  --hermes-w: min(46cqw, 74cqh);
+  --hermes-x: calc(95cqw - var(--hermes-w));
+  --hermes-y: 16cqh;
+  --hermes-h: 78cqh;
+  /* The composer sits 6px inside the Hermes window's 1px border, the chip 4px inside the composer's
+     1px border: the thumbnail's corner, in stage coordinates. */
+  --composer-h: calc(var(--thumb-h) + 10px);
+  --slot-x: calc(var(--hermes-x) + 12px);
+  --slot-y: calc(var(--hermes-y) + var(--hermes-h) - 7px - var(--composer-h) + 5px);
+  --appshot-fly-to: translate(calc(var(--slot-x) - var(--app-x)), calc(var(--slot-y) - var(--app-y)))
+    scale(var(--shot));
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  [data-appshot-demo='playing'] [data-demo-window] {
-    display: block;
-    animation: appshot-window 4.2s infinite;
-  }
+/* Off screen (useInView) or in a hidden window (main.tsx's root flag) the loop sleeps where it is. */
+[data-appshot-stage][data-demo-offscreen],
+:root[data-renderer-animations-paused] [data-appshot-stage] {
+  --appshot-play: paused;
+}
 
-  [data-appshot-demo='playing'] [data-demo-flash] {
-    animation: appshot-flash 4.2s infinite;
-  }
+[data-demo-mock='window'],
+[data-demo-mock='ghost'],
+[data-demo-flash] {
+  position: absolute;
+  left: var(--app-x);
+  top: var(--app-y);
+  width: var(--app-w);
+  height: var(--app-h);
+}
 
+[data-demo-keys] {
+  position: absolute;
+  left: var(--app-x);
+  bottom: 7cqh;
+  width: var(--app-w);
+}
+
+[data-demo-hermes] {
+  position: absolute;
+  left: var(--hermes-x);
+  top: var(--hermes-y);
+  width: var(--hermes-w);
+  height: var(--hermes-h);
+}
+
+[data-demo-composer] {
+  position: absolute;
+  inset-inline: 6px;
+  bottom: 6px;
+  height: var(--composer-h);
+}
+
+[data-demo-chip] {
+  position: absolute;
+  inset-inline: 4px 1.25rem;
+  top: 4px;
+  height: var(--thumb-h);
+}
+
+[data-demo-thumb] {
+  width: var(--thumb-w);
+  height: var(--thumb-h);
+}
+
+[data-demo-mock='thumb'] {
+  width: var(--app-w);
+  height: var(--app-h);
+  transform: scale(var(--shot));
+  transform-origin: 0 0;
+}
+
+/* A small card rising from the chip, over the messages. */
+[data-demo-context] {
+  position: absolute;
+  inset-inline: 6px;
+  bottom: calc(var(--composer-h) + 10px);
+}
+
+[data-demo-mock='ghost'] {
+  transform-origin: 0 0;
+  opacity: 0;
+}
+
+/* The capture's light, as the real capture draws it (appshot-motion.ts): the page background in
+   light mode, the foreground ink held below full strength in dark mode. In light mode the window
+   washes out to the page white and the halo lifts it off the tinted stage. */
+[data-demo-flash],
+[data-demo-tint] {
+  --appshot-flash: var(--color-background);
+  background: var(--appshot-flash);
+  opacity: 0;
+}
+
+.dark :is([data-demo-flash], [data-demo-tint]) {
+  --appshot-flash: color-mix(in srgb, var(--color-foreground) 70%, transparent);
+}
+
+[data-demo-flash] {
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 1rem 0.375rem var(--appshot-flash);
+}
+
+[data-demo-tint] {
+  position: absolute;
+  inset: 0;
+}
+
+[data-appshot-demo='playing'] {
   /* The press tints an outline laid over the key's border, so the resting frames can name their
      colour (transparent: the Kbd's own border shows) without restating the Kbd's token. */
-  [data-appshot-demo='playing'] [data-demo-key] {
+  & [data-demo-key] {
     outline: 1px solid transparent;
     outline-offset: -1px;
-    animation: appshot-key 4.2s infinite;
+    animation: appshot-key var(--appshot-loop) infinite var(--appshot-play);
   }
 
-  [data-appshot-demo='playing'] [data-demo-key] + [data-demo-key] {
-    animation-delay: 60ms;
+  & [data-demo-flash] {
+    animation: appshot-flash var(--appshot-loop) infinite var(--appshot-play);
   }
 
-  [data-appshot-demo='playing'] [data-demo-card] {
-    animation: appshot-card 4.2s infinite;
+  & [data-demo-mock='ghost'] {
+    animation:
+      appshot-fly var(--appshot-loop) infinite var(--appshot-play),
+      appshot-ghost var(--appshot-loop) infinite var(--appshot-play);
   }
 
-  [data-appshot-demo='playing'] [data-demo-part] {
-    animation: appshot-part 4.2s infinite;
+  & [data-demo-tint] {
+    animation: appshot-tint var(--appshot-loop) infinite var(--appshot-play);
   }
 
-  [data-appshot-demo='playing'] [data-demo-part]:nth-child(3) {
+  & [data-demo-chip] {
+    animation: appshot-chip var(--appshot-loop) infinite var(--appshot-play);
+  }
+
+  & [data-demo-badge] {
+    animation: appshot-badge var(--appshot-loop) infinite var(--appshot-play);
+  }
+
+  & [data-demo-context] {
+    animation: appshot-context var(--appshot-loop) infinite var(--appshot-play);
+  }
+
+  /* Delayed rows hold their first frame (hidden) until their turn. */
+  & [data-demo-row] {
+    animation: appshot-row var(--appshot-loop) infinite backwards var(--appshot-play);
+  }
+
+  & [data-demo-row]:nth-child(2) {
     animation-delay: 120ms;
   }
 
-  [data-appshot-demo='playing'] [data-demo-part]:nth-child(4) {
+  & [data-demo-row]:nth-child(3) {
     animation-delay: 240ms;
-  }
-
-  [data-appshot-demo='playing'] [data-demo-part]:nth-child(5) {
-    animation-delay: 360ms;
   }
 }
 
-/* Every keyframe names every animated property: one left out is interpolated from the 0% and 100%
-   frames, which tinted the keys for most of the loop instead of only during the press. */
+/* Every keyframe names every property its animation moves: one left out is interpolated from the
+   0% and 100% frames, which tinted the keys for most of the loop instead of only during the press.
+   The ghost's path and its fade are two animations so the fade cannot bend the path. */
 @keyframes appshot-key {
   0%,
-  14%,
-  30%,
+  13.04% /* 600ms */,
+  19.57% /* 900ms */,
   100% {
     transform: none;
     outline-color: transparent;
   }
 
-  18%,
-  26% {
+  14.78% /* 680ms */,
+  18.26% /* 840ms */ {
     transform: translateY(0.25rem);
     outline-color: var(--color-primary);
   }
@@ -69,64 +201,126 @@
 
 @keyframes appshot-flash {
   0%,
-  26%,
-  34%,
+  16.52% /* 760ms */ {
+    opacity: 0;
+    animation-timing-function: ease-in;
+  }
+
+  17.83% /* 820ms */ {
+    opacity: 1;
+    animation-timing-function: ease-out;
+  }
+
+  20.43% /* 940ms */,
   100% {
     opacity: 0;
   }
+}
 
-  29% {
-    opacity: 0.35;
+@keyframes appshot-fly {
+  0%,
+  19.57% /* 900ms */ {
+    transform: translate(0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+
+  32.61% /* 1500ms */,
+  100% {
+    transform: var(--appshot-fly-to);
   }
 }
 
-@keyframes appshot-window {
+@keyframes appshot-ghost {
   0%,
-  36%,
+  17.83% /* 820ms, under the flash's peak */ {
+    opacity: 0;
+  }
+
+  18.26% /* 840ms */,
+  31.52% /* 1450ms */ {
+    opacity: 1;
+  }
+
+  34.78% /* 1600ms */,
   100% {
+    opacity: 0;
+  }
+}
+
+@keyframes appshot-tint {
+  0%,
+  19.57% /* 900ms */ {
+    opacity: 0.8;
+  }
+
+  28.26% /* 1300ms */,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes appshot-chip {
+  0%,
+  31.52% /* 1450ms */ {
+    opacity: 0;
+  }
+
+  34.78% /* 1600ms */,
+  84.78% /* 3900ms */ {
+    opacity: 1;
+  }
+
+  93.48% /* 4300ms */,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The "+" and the rows clear with their chip and card, so they need no exit of their own. */
+@keyframes appshot-badge {
+  0%,
+  35.87% /* 1650ms */ {
+    opacity: 0;
+    transform: scale(0.4);
+    animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  38.04% /* 1750ms */,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes appshot-context {
+  0%,
+  35.87% /* 1650ms */ {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+
+  38.04% /* 1750ms */,
+  84.78% /* 3900ms */ {
+    opacity: 1;
     transform: none;
-    opacity: 1;
   }
 
-  46% {
-    transform: translateY(25%) scale(0.32);
-    opacity: 1;
-  }
-
-  50%,
-  92% {
-    transform: translateY(25%) scale(0.32);
-    opacity: 0;
-  }
-}
-
-@keyframes appshot-card {
-  0%,
-  46%,
-  96%,
+  93.48% /* 4300ms */,
   100% {
     opacity: 0;
-    transform: translateY(0.375rem) scale(0.96);
-  }
-
-  52%,
-  90% {
-    opacity: 1;
     transform: none;
   }
 }
 
-@keyframes appshot-part {
+@keyframes appshot-row {
   0%,
-  56%,
-  96%,
-  100% {
+  36.96% /* 1700ms */ {
     opacity: 0;
     transform: translateY(0.25rem);
   }
 
-  62%,
-  90% {
+  40.87% /* 1880ms */,
+  100% {
     opacity: 1;
     transform: none;
   }

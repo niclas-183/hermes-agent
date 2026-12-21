@@ -352,16 +352,108 @@ describe('Appshots page', () => {
     expect(screen.getByText(c.secretsTitle)).toBeTruthy()
   })
 
-  it('lets the explainer animation be paused and resumed', async () => {
+  it('lands the appshot in the Hermes window composer, where the chip waits in its slot', async () => {
+    const { view } = await renderWindows()
+    const composer = view.container.querySelector('[data-appshot-demo] [data-demo-hermes] [data-demo-composer]')
+
+    expect(composer?.querySelector('[data-demo-chip] [data-demo-thumb] [data-demo-mock="thumb"]')).toBeTruthy()
+    // The copy that flies there is the app window the keys captured.
+    expect(view.container.querySelector('[data-demo-mock="window"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-demo-mock="ghost"]')).toBeTruthy()
+  })
+
+  it('reveals what the confirmed level reads above the chip and follows a new level', async () => {
+    const { api, view } = await renderWindows()
+    const badge = () => view.container.querySelector('[data-demo-composer] [data-demo-chip] [data-demo-badge]')
+    const rows = () => [...view.container.querySelectorAll('[data-demo-context] [data-demo-row]')].map(row => row.textContent)
+
+    expect(badge()).toBeTruthy()
+    expect(rows()).toEqual([c.partsShort.info])
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'full' } })
+    await click(screen.getByRole('button', { name: c.full }))
+    expect(badge()).toBeTruthy()
+    expect(rows()).toEqual([c.partsShort.text, c.partsShort.links, c.partsShort.info])
+
+    // The picture alone is the chip with nothing more: no "+", no rows.
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'image' } })
+    await click(screen.getByRole('button', { name: c.image }))
+    expect(badge()).toBeNull()
+    expect(rows()).toEqual([])
+    expect(view.container.querySelector('[data-demo-composer] [data-demo-chip]')).toBeTruthy()
+  })
+
+  /** The composed scene: the chip in the composer with the level's "+" and rows, no copy in flight, no flash. */
+  function expectFinalScene(container: HTMLElement) {
+    expect(container.querySelector('[data-demo-composer] [data-demo-chip] [data-demo-badge]')).toBeTruthy()
+    expect(container.querySelectorAll('[data-demo-context] [data-demo-row]')).toHaveLength(1)
+    expect(container.querySelector('[data-demo-mock="ghost"]')).toBeNull()
+    expect(container.querySelector('[data-demo-flash]')).toBeNull()
+  }
+
+  it('lets the explainer animation be paused on its composed scene and resumed', async () => {
     const { view } = await renderWindows()
     const demo = () => view.container.querySelector('[data-appshot-demo]')?.getAttribute('data-appshot-demo')
 
     expect(demo()).toBe('playing')
     await click(screen.getByRole('button', { name: c.pause }))
     expect(demo()).toBe('paused')
+    expectFinalScene(view.container)
     expect(screen.queryByRole('button', { name: c.pause })).toBeNull()
     await click(screen.getByRole('button', { name: c.play }))
     expect(demo()).toBe('playing')
+    expect(view.container.querySelector('[data-demo-mock="ghost"]')).toBeTruthy()
+  })
+
+  it('shows the composed scene without motion or a pause control under reduced motion', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion: reduce'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {}
+    }))
+    const { view } = await renderWindows()
+
+    expect(view.container.querySelector('[data-appshot-demo]')?.getAttribute('data-appshot-demo')).toBe('still')
+    expectFinalScene(view.container)
+    expect(screen.queryByRole('button', { name: c.pause })).toBeNull()
+    expect(screen.queryByRole('button', { name: c.play })).toBeNull()
+  })
+
+  it('sleeps while scrolled out of view and resumes where it was', async () => {
+    const observers = new Map<Element, IntersectionObserverCallback>()
+
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        readonly callback: IntersectionObserverCallback
+        constructor(callback: IntersectionObserverCallback) {
+          this.callback = callback
+        }
+        observe(element: Element) {
+          observers.set(element, this.callback)
+        }
+        unobserve() {}
+        disconnect() {}
+        takeRecords() {
+          return []
+        }
+      }
+    )
+    const { view } = await renderWindows()
+    const stage = view.container.querySelector<HTMLElement>('[data-appshot-stage]')!
+    const report = (isIntersecting: boolean) =>
+      act(async () =>
+        observers.get(stage)!([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+      )
+
+    await report(false)
+    expect(stage.hasAttribute('data-demo-offscreen')).toBe(true)
+    // Not the final-state switch: the loop keeps its place.
+    expect(stage.querySelector('[data-appshot-demo]')?.getAttribute('data-appshot-demo')).toBe('playing')
+    expect(stage.querySelector('[data-demo-mock="ghost"]')).toBeTruthy()
+    await report(true)
+    expect(stage.hasAttribute('data-demo-offscreen')).toBe(false)
   })
 
   it('changes where an appshot goes and whether Hermes comes forward', async () => {

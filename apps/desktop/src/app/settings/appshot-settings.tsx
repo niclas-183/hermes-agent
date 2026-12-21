@@ -1,12 +1,13 @@
 import './appshot.css'
 
-import { type ReactNode, useId, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n } from '@/i18n'
 import { appshotAppName, appshotSiteProduct, isAppshotSite, parseAppshotEntry } from '@/lib/appshot-apps'
 import {
@@ -20,6 +21,7 @@ import {
   Lock,
   Pause,
   Play,
+  Plus,
   ShieldLock,
   X
 } from '@/lib/icons'
@@ -115,70 +117,160 @@ function PartList({ level, className }: { level: Level; className?: string }) {
   )
 }
 
-/** The prototype's loop (keys press, the window flashes into an appshot holding the chosen level's
- *  parts), drawn in appshot.css. Paused or under reduced motion it rests on its last frame. */
-function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
+/** What the chip's context card lists per level, in the order the scene reveals it. The picture is
+ *  the chip itself; "App · title · address" stands for the app, its window title and its URL. */
+const CONTEXT_ROWS: Record<Level, readonly Part[]> = { image: [], info: ['info'], full: ['text', 'links', 'info'] }
+
+type MockKind = 'window' | 'ghost' | 'thumb'
+
+/** The captured window in a few strokes: the app in front, its copy in flight, and the chip's thumbnail. */
+function WindowMock({ children, kind }: { children?: ReactNode; kind: MockKind }) {
+  return (
+    <div className="overflow-hidden rounded-md border bg-background shadow-sm" data-demo-mock={kind}>
+      <div className="flex h-4 items-center gap-1 bg-muted px-2">
+        {[1, 2, 3].map(dot => (
+          <i className="size-1.5 rounded-full bg-muted-foreground/40" key={dot} />
+        ))}
+      </div>
+      <div className="grid gap-1.5 p-3">
+        {['w-full', 'w-4/5', 'w-3/5', 'w-2/3'].map(width => (
+          <i className={`h-1.5 rounded-full bg-muted-foreground/30 ${width}`} key={width} />
+        ))}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** The small Hermes window the appshot lands in: two messages, the level's context card rising from
+ *  the chip, and the composer holding the chip (the real chip's thumbnail, label and "+"). */
+function HermesMock({ level }: { level: Level }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const [paused, setPaused] = useState(false)
+  const rows = CONTEXT_ROWS[level]
 
   return (
-    <div className="relative h-52 min-w-0 flex-1 basis-56 overflow-hidden rounded-lg bg-(--ui-bg-tertiary)">
-      {/* Keyed by level so a new choice replays from the key press. */}
-      <div aria-hidden className="absolute inset-0" data-appshot-demo={paused ? 'paused' : 'playing'} key={level}>
+    <div className="overflow-hidden rounded-md border bg-background shadow-sm" data-demo-hermes="">
+      <div className="flex h-3.5 items-center justify-end bg-muted px-1.5">
+        <i className="size-1.5 rounded-full bg-primary" />
+      </div>
+      <div className="grid gap-1.5 p-1.5">
+        <i className="ms-auto h-4 w-3/5 rounded-lg bg-primary/15" />
+        <i className="h-7 w-4/5 rounded-lg bg-muted" />
+      </div>
+      {rows.length > 0 && (
         <div
-          className="absolute inset-x-0 top-4 mx-auto w-40 overflow-hidden rounded-md border bg-background shadow-sm"
-          data-demo-window=""
+          className="grid gap-0.5 rounded-md border bg-background px-1.5 py-1 text-[0.625rem] text-muted-foreground shadow-sm"
+          data-demo-context=""
         >
-          <div className="flex h-4 items-center gap-1 bg-muted px-2">
-            {[1, 2, 3].map(dot => (
-              <i className="size-1.5 rounded-full bg-muted-foreground/40" key={dot} />
-            ))}
-          </div>
-          <div className="grid gap-1.5 p-3">
-            {['w-full', 'w-4/5', 'w-3/5', 'w-2/3'].map(width => (
-              <i className={`h-1.5 rounded-full bg-muted-foreground/30 ${width}`} key={width} />
-            ))}
-          </div>
-          <div className="absolute inset-0 bg-primary opacity-0" data-demo-flash="" />
-        </div>
-        <div
-          className="absolute inset-x-2 top-4 mx-auto grid max-w-48 gap-1.5 rounded-lg border border-(--stroke-nous) bg-background p-2.5 text-xs shadow-nous"
-          data-demo-card=""
-        >
-          <span className="flex items-center gap-2">
-            <i className="h-4 w-6 shrink-0 rounded-sm border bg-muted" />
-            <i className="h-1.5 w-16 rounded-full bg-muted-foreground/30" />
-          </span>
-          {LEVEL_PARTS[level].map(part => {
+          {rows.map(part => {
             const Icon = PART_ICONS[part]
 
             return (
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground" data-demo-part="" key={part}>
-                <Icon className="size-3.5 shrink-0 text-primary" />
+              <span className="flex min-w-0 items-center gap-1" data-demo-row={part} key={part}>
+                <Icon className="size-2.5 shrink-0 text-primary" />
                 <span className="truncate">{c.partsShort[part]}</span>
               </span>
             )
           })}
         </div>
-        <div className="absolute inset-x-0 bottom-3 flex justify-center gap-3">
+      )}
+      <div className="rounded-md border bg-background" data-demo-composer="">
+        <span className="flex min-w-0 items-center gap-1.5" data-demo-chip="">
+          <span className="relative shrink-0" data-demo-thumb="">
+            <span className="absolute inset-0 overflow-hidden rounded-sm">
+              <WindowMock kind="thumb" />
+            </span>
+            {rows.length > 0 && (
+              <span
+                className="absolute -end-1 -bottom-1 grid size-3.5 place-items-center rounded-full border border-background bg-primary text-primary-foreground [&>svg]:size-2.5"
+                data-demo-badge=""
+              >
+                <Plus />
+              </span>
+            )}
+          </span>
+          <span className="grid min-w-0 flex-1 gap-1">
+            <i className="h-1.5 w-4/5 rounded-full bg-muted-foreground/40" />
+            <i className="h-1.5 w-1/2 rounded-full bg-muted-foreground/25" />
+          </span>
+        </span>
+        <i className="absolute end-1 top-1/2 size-3 -translate-y-1/2 rounded-full bg-primary/50" />
+      </div>
+    </div>
+  )
+}
+
+/** False while `ref`'s element is scrolled out of view: the loop sleeps there and resumes where it was. */
+function useInView(ref: RefObject<HTMLElement | null>) {
+  const [inView, setInView] = useState(true)
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        setInView(entry.isIntersecting)
+      }
+    })
+
+    observer.observe(ref.current!)
+
+    return () => observer.disconnect()
+  }, [ref])
+
+  return inView
+}
+
+/** One scene (appshot.css): the keys press, the app window flashes, a copy of it flies into the
+ *  Hermes window's composer and becomes the chip, and the chip shows what the level reads. Paused or
+ *  under reduced motion it rests on that composed scene. */
+function AppshotDemo({ keyLabel, level }: { keyLabel: string; level: Level }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const [paused, setPaused] = useState(false)
+  const still = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const stageRef = useRef<HTMLDivElement>(null)
+  const inView = useInView(stageRef)
+  const state = still ? 'still' : paused ? 'paused' : 'playing'
+
+  return (
+    <div
+      className="relative h-56 min-w-0 flex-1 basis-56 overflow-hidden rounded-lg bg-(--ui-bg-tertiary)"
+      data-appshot-stage=""
+      data-demo-offscreen={inView ? undefined : ''}
+      ref={stageRef}
+    >
+      {/* Keyed by level so a new choice replays from the key press. */}
+      <div aria-hidden className="absolute inset-0" data-appshot-demo={state} key={level}>
+        <HermesMock level={level} />
+        <div className="flex justify-center gap-2" data-demo-keys="">
           {[0, 1].map(side => (
             <Kbd className="h-8 min-w-12 px-3 text-sm" data-demo-key="" key={side}>
               {keyLabel}
             </Kbd>
           ))}
         </div>
+        <WindowMock kind="window" />
+        {state === 'playing' && (
+          <>
+            <WindowMock kind="ghost">
+              <i data-demo-tint="" />
+            </WindowMock>
+            <i data-demo-flash="" />
+          </>
+        )}
       </div>
       {/* WCAG 2.2.2: the loop runs past five seconds, so it can be stopped. */}
-      <Button
-        aria-label={paused ? c.play : c.pause}
-        className="absolute end-1.5 top-1.5 motion-reduce:hidden"
-        onClick={() => setPaused(!paused)}
-        size="icon-xs"
-        variant="ghost"
-      >
-        {paused ? <Play /> : <Pause />}
-      </Button>
+      {!still && (
+        <Button
+          aria-label={paused ? c.play : c.pause}
+          className="absolute end-1.5 top-1.5"
+          onClick={() => setPaused(!paused)}
+          size="icon-xs"
+          variant="ghost"
+        >
+          {paused ? <Play /> : <Pause />}
+        </Button>
+      )}
     </div>
   )
 }
