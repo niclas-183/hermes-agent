@@ -16,8 +16,24 @@ import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } f
 
 import { useComposerScreenshot } from './use-composer-screenshot'
 
+// The chip's DOM half of the capture motion is its own module (appshot-motion.test.ts); here it is the seam.
+const motion = vi.hoisted(() => ({
+  allowed: true,
+  findAppshotThumb: vi.fn(async (_id: string): Promise<DOMRect | null> => new DOMRect(40, 600, 52, 32)),
+  settleAppshot: vi.fn<(id: string, landsInMs: number) => void>(),
+  fadeInAppshot: vi.fn<(id: string) => void>()
+}))
+
+vi.mock('../appshot-motion', () => ({
+  appshotMotion: () => motion.allowed,
+  findAppshotThumb: motion.findAppshotThumb,
+  settleAppshot: motion.settleAppshot,
+  fadeInAppshot: motion.fadeInAppshot
+}))
+
 const listeners = new Set<Parameters<ScreenshotApi['onRequest']>[0]>()
 const present = vi.fn<ScreenshotApi['present']>().mockResolvedValue('front')
+const land = vi.fn<ScreenshotApi['land']>().mockResolvedValue({ landsInMs: 230 })
 const capture = vi.fn<ScreenshotApi['capture']>()
 const captureText = vi.fn<ScreenshotApi['captureText']>()
 const onAttach = vi.fn(
@@ -91,6 +107,7 @@ function bridge() {
       fit: vi.fn(),
       prompt: vi.fn(),
       present,
+      land,
       openPermissionSettings: vi.fn(),
       onStatus: () => () => undefined,
       capture,
@@ -109,6 +126,7 @@ afterEach(() => {
   listeners.clear()
   $notifications.set([])
   captureText.mockReset()
+  motion.allowed = true
   vi.clearAllMocks()
   delete window.hermesDesktop.screenshot
   markActiveComposer('main')
@@ -171,7 +189,7 @@ describe('screenshot composer routing', () => {
     const links = [{ name: 'Docs', url: 'https://example.test/' }]
     await act(async () => pending.resolve({ ok: true, context: notepad, text: 'Notes', redactions: 0, truncated: false, links }))
     expect(parseAppshotText(onAttachText.mock.calls[0]![0])?.links).toEqual(links)
-    expect(present).toHaveBeenCalledWith('request')
+    expect(present).toHaveBeenCalledWith('request', true)
   })
   it.each([
     ['chosen', 'background'],
@@ -184,7 +202,9 @@ describe('screenshot composer routing', () => {
     await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after })))
 
     await waitFor(() => expect($notifications.get()).toHaveLength(1))
-    expect(present).toHaveBeenCalledExactlyOnceWith('request')
+    expect(present).toHaveBeenCalledExactlyOnceWith('request', true)
+    // Nothing to land on: Hermes stays behind.
+    expect(land).not.toHaveBeenCalled()
     expect($notifications.get()[0]).toMatchObject({
       kind: 'info',
       message: appshotCopy('en').attached,
@@ -200,11 +220,56 @@ describe('screenshot composer routing', () => {
     for (const presented of ['front', false] as const) {
       present.mockResolvedValueOnce(presented)
       await act(async () => listeners.forEach(listener => listener(`request-${presented}`, { destination: 'current', after: 'forward' })))
-      await waitFor(() => expect(present).toHaveBeenLastCalledWith(`request-${presented}`))
+      await waitFor(() => expect(present).toHaveBeenLastCalledWith(`request-${presented}`, true))
     }
 
     await act(async () => undefined)
     expect($notifications.get()).toEqual([])
+  })
+
+  it('lands the chip under the overlay when Hermes came to the front with motion', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'forward' })))
+
+    await waitFor(() => expect(motion.settleAppshot).toHaveBeenCalledOnce())
+    const id = hook.scope.attachments.$attachments.get()[0]!.appshot!.id
+    expect(present).toHaveBeenCalledExactlyOnceWith('request', true)
+    expect(motion.findAppshotThumb).toHaveBeenCalledExactlyOnceWith(id)
+    expect(land).toHaveBeenCalledExactlyOnceWith('request', { x: 40, y: 600, width: 52, height: 32 })
+    expect(motion.settleAppshot).toHaveBeenCalledExactlyOnceWith(id, 230)
+    expect(motion.fadeInAppshot).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['main refuses the landing', () => land.mockResolvedValueOnce(null)],
+    ['the landing fails', () => land.mockRejectedValueOnce(new Error('gone'))],
+    ['the thumbnail never showed', () => motion.findAppshotThumb.mockResolvedValueOnce(null)]
+  ])('only fades the chip in when %s', async (_case, arrange) => {
+    bridge()
+    arrange()
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'forward' })))
+
+    await waitFor(() => expect(motion.fadeInAppshot).toHaveBeenCalledOnce())
+    expect(motion.settleAppshot).not.toHaveBeenCalled()
+    expect($notifications.get()).toEqual([])
+  })
+
+  it('under reduced motion asks main for no overlay, never lands, and only fades the chip in', async () => {
+    bridge()
+    motion.allowed = false
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png: new Uint8Array([1]) })
+    await act(async () => listeners.forEach(listener => listener('request', { destination: 'current', after: 'forward' })))
+
+    await waitFor(() => expect(motion.fadeInAppshot).toHaveBeenCalledOnce())
+    expect(present).toHaveBeenCalledExactlyOnceWith('request', false)
+    expect(motion.findAppshotThumb).not.toHaveBeenCalled()
+    expect(land).not.toHaveBeenCalled()
+    expect(motion.settleAppshot).not.toHaveBeenCalled()
   })
 
   it('attaches once to the active split composer even without document focus, preserving its draft', async () => {

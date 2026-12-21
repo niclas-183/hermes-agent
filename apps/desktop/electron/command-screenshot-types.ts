@@ -17,6 +17,17 @@ export interface AppshotPrompt {
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
 /** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
 export type AppshotPresentation = 'front' | 'background' | false
+/** The composer's attachment slot for an appshot's landing, in CSS px (its `getBoundingClientRect()`). */
+export interface AppshotSlotRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+/** The capture overlay accepted the landing: its copy reaches the slot in `landsInMs`. */
+export interface AppshotLanding {
+  landsInMs: number
+}
 /** What the Windows helper saw while the sensitive-app prompt was up but not focused: a key, a click outside it, or another window in front. */
 export type ConsentEvent = 'key' | 'outside' | 'away'
 /** The consent card's measured size (CSS px, shadow room included), so the window fits it. */
@@ -115,7 +126,10 @@ export interface ScreenshotApi {
   decide(choice: AppshotDecision): void
   /** The consent window only: its card's size, sent once before main shows it. */
   fit(size: AppshotPromptSize): void
-  present(requestId: string): Promise<AppshotPresentation>
+  /** `motion`: the renderer allows motion (no `prefers-reduced-motion`); Windows then plays the capture overlay. */
+  present(requestId: string, motion?: boolean): Promise<AppshotPresentation>
+  /** After a `front` presentation with motion: the chip thumbnail's rect, so the overlay's copy lands on it. */
+  land(requestId: string, rect: AppshotSlotRect): Promise<AppshotLanding | null>
   openPermissionSettings(kind: 'input' | 'screen'): Promise<void>
   onStatus(callback: (status: ScreenshotStatus) => void): () => void
   onRequest(callback: (requestId: string, route?: AppshotRoute) => void): () => void

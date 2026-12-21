@@ -8,10 +8,10 @@ import { formatAppshotText } from '@/lib/appshot-context'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
-import type { ScreenshotFailure, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
+import type { ScreenshotApi, ScreenshotFailure, ScreenshotTextResult } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
 import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
-import { animateAppshot } from '../appshot-motion'
+import { appshotMotion, fadeInAppshot, findAppshotThumb, settleAppshot } from '../appshot-motion'
 import { getActiveComposer, getVisibleComposerSurfaceId, requestComposerFocus } from '../focus'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
@@ -202,7 +202,8 @@ export function useComposerScreenshot({
           plan?.remember(destination)
           await attachText()
           if (!route || !isCurrent() || !imageInDraft()) {return}
-          const presented = await api.present(requestId)
+          const motion = appshotMotion()
+          const presented = await api.present(requestId, motion)
           if (!presented || !isCurrent()) {return}
           const reveal = destination?.reveal ?? (() => { if (isCurrent()) {requestComposerFocus(scope.target)} })
           // Background either by choice or because Windows kept Hermes from coming forward.
@@ -211,7 +212,7 @@ export function useComposerScreenshot({
             notify({ title: latest.current.copy.enabledTitle, kind: 'info', message: copy.attached, action: { label: copy.open, onClick: reveal } })
           } else {
             reveal()
-            animateAppshot(appshotId)
+            await landAppshot(api, requestId, appshotId, motion, isCurrent)
           }
         }
       }
@@ -253,6 +254,30 @@ export function useComposerScreenshot({
       offRequest()
     }
   }, [origin, locale, visible, scope, surfaceId])
+}
+
+/**
+ * Hermes came to the front: with motion, main's overlay flies the picture onto the chip's thumbnail
+ * (its rect, sent once) and the chip settles as it lands; otherwise, or when it cannot land, the chip fades in.
+ */
+async function landAppshot(
+  api: Pick<ScreenshotApi, 'land'>,
+  requestId: string,
+  appshotId: string,
+  motion: boolean,
+  isCurrent: () => boolean
+) {
+  const rect = motion ? await findAppshotThumb(appshotId) : null
+  const landing =
+    rect && isCurrent()
+      ? await api.land(requestId, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }).catch(() => null)
+      : null
+
+  if (landing) {
+    settleAppshot(appshotId, landing.landsInMs)
+  } else {
+    fadeInAppshot(appshotId)
+  }
 }
 
 /**

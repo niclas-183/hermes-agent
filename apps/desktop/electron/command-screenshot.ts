@@ -1,10 +1,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { app, BrowserWindow, desktopCapturer, ipcMain, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, desktopCapturer, ipcMain, nativeImage, screen, shell, systemPreferences } from 'electron'
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 
 import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
+import { type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
 import { approveAppshot, changeOptions, readOptions, savedOptions, verifyForeground } from './appshot-policy'
 import { raiseForAppshot } from './appshot-raise'
 import { createScreenshotCapture } from './command-screenshot-capture'
@@ -27,6 +28,38 @@ import { captureSelectedWindow } from './quick-entry-capture-win32'
 const TEXT_JOB_TTL_MS = 10_000
 const TEXT_JOBS_MAX = 4
 
+const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'] as const
+
+/** The capture overlay's Electron side; tests inject their own. */
+function electronOverlayDeps(log: (line: string) => void): AppshotOverlayDeps {
+  return {
+    createWindow: options => new BrowserWindow(options),
+    screen: {
+      getAllDisplays: () => screen.getAllDisplays(),
+      screenToDipRect: rect => screen.screenToDipRect(null, rect),
+      onChange: listener => {
+        DISPLAY_EVENTS.forEach(event => screen.on(event as 'display-added', listener))
+
+        return () => DISPLAY_EVENTS.forEach(event => screen.removeListener(event as 'display-added', listener))
+      }
+    },
+    animationsEnabled: () => systemPreferences.getAnimationSettings().shouldRenderRichAnimation,
+    encodeImage: (png, maxWidth) => {
+      const image = nativeImage.createFromBuffer(Buffer.from(png))
+
+      if (image.isEmpty()) {
+        return null
+      }
+
+      const scaled = image.getSize().width > maxWidth ? image.resize({ width: maxWidth, quality: 'good' }) : image
+
+      return `data:image/jpeg;base64,${scaled.toJPEG(85).toString('base64')}`
+    },
+    now: Date.now,
+    log: line => log(`[screenshot] ${line}`)
+  }
+}
+
 /** Device-local, opt-in native gesture. No renderer can request an arbitrary screenshot. */
 export function installCommandScreenshot({
   rendererUrl,
@@ -34,7 +67,8 @@ export function installCommandScreenshot({
   confirm,
   verify = verifyForeground,
   log,
-  platform = process.platform
+  platform = process.platform,
+  overlay: overlayDeps
 }: {
   rendererUrl: string
   preload?: string
@@ -45,6 +79,8 @@ export function installCommandScreenshot({
   log: (line: string) => void
   /** The OS whose gesture and capture path to install; tests pass one instead of faking `process.platform`. */
   platform?: NodeJS.Platform
+  /** The Windows capture overlay's window, screen and image seams; defaults to Electron's. */
+  overlay?: AppshotOverlayDeps
 }): () => void {
   const mac = platform === 'darwin'
   const windows = platform === 'win32'
@@ -79,9 +115,13 @@ export function installCommandScreenshot({
   let chord: ScreenshotChord = 'alt'
   let options = readOptions()
   let lifetime = new AbortController()
-  let presentation: { id: string; owner: number; ready: Promise<void>; chordAt: number | undefined } | undefined
-  // When the latest gesture's chord reached main: a raise is honoured only right after it.
-  let chordSeen: { id: string; at: number } | undefined
+  // The captured PNG stays with the presentation (Windows only) for the overlay's copy, and leaves with it.
+  let presentation:
+    | { id: string; owner: number; ready: Promise<void>; chordAt: number | undefined; png: Uint8Array }
+    | undefined
+  // When the latest gesture's chord reached main (a raise is honoured only right after it), and its window rect.
+  let chordSeen: { id: string; at: number; bounds: unknown } | undefined
+  const overlay = windows ? createAppshotOverlay(overlayDeps ?? electronOverlayDeps(log)) : undefined
   let monitorState: ScreenshotStatus['state'] = 'disabled'
   let disposed = false
   let generation = 0
@@ -108,6 +148,7 @@ export function installCommandScreenshot({
     lifetime = new AbortController()
     presentation = undefined
     chordSeen = undefined
+    overlay?.cancel()
     capture.clear()
     clearTextJobs()
   }
@@ -230,7 +271,8 @@ export function installCommandScreenshot({
 
         if (requestId) {
           presentation = undefined
-          chordSeen = { id: requestId, at: Date.now() }
+          overlay?.cancel()
+          chordSeen = { id: requestId, at: Date.now(), bounds: window.bounds }
           const { destination, after } = options
           recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
         }
@@ -298,15 +340,15 @@ export function installCommandScreenshot({
 
   const channels: string[] = []
 
-  const handle = (name: string, callback: (event: IpcMainInvokeEvent, value: unknown) => unknown) => {
+  const handle = (name: string, callback: (event: IpcMainInvokeEvent, value: unknown, extra: unknown) => unknown) => {
     const channel = `hermes:screenshot:${name}`
     channels.push(channel)
-    ipcMain.handle(channel, async (event, value) => {
+    ipcMain.handle(channel, async (event, value, extra) => {
       if (!trustedWindow(event)) {
         throw new Error('Screenshot request from an untrusted frame')
       }
 
-      return callback(event, value)
+      return callback(event, value, extra)
     })
   }
 
@@ -375,9 +417,15 @@ export function installCommandScreenshot({
     if (windows && typeof requestId === 'string') {
       const job = textJobs.get(requestId)
       if (result.ok) {
-        const chordAt = chordSeen?.id === requestId ? chordSeen.at : undefined
-        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve(), chordAt }
-        setTimeout(() => { if (presentation?.id === requestId) {presentation = undefined} }, TEXT_JOB_TTL_MS).unref?.()
+        const seen = chordSeen?.id === requestId ? chordSeen : undefined
+        presentation = { id: requestId, owner, ready: job?.promise.then(() => undefined) ?? Promise.resolve(), chordAt: seen?.at, png: result.png }
+        // Hidden until `present`: creating a window never covers the one whose text is being read.
+        const host = trustedWindow(event)
+        if (host && seen) {overlay?.prewarm(requestId, owner, seen.bounds, host)}
+        setTimeout(() => {
+          if (presentation?.id === requestId) {presentation = undefined}
+          overlay?.cancel(requestId)
+        }, TEXT_JOB_TTL_MS).unref?.()
       }
       else if (job?.owner === owner && result.reason !== 'expired') {textJobs.delete(requestId)}
     }
@@ -388,15 +436,23 @@ export function installCommandScreenshot({
 
     return result
   })
-  handle('present', async (event, id) => {
+  handle('present', async (event, id, motion) => {
     const pending = presentation
     if (!pending || pending.id !== id || pending.owner !== event.sender.id) {return false}
+    // Nothing is shown and nothing raised before the text read is done: Chromium exposes text only while visible.
     await pending.ready
     const win = trustedWindow(event)
-    if (!win || pending !== presentation || !recipients.has(pending.owner)) {return false}
+    if (!win || pending !== presentation || !recipients.has(pending.owner)) {
+      overlay?.cancel(pending.id)
+      return false
+    }
     presentation = undefined
+    // The flash and the raise start together, at t = 0: Recording 2 shows the target raised in the
+    // flash's first frame, and the 130 ms ramp is the time the raise needs to report whether Hermes
+    // came forward and the composer needs to lay out, so the flight always knows where it lands.
+    if (motion !== true || !overlay?.play(pending.id, pending.owner, pending.png)) {overlay?.cancel(pending.id)}
     // Only Windows ever has a presentation. HWNDs carry 32 significant bits.
-    return raiseForAppshot({
+    const presented = await raiseForAppshot({
       win,
       after: options.after,
       chordAt: pending.chordAt,
@@ -406,7 +462,11 @@ export function installCommandScreenshot({
       nativeRaise: (hwnd, pid) => monitor.raise(hwnd, pid),
       log: line => log(`[screenshot] ${line}`)
     })
+    overlay?.outcome(pending.id, presented)
+    return presented
   })
+  // Only after a `front` presentation, from its own window, once: the overlay maps and checks the rect.
+  handle('land', (event, id, rect) => (typeof id === 'string' && overlay?.land(id, event.sender.id, rect)) || null)
   handle('text', async (event, requestId): Promise<ScreenshotTextResult> => {
     const job = typeof requestId === 'string' ? textJobs.get(requestId) : undefined
 

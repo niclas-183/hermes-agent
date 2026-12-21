@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { DisplayMediaRequestHandlerHandlerRequest, Streams } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { AppshotOverlayDeps, AppshotOverlayWindowOptions } from './appshot-overlay'
 import type { CommandScreenshotCapture } from './command-screenshot-monitor'
 import type * as TextModule from './command-screenshot-text'
 import type { WindowTextResult } from './command-screenshot-text'
@@ -89,12 +90,66 @@ const verify = vi.fn().mockResolvedValue(true)
 const confirm = vi.fn().mockResolvedValue('cancel')
 const identity = { process: 'notepad.exe', ownerPid: 8, bounds: { x: 0, y: 0, width: 800, height: 600 } }
 
-function installOnWindows(saved: object = { enabled: true, chord: 'alt' }, platformName: NodeJS.Platform = 'win32') {
+// The capture overlay's window, screen and image seams; Windows animation effects are off unless a test turns them on.
+function overlayFake({ animations = false } = {}) {
+  const windows: ReturnType<typeof overlayWindow>[] = []
+  const displayChange: (() => void)[] = []
+  const overlayWindow = (options: AppshotOverlayWindowOptions) => {
+    let destroyed = false
+
+    return {
+      options,
+      isDestroyed: () => destroyed,
+      destroy: vi.fn(() => {
+        destroyed = true
+      }),
+      showInactive: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      setIgnoreMouseEvents: vi.fn(),
+      loadURL: vi.fn(async (_url: string) => undefined),
+      webContents: { executeJavaScript: vi.fn(async (_code: string) => undefined), setWindowOpenHandler: vi.fn(), on: vi.fn() }
+    }
+  }
+
+  const deps: AppshotOverlayDeps = {
+    createWindow: options => {
+      const win = overlayWindow(options)
+      windows.push(win)
+
+      return win
+    },
+    screen: {
+      getAllDisplays: () => [{ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }],
+      screenToDipRect: rect => ({ ...rect }),
+      onChange: listener => {
+        displayChange.push(listener)
+
+        return () => undefined
+      }
+    },
+    animationsEnabled: () => animations,
+    encodeImage: () => 'data:image/jpeg;base64,AA==',
+    now: () => Date.now(),
+    log
+  }
+
+  const scripts = () => windows.flatMap(win => win.webContents.executeJavaScript.mock.calls.map(([code]) => code.split('(')[0]))
+
+  return { deps, windows, scripts, displayChanged: () => displayChange.forEach(listener => listener()) }
+}
+
+function installOnWindows(
+  saved: object = { enabled: true, chord: 'alt' },
+  platformName: NodeJS.Platform = 'win32',
+  overlay: AppshotOverlayDeps = overlayFake().deps
+) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hermes-screenshot-'))
   writeFileSync(path.join(dir, 'screenshot.json'), JSON.stringify(saved))
   electron.userData = dir
   configDir = dir
-  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName, verify, confirm })
+  const dispose = installCommandScreenshot({ rendererUrl, log, platform: platformName, verify, confirm, overlay })
   cleanup = () => {
     dispose()
     rmSync(dir, { recursive: true, force: true })
@@ -144,8 +199,8 @@ function gesture(sender: { send: ReturnType<typeof vi.fn> }, name = identity.pro
   return requestId
 }
 
-const invoke = (name: string, event: unknown, value?: unknown) =>
-  electron.handlers.get(`hermes:screenshot:${name}`)!(event, value)
+const invoke = (name: string, event: unknown, ...values: unknown[]) =>
+  electron.handlers.get(`hermes:screenshot:${name}`)!(event, ...values)
 
 const notepad: WindowTextResult = {
   status: 'ok',
@@ -465,8 +520,14 @@ describe('Windows appshot presentation', () => {
   function presentable(focusable: boolean) {
     const { event, sender } = subscribe()
     let focused = false
+    const closed = new EventEmitter()
     const win = {
-      webContents: sender,
+      webContents: Object.assign(sender, { getZoomFactor: () => 1 }),
+      getBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
+      getContentBounds: () => ({ x: 1000, y: 100, width: 880, height: 900 }),
+      once: (name: string, listener: () => void) => closed.once(name, listener),
+      removeListener: (name: string, listener: () => void) => closed.removeListener(name, listener),
+      close: () => closed.emit('closed'),
       isDestroyed: () => false,
       isMinimized: () => false,
       restore: vi.fn(),
@@ -545,6 +606,174 @@ describe('Windows appshot presentation', () => {
     expect(win.show).not.toHaveBeenCalled()
     expect(win.focus).not.toHaveBeenCalled()
     expect(electron.raise).not.toHaveBeenCalled()
+  })
+
+  describe('capture overlay', () => {
+    const SLOT = { x: 40, y: 600, width: 52, height: 32 }
+
+    it('shows nothing and raises nothing before the text read; then shows the overlay inactive and raises in the same tick', async () => {
+      primeImageCapture()
+      const read = Promise.withResolvers<WindowTextResult>()
+      electron.extractWindowText.mockReturnValue(read.promise)
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps)
+      const { event, sender, win } = presentable(true)
+      let sameTick = false
+      let raisedInFlashTick: boolean | undefined
+      electron.raise.mockImplementation(async () => {
+        raisedInFlashTick = sameTick
+
+        return 'ok'
+      })
+
+      const requestId = gesture(sender)
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png })
+      // Pre-warmed: created hidden, never shown.
+      expect(overlay.windows).toHaveLength(1)
+      const [layer] = overlay.windows
+      layer!.showInactive.mockImplementation(() => {
+        sameTick = true
+        queueMicrotask(() => (sameTick = false))
+      })
+
+      const presented = invoke('present', event, requestId, true)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(layer!.showInactive).not.toHaveBeenCalled()
+      expect(electron.raise).not.toHaveBeenCalled()
+      expect(win.show).not.toHaveBeenCalled()
+
+      read.resolve(notepad)
+      expect(await presented).toBe('front')
+      expect(layer!.showInactive).toHaveBeenCalledOnce()
+      expect(raisedInFlashTick).toBe(true)
+      expect(layer!.show).not.toHaveBeenCalled()
+      expect(layer!.focus).not.toHaveBeenCalled()
+      expect(layer!.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
+      expect(layer!.options).toMatchObject({ focusable: false, skipTaskbar: true, type: 'toolbar', show: false })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(overlay.scripts()).toEqual(['window.appshotOverlay.flash'])
+    })
+
+    it('lands once, from its own window, after Hermes came to the front', async () => {
+      primeImageCapture()
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      const { event, sender } = presentable(true)
+      const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
+
+      // Not yet presented: nothing to land on.
+      expect(await invoke('land', event, requestId, SLOT)).toBeNull()
+      expect(await invoke('present', event, requestId, true)).toBe('front')
+
+      const other = Object.assign(new EventEmitter(), { id: 8, mainFrame: { url: rendererUrl }, send: vi.fn() })
+      expect(await invoke('land', { sender: other, senderFrame: other.mainFrame }, requestId, SLOT)).toBeNull()
+      expect(await invoke('land', event, requestId, { ...SLOT, width: Number.NaN })).toBeNull()
+      expect(await invoke('land', event, requestId, SLOT)).toEqual({ landsInMs: expect.any(Number) })
+      expect(await invoke('land', event, requestId, SLOT)).toBeNull()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(overlay.scripts()).toEqual(['window.appshotOverlay.flash', 'window.appshotOverlay.fly'])
+    })
+
+    it('background: flashes the source rect only, with no flight', async () => {
+      primeImageCapture()
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true, chord: 'alt', after: 'background' }, 'win32', overlay.deps)
+      const { event, sender, win } = presentable(true)
+      const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
+
+      expect(await invoke('present', event, requestId, true)).toBe('background')
+      expect(overlay.windows[0]!.showInactive).toHaveBeenCalledOnce()
+      expect(win.show).not.toHaveBeenCalled()
+      expect(await invoke('land', event, requestId, SLOT)).toBeNull()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(overlay.scripts()).toEqual(['window.appshotOverlay.flash', 'window.appshotOverlay.fade'])
+    })
+
+    it.each([
+      ['the renderer asks for no motion', true, false],
+      ['the renderer sends something other than true', true, 'yes'],
+      ['Windows animation effects are off', false, true]
+    ])('shows no overlay when %s, and presents as before', async (_case, animations, motion) => {
+      primeImageCapture()
+      const overlay = overlayFake({ animations })
+      installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      const { event, sender } = presentable(true)
+      const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
+
+      expect(await invoke('present', event, requestId, motion)).toBe('front')
+      expect(overlay.windows.every(layer => layer.showInactive.mock.calls.length === 0 && layer.isDestroyed())).toBe(true)
+      expect(await invoke('land', event, requestId, SLOT)).toBeNull()
+
+      if (!animations) {
+        expect(overlay.windows).toEqual([])
+      }
+    })
+
+    it.each([
+      ['a new chord', (sender: { send: ReturnType<typeof vi.fn> }) => void gesture(sender)],
+      ['an abort', (_sender: unknown, event: unknown) => invoke('settings:set', event, false)],
+      ['a display change', (_sender: unknown, _event: unknown, overlay: ReturnType<typeof overlayFake>) => overlay.displayChanged()]
+    ])('destroys a pre-warmed overlay on %s', async (_case, act) => {
+      primeImageCapture()
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      const { event, sender } = presentable(true)
+      await invoke('capture', event, gesture(sender))
+      expect(overlay.windows[0]!.isDestroyed()).toBe(false)
+
+      await act(sender, event, overlay)
+      expect(overlay.windows[0]!.isDestroyed()).toBe(true)
+    })
+
+    it('destroys a pre-warmed overlay nobody presented once its presentation expires', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+      try {
+        primeImageCapture()
+        const overlay = overlayFake({ animations: true })
+        installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+        const { event, sender } = presentable(true)
+        const requestId = gesture(sender)
+        await invoke('capture', event, requestId)
+
+        await vi.advanceTimersByTimeAsync(9_999)
+        expect(overlay.windows[0]!.isDestroyed()).toBe(false)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(overlay.windows[0]!.isDestroyed()).toBe(true)
+        expect(await invoke('present', event, requestId, true)).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("never lets a failing overlay change present's result", async () => {
+      primeImageCapture()
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
+      const { event, sender } = presentable(true)
+      const requestId = gesture(sender)
+      await invoke('capture', event, requestId)
+      overlay.windows[0]!.showInactive.mockImplementation(() => {
+        throw new Error('no compositor')
+      })
+
+      expect(await invoke('present', event, requestId, true)).toBe('front')
+      expect(overlay.windows[0]!.isDestroyed()).toBe(true)
+      expect(log).toHaveBeenCalledExactlyOnceWith('appshot overlay: show')
+    })
+
+    it('macOS creates no overlay', async () => {
+      const overlay = overlayFake({ animations: true })
+      installOnWindows({ enabled: true }, 'darwin', overlay.deps)
+      const { event } = presentable(true)
+
+      expect(await invoke('present', event, 'request', true)).toBe(false)
+      expect(await invoke('land', event, 'request', SLOT)).toBeNull()
+      expect(overlay.windows).toEqual([])
+    })
   })
 
   it('macOS presents nothing and sends nothing to its helper', async () => {

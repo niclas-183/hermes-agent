@@ -269,7 +269,7 @@ function AppshotHint({ triggerRef }: { triggerRef: RefObject<HTMLButtonElement |
 
 function ChipThumb({ extras, model, variant }: { extras: boolean; model: AppshotModel; variant: ChipVariant }) {
   return (
-    // The capture motion hides this whole slot while its card flies in (appshot-motion.ts).
+    // The capture motion hides this whole slot until the overlay's copy lands on it, then settles it (appshot-motion.ts).
     <span className="relative shrink-0" data-slot="appshot-thumb">
       <PillThumb alt="" box={THUMB_BOX[variant]} icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
       {/* Bottom corner: the chip's remove sits at its top end. The name and the tooltip say what it means. */}

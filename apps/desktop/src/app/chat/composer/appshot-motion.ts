@@ -1,36 +1,32 @@
 import { isAppshotId } from '@/lib/appshot'
 
 /*
- * The capture motion (appshot animation spec): a ~170ms flash, then the picture as a large card
- * low over the composer that shrinks into the chip's thumbnail, its tint fading, ~300ms in all.
- * Cosmetic only: it starts after the chip is in the draft, never holds it, and leaves no node
- * behind. Under reduced motion the chip only fades in.
+ * The chip's half of the capture motion (appshot animation spec, "Recording 2"). On Windows, main's
+ * overlay flashes the source window and flies the picture across the desktop onto this chip's
+ * thumbnail: the thumbnail (with its "+" badge) and the label wait hidden until the copy lands,
+ * then the thumbnail settles with a slight scale-up and the label fades in, ~270ms in all.
+ * Cosmetic only: it starts after the chip is in the draft, never holds it, and leaves no node or
+ * style behind. Under reduced motion, or without a flight, the chip only fades in.
  */
 
-const TOTAL_MS = 300
-const FLASH_MS = 170
-// The card shows as the flash fades (~150ms), holds briefly, then flies for the last ~120ms.
-const CARD_IN = 0.5
-const CARD_HOLD = 0.6
 // How long to wait for the chip's thumbnail to lay out with its image.
-const FIND_MS = 500
-
-/*
- * A light veil reads as a camera flash in both themes: the page background in light mode
- * (white), the foreground ink in dark mode, held below full strength there so it does not
- * glare. A dark veil in dark mode would read as a blink, not a capture.
- */
-const FLASH_CLASS = 'pointer-events-none fixed inset-0 z-50 bg-background dark:bg-foreground/70'
-const CARD_CLASS =
-  'pointer-events-none fixed top-0 left-0 z-50 origin-top-left rounded-lg border border-(--stroke-nous) object-cover shadow-nous'
+const FIND_MS = 400
+const SETTLE_MS = 120
+const LABEL_MS = 150
+const FADE_MS = 170
+// A held thumbnail shows again by itself after this, whatever happens to the landing.
+const HOLD_MAX_MS = 1000
 
 interface ChipThumb {
   chip: HTMLElement
-  /** The thumbnail with its "+" badge: hidden together, so the badge never floats alone during the fly. */
+  /** The thumbnail with its "+" badge: hidden together, so the badge never floats alone. */
   cover: HTMLElement
   thumb: HTMLElement
-  image: HTMLImageElement
+  label: Element | null
 }
+
+// Hidden parts per appshot, until they land or fade in.
+const holds = new Map<string, Animation[]>()
 
 function chipThumb(id: string): ChipThumb | null {
   const chip = document.querySelector<HTMLElement>(`[data-slot="composer-attachments"] [data-appshot-id="${id}"]`)
@@ -40,90 +36,108 @@ function chipThumb(id: string): ChipThumb | null {
   const image = thumb?.querySelector('img')
 
   return chip && cover && thumb && image?.naturalWidth && thumb.getBoundingClientRect().width
-    ? { chip, cover, thumb, image }
+    ? { chip, cover, thumb, label: cover.nextElementSibling }
     : null
 }
 
-function flash(ease: string) {
-  const veil = document.createElement('div')
-  veil.className = FLASH_CLASS
-  veil.setAttribute('aria-hidden', 'true')
-  document.body.append(veil)
-
-  const animation = veil.animate(
-    [{ opacity: 0, easing: 'ease-in' }, { opacity: 0.85, offset: 0.76, easing: ease }, { opacity: 0 }],
-    FLASH_MS
-  )
-
-  animation.onfinish = animation.oncancel = () => veil.remove()
-}
-
-function flyCard({ cover, image, thumb }: ChipThumb, ease: string) {
-  const rect = thumb.getBoundingClientRect()
-  const ratio = image.naturalHeight / image.naturalWidth
-  // About 63% of the window wide, never taller than 60% of it, centred, its bottom on the chip's.
-  const width = Math.min(innerWidth * 0.63, (innerHeight * 0.6) / ratio)
-  const height = width * ratio
-  const from = `translate(${(innerWidth - width) / 2}px, ${Math.max(0, rect.bottom - height)}px)`
-  const to = `translate(${rect.x}px, ${rect.y}px) scale(${rect.width / width}, ${rect.height / height})`
-  const card = document.createElement('img')
-  card.alt = ''
-  card.className = CARD_CLASS
-  card.src = image.currentSrc || image.src
-  Object.assign(card.style, { width: `${width}px`, height: `${height}px` })
-  document.body.append(card)
-
-  const fly = card.animate(
-    [
-      { opacity: 0, transform: from },
-      { opacity: 0, offset: CARD_IN, transform: from },
-      // A light tint that fades as the card lands: stronger washes a light-theme window out.
-      { opacity: 1, offset: CARD_IN + 0.06, transform: from, filter: 'brightness(1.15)' },
-      { opacity: 1, offset: CARD_HOLD, transform: from, filter: 'brightness(1.12)', easing: ease },
-      { opacity: 1, transform: to, filter: 'brightness(1)' }
-    ],
-    TOTAL_MS
-  )
-
-  // The thumbnail (and its badge) appears as the card lands on it.
-  const hide = cover.animate([{ opacity: 0 }, { opacity: 0, offset: 0.97 }, { opacity: 1 }], TOTAL_MS)
-
-  fly.onfinish = fly.oncancel = () => {
-    card.remove()
-    hide.cancel()
-  }
-}
-
-/** Play the capture motion for appshot `id` once its chip is on screen; give up quietly if it never is. */
-export function animateAppshot(id: string) {
+/** Calls `found` once appshot `id`'s chip is on screen; gives up quietly after FIND_MS. */
+function whenFound(id: string, found: (chip: ChipThumb | null) => void) {
   if (!isAppshotId(id) || !Element.prototype.animate) {
+    found(null)
+
     return
   }
 
   const start = performance.now()
 
-  const play = () => {
-    const found = chipThumb(id)
+  const look = () => {
+    const chip = chipThumb(id)
 
-    if (!found) {
-      if (performance.now() - start < FIND_MS) {
-        requestAnimationFrame(play)
-      }
-
-      return
+    if (chip || performance.now() - start >= FIND_MS) {
+      found(chip)
+    } else {
+      requestAnimationFrame(look)
     }
-
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      found.chip.animate([{ opacity: 0 }, { opacity: 1 }], FLASH_MS)
-
-      return
-    }
-
-    // The redesign's one easing (a quick settle), when its tokens are on the page.
-    const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
-    flash(ease)
-    flyCard(found, ease)
   }
 
-  requestAnimationFrame(play)
+  requestAnimationFrame(look)
+}
+
+// Holding again replaces the hold: a re-render may have put a new chip on screen.
+function hold(id: string, { cover, label }: ChipThumb) {
+  release(id)
+  const parts = [cover, label].filter((part): part is Element => part !== null)
+  const hidden = parts.map(part => part.animate([{ opacity: 0 }, { opacity: 0 }], HOLD_MAX_MS))
+  holds.set(id, hidden)
+  hidden[0]!.onfinish = () => release(id)
+}
+
+function release(id: string) {
+  holds.get(id)?.forEach(animation => animation.cancel())
+  holds.delete(id)
+}
+
+function fadeIn(id: string, chip: ChipThumb | null) {
+  release(id)
+  chip?.chip.animate([{ opacity: 0 }, { opacity: 1 }], FADE_MS)
+}
+
+/** Whether the person allows motion (no `prefers-reduced-motion: reduce`). */
+export function appshotMotion(): boolean {
+  return typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** Hides appshot `id`'s thumbnail and label for its landing, and resolves the thumbnail's rect; null when it never shows. */
+export function findAppshotThumb(id: string): Promise<DOMRect | null> {
+  return new Promise(resolve =>
+    whenFound(id, chip => {
+      if (chip) {
+        hold(id, chip)
+      }
+
+      resolve(chip?.thumb.getBoundingClientRect() ?? null)
+    })
+  )
+}
+
+/** The landing: keeps the thumbnail and label hidden until the copy lands in `landsInMs`, then settles them. */
+export function settleAppshot(id: string, landsInMs: number) {
+  const due = performance.now() + Math.max(0, landsInMs)
+
+  whenFound(id, chip => {
+    if (!chip || !appshotMotion()) {
+      fadeIn(id, chip)
+
+      return
+    }
+
+    hold(id, chip)
+
+    setTimeout(
+      () => {
+        release(id)
+        // The redesign's one easing (a quick settle), when its tokens are on the page.
+        const ease = getComputedStyle(document.documentElement).getPropertyValue('--portal-ease').trim() || 'ease-out'
+        chip.cover.animate(
+          [
+            { opacity: 0, transform: 'scale(0.92)' },
+            { opacity: 1, transform: 'scale(1)' }
+          ],
+          { duration: SETTLE_MS, easing: ease }
+        )
+        chip.label?.animate([{ opacity: 0 }, { opacity: 1 }], {
+          delay: SETTLE_MS,
+          duration: LABEL_MS,
+          easing: 'ease-out',
+          fill: 'backwards'
+        })
+      },
+      Math.max(0, due - performance.now())
+    )
+  })
+}
+
+/** No landing (reduced motion, or the overlay could not fly): the chip only fades in. */
+export function fadeInAppshot(id: string) {
+  whenFound(id, chip => fadeIn(id, chip))
 }

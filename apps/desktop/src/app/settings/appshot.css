@@ -107,9 +107,9 @@
   opacity: 0;
 }
 
-/* The capture's light, as the real capture draws it (appshot-motion.ts): the page background in
-   light mode, the foreground ink held below full strength in dark mode. In light mode the window
-   washes out to the page white and the halo lifts it off the tinted stage. */
+/* The explainer's capture light (the real capture flashes on the desktop, appshot-overlay-page.ts):
+   the page background in light mode, the foreground ink held below full strength in dark mode. In
+   light mode the window washes out to the page white and the halo lifts it off the tinted stage. */
 [data-demo-flash],
 [data-demo-tint] {
   --appshot-flash: var(--color-background);
