@@ -19,6 +19,7 @@ import {
 import { $activeGatewayProfile } from '@/store/profile'
 import { $gatewayState } from '@/store/session'
 
+import { appshotCopy } from './appshot-copy'
 import { filterSettingsSearchEntries, settingsSearchTargetQuery } from './settings-search'
 import { useSettingsSearchCatalog } from './use-settings-search'
 
@@ -189,6 +190,20 @@ describe('the Appshots page in settings search', () => {
       expect(params.get('page')).toBeNull()
     }
   )
+
+  it.each(['shutter', 'camera click', 'sound', 'Auslöser'])('finds the Appshots shutter sound for “%s”', query => {
+    vi.stubGlobal('hermesDesktop', { screenshot: {} })
+    const search = renderHook(() => useSettingsSearchCatalog(false), { wrapper: Wrapper })
+
+    const hit = filterSettingsSearchEntries(search.result.current.settingEntries, query).find(
+      entry => entry.target.view === 'appshots'
+    )
+
+    expect(hit?.label).toBe(appshotCopy('en').shutterSound)
+    const params = new URLSearchParams(settingsSearchTargetQuery(hit!.target))
+    expect(params.get('tab')).toBe('appshots')
+    expect(params.get('setting')).toBe('appshots.shutter-sound')
+  })
 
   it('leaves Appshots out of search where the desktop bridge cannot capture', () => {
     const search = renderHook(() => useSettingsSearchCatalog(false), { wrapper: Wrapper })

@@ -51,6 +51,11 @@ vi.mock('../appshot-motion', async importOriginal => {
   }
 })
 
+// The click itself is WebAudio (shutter-sound.test.ts); here only when it plays.
+const shutter = vi.hoisted(() => ({ play: vi.fn<() => void>() }))
+
+vi.mock('@/lib/shutter-sound', () => ({ playShutterSound: shutter.play }))
+
 // Revealing a draft is the seam where the app hides (or unmounts) the composer a gesture began in.
 const reveal = vi.hoisted(() => ({ focusOpenSession: vi.fn<typeof SessionStatesModule.focusOpenSession>() }))
 
@@ -508,6 +513,77 @@ describe('screenshot composer routing', () => {
     expect(isCurrent()).toBe(true)
     hook.rerender({ sessionKey: 'draft-b' })
     expect(isCurrent()).toBe(false)
+  })
+})
+
+describe('the shutter click', () => {
+  it.each([
+    ['Windows, bringing Hermes forward', { route: forward }],
+    ['Windows, staying in the background', { route: { destination: 'current', after: 'background' } as const, presented: 'background' as const }],
+    ['Windows, with motion off', { route: forward, still: true }],
+    ['macOS, whose request names no route', {}]
+  ])('plays once, before the picture is attached, for a taken appshot (%s)', async (_case, arrange) => {
+    bridge()
+    motion.allowed = !('still' in arrange)
+    if ('presented' in arrange) {present.mockResolvedValueOnce(arrange.presented)}
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium' })
+
+    await act(async () => listeners.forEach(listener => listener('request', 'route' in arrange ? arrange.route : undefined)))
+    await waitFor(() => expect(onAttach).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+
+    expect(shutter.play).toHaveBeenCalledOnce()
+    expect(shutter.play.mock.invocationCallOrder[0]).toBeLessThan(onAttach.mock.invocationCallOrder[0]!)
+  })
+
+  it.each([
+    // Declining the sensitive-app prompt answers `cancelled`.
+    ['the sensitive-app prompt was declined', { ok: false, reason: 'cancelled' }],
+    ['main lost the window', { ok: false, reason: 'unavailable' }],
+    ['the app left the front after Allow', { ok: false, reason: 'not-in-front', app: 'signal.exe' }],
+    ['the gesture expired', { ok: false, reason: 'expired' }],
+    ['screen recording is not allowed', { ok: false, reason: 'screen-permission' }]
+  ] as const)('stays silent when nothing was taken because %s', async (_case, result) => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockResolvedValueOnce(result)
+
+    await act(async () => listeners.forEach(listener => listener('request', forward)))
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+
+    expect(shutter.play).not.toHaveBeenCalled()
+  })
+
+  it('stays silent when the capture throws', async () => {
+    bridge()
+    mount('main', 'primary')
+    capture.mockRejectedValueOnce(new Error('IPC gone'))
+
+    fire('request')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+
+    expect($notifications.get()[0]!.message).toBe(copy.captureFailed)
+    expect(shutter.play).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the draft changed', (hook: Mounted) => hook.rerender({ sessionKey: 'draft-b' })],
+    ['the gateway route changed', () => $activeGatewayRoute.set('another-profile')]
+  ])('stays silent for a picture that arrives after %s', async (_case, change) => {
+    bridge()
+    const hook = mount('main', 'primary')
+    const taken = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['capture']>>>()
+    capture.mockReturnValueOnce(taken.promise)
+
+    fire('request')
+    act(() => change(hook))
+    await act(async () => taken.resolve({ ok: true, png }))
+
+    expect($notifications.get().map(({ message }) => message)).toEqual([copy.contextChanged])
+    expect(onAttach).not.toHaveBeenCalled()
+    expect(shutter.play).not.toHaveBeenCalled()
   })
 })
 

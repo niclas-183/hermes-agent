@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { en } from '@/i18n/en'
+import { $appshotShutterSound } from '@/store/appshot-sound'
 import { $routeRequest } from '@/store/recovery-requests'
 
 import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
@@ -46,6 +47,9 @@ function installBridge() {
   return { api, emit: (status: ScreenshotStatus) => onStatus(status), unsubscribe }
 }
 
+/** The page's Capture group: the section its heading heads. */
+const captureGroup = () => screen.getByRole('heading', { name: appshotCopy('en').capture }).closest('section')!
+
 async function click(element: HTMLElement) {
   await act(async () => fireEvent.click(element))
 }
@@ -53,6 +57,7 @@ async function click(element: HTMLElement) {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  $appshotShutterSound.set(true)
 })
 
 describe('ScreenshotSettings', () => {
@@ -150,7 +155,7 @@ describe('ScreenshotSettings', () => {
     const view = render(<ScreenshotSettings />)
     await act(async () => emit({ enabled: false, state: 'disabled' }))
     await act(async () => initial.resolve({ enabled: true, state: 'ready' }))
-    expect(screen.getByRole('switch')).toHaveProperty('ariaChecked', 'false')
+    expect(screen.getByRole('switch', { name: copy.enabledTitle })).toHaveProperty('ariaChecked', 'false')
     expect(screen.queryByText(copy.ready)).toBeNull()
     expect(api.setEnabled).not.toHaveBeenCalled()
     view.unmount()
@@ -254,8 +259,12 @@ describe('ScreenshotSettings', () => {
       expect(within(screen.getByRole('list', { name: c.includes })).getAllByRole('listitem')).toHaveLength(1)
       expect(screen.getByText(c.parts.image)).toBeTruthy()
 
+      // Capture holds only the shutter sound here: macOS has no appshot options.
+      expect(within(captureGroup()).getAllByRole('switch')).toEqual([
+        screen.getByRole('switch', { name: c.shutterSound })
+      ])
+
       for (const hidden of [
-        c.capture,
         c.level,
         c.after,
         c.destination,
@@ -482,6 +491,46 @@ describe('Appshots page', () => {
     expect(api.changeOptions).toHaveBeenLastCalledWith({ after: 'background' })
     await click(screen.getByRole('button', { name: c.new }))
     expect(api.changeOptions).toHaveBeenLastCalledWith({ destination: 'new' })
+  })
+
+  it('clicks like a camera by default, says so right after After capture, and keeps a change in this app', async () => {
+    const { api } = await renderWindows()
+    const shutter = within(captureGroup()).getByRole('switch', { name: c.shutterSound })
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+    expect(screen.getAllByRole('switch', { name: c.shutterSound })).toEqual([shutter])
+    expect(follows(screen.getByRole('group', { name: c.after }), shutter)).toBe(true)
+    expect(follows(shutter, screen.getByRole('group', { name: c.destination }))).toBe(true)
+    expect(screen.getByText(c.shutterSoundDesc)).toBeTruthy()
+    expect(shutter.getAttribute('aria-checked')).toBe('true')
+
+    await click(shutter)
+    expect($appshotShutterSound.get()).toBe(false)
+    expect(shutter.getAttribute('aria-checked')).toBe('false')
+    await click(shutter)
+    expect($appshotShutterSound.get()).toBe(true)
+    expect(shutter.getAttribute('aria-checked')).toBe('true')
+    expect(api.changeOptions).not.toHaveBeenCalled()
+  })
+
+  it('offers the shutter sound on macOS too, in a Capture group of its own', async () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+
+    try {
+      const { api } = installBridge()
+      api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready' })
+      render(<ScreenshotSettings />)
+      await screen.findByRole('heading', { name: c.capture })
+      const shutter = within(captureGroup()).getByRole('switch', { name: c.shutterSound })
+
+      expect(shutter.getAttribute('aria-checked')).toBe('true')
+      await click(shutter)
+      expect($appshotShutterSound.get()).toBe(false)
+      expect(shutter.getAttribute('aria-checked')).toBe('false')
+      expect(api.changeOptions).not.toHaveBeenCalled()
+    } finally {
+      platform.mockRestore()
+    }
   })
 
   it('lists sensitive apps by name and changes, removes and resets them through main', async () => {

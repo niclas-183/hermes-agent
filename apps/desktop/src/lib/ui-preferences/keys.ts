@@ -87,6 +87,7 @@ const SHARED_KEYS: ReadonlySet<string> = new Set([
   'hermes.desktop.tips.shownAt.v1',
   'hermes.desktop.tours.v1',
   // Sound and media.
+  'hermes.desktop.appshotShutterSound',
   'hermes.desktop.autoSpeakReplies',
   'hermes.desktop.completionSoundVariantId',
   'hermes.desktop.completionSoundVolume',

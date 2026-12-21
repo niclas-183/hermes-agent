@@ -1,5 +1,6 @@
 import './appshot.css'
 
+import { useStore } from '@nanostores/react'
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -25,13 +26,15 @@ import {
   ShieldLock,
   X
 } from '@/lib/icons'
+import { $appshotShutterSound, setAppshotShutterSound } from '@/store/appshot-sound'
 import { usePortalShell } from '@/store/shell-variant'
 
 import type { AppshotChange, AppshotOptions, ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
-import { ListRow, Pill, SectionHeading } from './primitives'
+import { ListRow, Pill, SectionHeading, ToggleRow } from './primitives'
 import { SettingsAddRow, SettingsCard, SettingsDisclosure, SettingsEmptyRow, SettingsGroup } from './settings-card'
+import { SETTING_IDS, settingElementId } from './settings-manifest'
 
 const CAPTION =
   'text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)'
@@ -433,6 +436,23 @@ function ChoiceRow({
   )
 }
 
+/** The click a taken appshot plays (shutter-sound.ts). Kept in this window's preferences, not main's,
+ *  because the renderer plays it and macOS has no appshot options. */
+export function ShutterSoundRow() {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+
+  return (
+    <ToggleRow
+      checked={useStore($appshotShutterSound)}
+      description={c.shutterSoundDesc}
+      id={settingElementId(SETTING_IDS.appshots.shutterSound)}
+      label={c.shutterSound}
+      onChange={setAppshotShutterSound}
+    />
+  )
+}
+
 /** One sensitive entry: an app by name over its file name, or a site over its product. */
 function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { exe: string }) {
   const { locale } = useI18n()
@@ -569,6 +589,7 @@ export function AppshotSettings(props: OptionsProps) {
       <AppshotGroup icon={ImageIcon} title={c.capture}>
         <LevelRow {...props} />
         <ChoiceRow {...props} description={c.afterDesc} field="after" />
+        <ShutterSoundRow />
         <ChoiceRow {...props} description={c.timing} field="destination" />
       </AppshotGroup>
       <AppshotGroup

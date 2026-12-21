@@ -5,6 +5,7 @@ import { type Translations, useI18n } from '@/i18n'
 import { appshotImageFileName, newAppshotId } from '@/lib/appshot'
 import { appshotAppName } from '@/lib/appshot-apps'
 import { formatAppshotText } from '@/lib/appshot-context'
+import { playShutterSound } from '@/lib/shutter-sound'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
@@ -356,6 +357,8 @@ export function useComposerScreenshot({
               report(notice)
             }
           } else {
+            // The picture is taken (on Windows main starts the flash now): click with it, not after the attach.
+            playShutterSound()
             captured = result
           }
         } catch {

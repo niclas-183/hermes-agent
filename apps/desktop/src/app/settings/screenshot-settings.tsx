@@ -7,7 +7,7 @@ import { KbdGroup } from '@/components/ui/kbd'
 import { Loader } from '@/components/ui/loader'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useI18n } from '@/i18n'
-import { AppWindow, Keyboard } from '@/lib/icons'
+import { AppWindow, ImageIcon, Keyboard } from '@/lib/icons'
 import { isWindowsPlatform } from '@/lib/platform'
 import { requestRoute } from '@/store/recovery-requests'
 
@@ -20,7 +20,8 @@ import {
   appshotKeyLabel,
   AppshotLimits,
   AppshotSettings,
-  AppshotsUnavailable
+  AppshotsUnavailable,
+  ShutterSoundRow
 } from './appshot-settings'
 import { ListRow, SettingsContent, ToggleRow } from './primitives'
 import { SettingsLinkRow, SettingsOverview } from './settings-card'
@@ -284,6 +285,12 @@ export function ScreenshotSettings() {
       <AppshotGroup icon={Keyboard} title={c.shortcut}>
         <ShortcutRows api={api} state={state} />
       </AppshotGroup>
+      {/* macOS has no appshot options; its one capture setting is the click. Windows has it under After capture. */}
+      {status && !status.appshots && (
+        <AppshotGroup icon={ImageIcon} title={c.capture}>
+          <ShutterSoundRow />
+        </AppshotGroup>
+      )}
       {status?.appshots && (
         <AppshotSettings
           blocked={status.blocked}

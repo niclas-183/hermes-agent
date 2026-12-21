@@ -14,6 +14,7 @@ import { appearanceAdvancedCopy, type AppearanceAdvancedCopy } from './appearanc
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import type { AppearanceSubpageId } from './appearance-subpages'
 import { appearanceThemeCopy } from './appearance-theme-copy'
+import { appshotCopy } from './appshot-copy'
 import { nativeHostOnly } from './other-subpages'
 import type { SettingsView } from './types'
 
@@ -468,6 +469,14 @@ export const SETTINGS_MANIFEST = {
       copy: t => ({
         label: t.settings.screenshot.enabledTitle,
         description: isWindowsPlatform() ? t.settings.screenshot.enabledDescWindows : t.settings.screenshot.enabledDesc
+      })
+    },
+    shutterSound: {
+      keywords: ['shutter', 'shutter sound', 'camera click', 'click', 'sound', 'Auslöser', 'Auslösergeräusch'],
+      available: () => Boolean(window.hermesDesktop?.screenshot),
+      copy: (_t, _portal, locale) => ({
+        label: appshotCopy(locale).shutterSound,
+        description: appshotCopy(locale).shutterSoundDesc
       })
     }
   },
