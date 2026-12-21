@@ -14,8 +14,7 @@
  *   <body text>
  *
  * Title, URL and text arrive already redacted by main (`electron/redact-secrets.ts`). The exe
- * (`process`) is for the UI only; files written before it left the header say
- * `App: Helium (chrome.exe)`, and still parse.
+ * (`process`) is for the UI only.
  */
 import {
   type AppshotLink,
@@ -24,8 +23,8 @@ import {
 } from '../../electron/command-screenshot-types'
 
 /**
- * The window as a read holds it. A read from main has both names; a saved file has no exe when it was
- * written after the exe was dropped from the header, and no app when the person removed it.
+ * The window as a read holds it. A read from main has both names; a saved file never has the exe, and
+ * no app when the person removed it.
  */
 export type AppshotWindowContext = Omit<ScreenshotWindowContext, 'app' | 'process'> &
   Partial<Pick<ScreenshotWindowContext, 'app' | 'process'>>
@@ -63,9 +62,6 @@ const missingTextNote = (url: string) =>
   !url ? WINDOW_NOTE : url.includes(REDACTED_MARKER) ? PAGE_NOTE : `${PAGE_NOTE} ${FETCH_HINT}`
 
 const TRUNCATED_SUFFIX = `\n\n[Truncated by Hermes: the window had more than ${SCREENSHOT_TEXT_MAX_CHARS.toLocaleString('en-US')} characters of text.]`
-
-// The header's App line before the exe was dropped from it: `App: Helium (chrome.exe)`.
-const LEGACY_APP_LINE = /^(.+) \((.+\.exe)\)$/i
 
 // Each header field is one line, with no bidi control that could reorder how it reads.
 const oneLine = (value: string) =>
@@ -130,13 +126,7 @@ const HEADER_FIELDS: Record<string, HeaderField> = {
     return true
   },
   'App: ': (value, context) => {
-    const legacy = LEGACY_APP_LINE.exec(value)
-
-    context.app = legacy ? legacy[1] : value
-
-    if (legacy) {
-      context.process = legacy[2]
-    }
+    context.app = value
 
     return Boolean(value)
   },
@@ -192,7 +182,6 @@ export function parseAppshotText(content: string): AppshotText | null {
   return {
     context: {
       ...(context.app ? { app: context.app } : {}),
-      ...(context.process ? { process: context.process } : {}),
       title: context.title ?? '',
       ...(context.url ? { url: context.url } : {})
     },

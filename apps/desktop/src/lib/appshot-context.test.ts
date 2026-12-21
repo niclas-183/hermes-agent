@@ -143,13 +143,13 @@ describe('parseAppshotText', () => {
     }
   })
 
-  it('reads the App line as written before the exe left it, as written now, and its absence', () => {
+  it('reads the App line whole, and its absence', () => {
     const header = (...lines: string[]) => parseAppshotText(['[Appshot]', ...lines, '---', 'body'].join('\n'))?.context
 
-    expect(header('App: Helium (chrome.exe)', 'Window: x')).toStrictEqual({ app: 'Helium', process: 'chrome.exe', title: 'x' })
-    expect(header('App: Foo (x86) (foo(1).exe)')).toStrictEqual({ app: 'Foo (x86)', process: 'foo(1).exe', title: '' })
     expect(header('App: Helium', 'Window: x')).toStrictEqual({ app: 'Helium', title: 'x' })
     expect(header('App: Foo (x86)')).toStrictEqual({ app: 'Foo (x86)', title: '' })
+    // No exe is split off: Hermes never wrote one there.
+    expect(header('App: Foo (bar.exe)')).toStrictEqual({ app: 'Foo (bar.exe)', title: '' })
     expect(header('Window: x', 'URL: example.com')).toStrictEqual({ title: 'x', url: 'example.com' })
     expect(header()).toStrictEqual({ title: '' })
   })
@@ -158,10 +158,10 @@ describe('parseAppshotText', () => {
     for (const content of [
       '',
       'meeting notes',
-      '[Appshot]\nApp: Notepad (notepad.exe)',
+      '[Appshot]\nApp: Notepad',
       '[Appshot]\nApp: \n---\nbody',
-      '[Appshot]\nApp: Notepad (notepad.exe)\nTitle: x\n---\nbody',
-      ' [Appshot]\nApp: Notepad (notepad.exe)\n---\nbody'
+      '[Appshot]\nApp: Notepad\nTitle: x\n---\nbody',
+      ' [Appshot]\nApp: Notepad\n---\nbody'
     ]) {
       expect(parseAppshotText(content)).toBeNull()
     }

@@ -319,6 +319,22 @@ describe('redactLinkTarget', () => {
     }
   })
 
+  it('checks the first path segment of a link without a host', () => {
+    for (const [url, text] of [
+      [`/${RESET_TOKEN}`, `/${s('path-token')}`],
+      [`/${INVITE_ID}/accept?x=1`, `/${s('path-token')}/accept`],
+      [`${RESET_TOKEN}/rest`, `${s('path-token')}/rest`],
+      [`${INVITE_ID}:rest`, s('path-token')],
+      [`mailto:${INVITE_ID}`, `mailto:${s('path-token')}`],
+      // A later `//` is no host: what comes before it is path too.
+      [`/${INVITE_ID}//next`, `/${s('path-token')}//next`],
+      [`//cdn.example.com/${RESET_TOKEN}`, `//cdn.example.com/${s('path-token')}`]
+    ] as const) {
+      expect(redactLinkTarget(url)).toEqual({ text, count: 0 })
+      expect(redactLinkTarget(text)).toEqual({ text, count: 0 })
+    }
+  })
+
   it('keeps a readable path as the page links it', () => {
     for (const url of [
       'https://example.com/docs/getting-started',
@@ -329,7 +345,14 @@ describe('redactLinkTarget', () => {
       'https://github.com/NousResearch/hermes-agent/releases/tag/release-2024',
       'https://example.com/files/quarterly-report-2024.pdf',
       'https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest',
-      'https://releases.example.com/ubuntu-22.04-desktop-amd64.iso'
+      'https://releases.example.com/ubuntu-22.04-desktop-amd64.iso',
+      // A host is no path segment, however random it looks.
+      `https://${INVITE_ID}.example.com/docs`,
+      '/getting-started/release-2024',
+      'docs/quarterly-report-2024.pdf',
+      '//cdn.example.com/docs',
+      'tel:+4930123456789',
+      ''
     ]) {
       expect(redactLinkTarget(url)).toEqual({ text: url, count: 0 })
     }

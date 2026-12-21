@@ -687,6 +687,10 @@ function readablePathSegment(segment: string): boolean {
   return segment.split(/[-_.~]/).every(word => word.length <= 32 && READABLE_WORD.test(word))
 }
 
+// What comes before a link's path: an optional scheme and the host after `//`, or a scheme alone. That one
+// must be lower-case letters: `Xk3pQ9…:rest` could be a token, and is then checked as a segment.
+const BEFORE_PATH = /^(?:[A-Za-z][A-Za-z\d+.-]*:)?\/\/[^/]*|^[a-z]+:/
+
 /**
  * A hyperlink target read from a page (an absolute http(s) URL) as the model may see it. Unlike
  * the address bar, which the user sees as typed, a page holds dozens of these, built by the
@@ -697,7 +701,8 @@ function readablePathSegment(segment: string): boolean {
  *   shape: `/reset/9f86d0…`, `/invite/Xk3pQ9vLmN2r`), which becomes `«redacted:path-token»`,
  *   the path counterpart of `url-token`;
  * - and whatever `redactSecrets` finds in the rest (userinfo, vendor keys, JWTs).
- * A segment made only of readable words stays (`readablePathSegment`).
+ * A segment made only of readable words stays (`readablePathSegment`). A link with no `//` has no
+ * host: everything after its scheme, if it has one, is path (`/<token>`, `token/rest`, `mailto:…`).
  * The count is only what `redactSecrets` found. A dropped query or fragment is not counted: it
  * goes whether or not it held a secret, so counting it would report secrets on every `?page=2`.
  * Nor, likewise, is a path token: an opaque segment is hidden because it might be a token, not
@@ -706,11 +711,7 @@ function readablePathSegment(segment: string): boolean {
 export function redactLinkTarget(url: string): Redacted {
   const cut = url.search(/[?#]/)
   const { text, count } = redactSecrets(cut < 0 ? url : url.slice(0, cut))
-  const pathStart = text.indexOf('/', text.indexOf('//') + 2)
-
-  if (pathStart < 0) {
-    return { text, count }
-  }
+  const pathStart = BEFORE_PATH.exec(text)?.[0].length ?? 0
 
   const path = text
     .slice(pathStart)

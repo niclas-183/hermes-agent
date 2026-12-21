@@ -265,7 +265,7 @@ function ready() {
   electron.onStatus!({ type: 'ready' })
 }
 
-const grabDir = () => path.join(configDir, 'hermes-appshot')
+const grabDir = () => path.join(configDir, 'hermes-appshot', String(process.pid))
 let grabCount = 0
 
 // A file the helper wrote into main's grab directory: its name.
@@ -1503,9 +1503,10 @@ describe('Windows early grab', () => {
     const leftover = `${'f'.repeat(32)}.png`
     const dispose = installOnWindows(undefined, 'win32', overlayFake().deps, {
       before: dir => {
-        mkdirSync(path.join(dir, 'hermes-appshot'))
-        writeFileSync(path.join(dir, 'hermes-appshot', leftover), GRAB_PNG)
-        writeFileSync(path.join(dir, 'hermes-appshot', 'notes.txt'), 'not ours')
+        const own = path.join(dir, 'hermes-appshot', String(process.pid))
+        mkdirSync(own, { recursive: true })
+        writeFileSync(path.join(own, leftover), GRAB_PNG)
+        writeFileSync(path.join(own, 'notes.txt'), 'not ours')
       }
     })
     expect(readdirSync(grabDir())).toEqual(['notes.txt'])

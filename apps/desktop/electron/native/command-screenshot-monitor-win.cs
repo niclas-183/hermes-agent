@@ -155,7 +155,7 @@ internal static class StillWindow
 // Main's "raise <hwnd> <pid>" after an appshot set to bring Hermes forward. The one
 // exception to Hermes never taking the foreground (window-focus-policy.ts): honoured
 // only within WindowMs of the person's own chord, once per chord. The time is the
-// helper's input clock; a chord counts only when it reported a capture target.
+// helper's input clock; a chord counts only when it had a capture target and was not skipped.
 internal sealed class RaiseGate
 {
     internal const long WindowMs = 3000;
@@ -164,8 +164,11 @@ internal sealed class RaiseGate
     private long chordAt;
     private bool armed;
 
-    internal void Chord(long now)
+    // known: GrabGate.Prefilter's answer. Main ignores a skipped chord, so it allows no raise either, and
+    // leaves an earlier chord's as it was.
+    internal void Chord(string known, long now)
     {
+        if (known == GrabGate.Skip) return;
         chordAt = now;
         armed = true;
     }
@@ -471,7 +474,8 @@ internal sealed class ChordTarget
 // (case-folded, one trailing dot and one leading "www." ignored, no other subdomain wildcard), and
 // an entry's one path segment the URL's first (case-folded). plain is false when the value is one
 // this small parser may read differently from a browser's URL parser (a host that is not plain
-// ASCII, a port that is not a number, an escape or dot segment first): the gate then never grabs early.
+// ASCII, a port that is not a number, an escape in the first path segment, a dot segment or a
+// backslash anywhere in the path): the gate then never grabs early.
 // site-match.samples.tsv holds the cases both implementations are checked against.
 internal static class SiteMatch
 {
@@ -482,7 +486,7 @@ internal static class SiteMatch
     private static readonly Regex SiteEntry = new Regex(
         "^(?=[^/]{1,253}(?:/|\\z))(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?" +
         "(?:/[a-z0-9._~-]{1,64})?\\z", RegexOptions.CultureInvariant);
-    private static readonly char[] AuthorityEnd = { '/', '?', '#', '\\' };
+    private static readonly char[] AuthorityEnd = { '/', '?', '#', '\\' }, PathEnd = { '?', '#' };
 
     // A site entry as appshot-policy.ts's site(): no exe name, a lower-case host and at most one segment.
     internal static bool IsSite(string entry)
@@ -535,7 +539,9 @@ internal static class SiteMatch
         }
         int end = rest.IndexOfAny(AuthorityEnd);
         string authority = end < 0 ? rest : rest.Substring(0, end);
-        string path = end >= 0 && (rest[end] == '/' || rest[end] == '\\') ? rest.Substring(end + 1) : "";
+        string path = end < 0 ? "" : rest.Substring(end);
+        int pathEnd = path.IndexOfAny(PathEnd);
+        if (pathEnd >= 0) path = path.Substring(0, pathEnd);
         authority = authority.Substring(authority.LastIndexOf('@') + 1);
         int port = authority.IndexOf(':');
         if (port >= 0)
@@ -545,11 +551,23 @@ internal static class SiteMatch
         }
         string name = authority.ToLowerInvariant();
         if (name.EndsWith(".", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 1);
-        int segmentEnd = path.IndexOfAny(AuthorityEnd);
-        string first = (segmentEnd < 0 ? path : path.Substring(0, segmentEnd)).ToLowerInvariant();
-        if (!PlainHost(name) || first == "." || first == ".." || first.IndexOf('%') >= 0) return false;
+        // "" or "/first/...": its first segment is the second piece.
+        string[] segments = path.ToLowerInvariant().Split('/');
+        string first = segments.Length > 1 ? segments[1] : "";
+        if (!PlainHost(name) || !PlainPath(segments) || first.IndexOf('%') >= 0) return false;
         host = name;
         segment = first;
+        return true;
+    }
+
+    // False when a browser would resolve the path to another one, whose first segment may differ
+    // ("x/../app" is "app"): a dot segment, "%2e" standing for a dot, or a backslash read as a slash.
+    private static bool PlainPath(string[] segments)
+    {
+        foreach (string segment in segments)
+            if (segment == "." || segment == ".." || segment.IndexOf('\\') >= 0 ||
+                segment.IndexOf("%2e", StringComparison.Ordinal) >= 0)
+                return false;
         return true;
     }
 
@@ -863,8 +881,9 @@ internal sealed class WindowGrabber
         return picture;
     }
 
-    // "<32 lower-case hex>.png", created new: never an existing file.
-    private bool Write(byte[] png, out string name)
+    // "<32 lower-case hex>.png", created new: never an existing file. Main makes the directory, but a
+    // temp cleaner may have removed it since; a new one inherits the user's own temp folder's permissions.
+    internal bool Write(byte[] png, out string name)
     {
         byte[] random = new byte[16];
         using (RNGCryptoServiceProvider generator = new RNGCryptoServiceProvider())
@@ -874,6 +893,7 @@ internal sealed class WindowGrabber
         bool created = false;
         try
         {
+            Directory.CreateDirectory(directory);
             using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
@@ -883,7 +903,7 @@ internal sealed class WindowGrabber
         }
         catch (Exception)
         {
-            // IOException, UnauthorizedAccessException: a full disk, a removed directory. An exception
+            // IOException, UnauthorizedAccessException: a full disk, a directory that cannot be made. An exception
             // left on this worker would end the helper.
             if (created) Delete(path);
             return false;
@@ -1094,7 +1114,7 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         long now = clock;
         if (down) gesture.Prune(KeyDown, now);
         int chord = gesture.Update(key, down, synthetic, now);
-        if (chord != 0 && Capture(chord == 1 ? "alt" : "ctrl", tick)) raise.Chord(now);
+        if (chord != 0) Capture(chord == 1 ? "alt" : "ctrl", tick, now);
         if (consent.Active) Report(consent.Key(key, down, Root(GetForegroundWindow())));
     }
 
@@ -1261,10 +1281,11 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         return DwmGetWindowFlag(window, 14, out cloaked, 4) == 0 && cloaked != 0;
     }
 
-    // True when the chord had a target (RaiseGate counts it). inputTick: the chord's key, by
-    // GetMessageTime. Only the cheap identification runs here, on the input thread; whatever
-    // needs a read or a grab goes to the chord's worker, which sends the capture line then.
-    private bool Capture(string chord, int inputTick)
+    // inputTick: the chord's key, by GetMessageTime; now: the same on this listener's clock, for
+    // RaiseGate, which counts a chord that had a target and was not skipped. Only the cheap identification runs here, on
+    // the input thread; whatever needs a read or a grab goes to the chord's worker, which sends the
+    // capture line then.
+    private void Capture(string chord, int inputTick, long now)
     {
         long detected = ChordClock.Now();
         // The desktop, the taskbar or a hidden window is not a capture target,
@@ -1273,16 +1294,16 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         long id = window.ToInt64();
         if (id <= 0 || id > 0xffffffffL || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window) ||
             window == GetShellWindow() || window == GetDesktopWindow() || ShellWindow(window) || Cloaked(window))
-            return false;
+            return;
         WindowRect bounds;
         if (DwmGetWindowBounds(window, 9, out bounds, Marshal.SizeOf(typeof(WindowRect))) != 0 &&
             !GetWindowRect(window, out bounds))
-            return false;
+            return;
         int width = bounds.Right - bounds.Left;
         int height = bounds.Bottom - bounds.Top;
         uint pid;
         GetWindowThreadProcessId(window, out pid);
-        if (width <= 0 || height <= 0 || pid == 0) return false;
+        if (width <= 0 || height <= 0 || pid == 0) return;
         // The app a UWP frame hosts, not applicationframehost.exe, so main checks
         // the app itself. A limited process query only: no window content is read.
         WindowOwner owner;
@@ -1300,13 +1321,13 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // The worker decides on this snapshot, whatever policy line arrives meanwhile.
         GrabPolicy policy = gate.Policy;
         string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process, guarded);
+        raise.Chord(known, now);
         if (known == null && !grabber.Enabled) known = GrabGate.Consent;
         // Only a chord its policy may allow goes to a worker; while one still runs, main's own path decides.
         if (known != null || !chords.TryStart(policy, new ChordTarget(chord, window, pid, ownerPid, process, guarded,
                 line, chordSeq, inputNs)))
             RawInputMonitor.Emit(GatedLine(line, known ?? GrabGate.Consent, policy == null ? 0 : policy.Generation,
                 chordSeq, inputNs, ChordClock.Now()));
-        return true;
     }
 
     // The capture line with the gate's answer and the chord's times appended: gen is the policy the
@@ -1399,16 +1420,16 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
             !IsIconic(target) && !Cloaked(target) && WindowIdentity.Matches(target, pid, ownerPid, process);
     }
 
-    // --grab-dir <path>: main's private directory for early grabs, absolute and existing. Null
-    // without a usable one: then nothing is ever grabbed early.
-    private static string GrabDirectory(string[] args)
+    // --grab-dir <path>: main's private directory for early grabs, absolute; WindowGrabber.Write
+    // makes it when it is missing. Null without a usable path: then nothing is ever grabbed early.
+    internal static string GrabDirectory(string[] args)
     {
         int index = Array.IndexOf(args, "--grab-dir");
         if (index < 0 || index + 1 >= args.Length) return null;
         string path = args[index + 1];
         try
         {
-            return Path.IsPathRooted(path) && Directory.Exists(path) ? path : null;
+            return Path.IsPathRooted(path) ? path : null;
         }
         catch (ArgumentException)
         {

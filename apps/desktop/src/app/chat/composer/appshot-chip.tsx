@@ -891,7 +891,6 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
     id: group.id,
     app: read?.context.app ?? appshotAppFromSlug(group.slug),
     parts: read ? appshotIncludedParts(read) : NO_PARTS,
-    process: read?.context.process,
     thumbnail: src ?? undefined,
     image: zoomSrc ?? src ?? undefined,
     imageIsFull: Boolean(zoomSrc),

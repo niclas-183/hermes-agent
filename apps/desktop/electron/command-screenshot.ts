@@ -157,10 +157,12 @@ export function installCommandScreenshot({
 
   const configPath = path.join(app.getPath('userData'), 'screenshot.json')
   const expectedUrl = new URL(rendererUrl)
-  const grabDir = path.join(app.getPath('temp'), 'hermes-appshot')
-  // Windows: the resident helper grabs a window its gate allows at once, into this directory.
-  const grabs = windows ? createAppshotGrabs({ dir: grabDir, decode: decodeImage }) : undefined
-  const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath(), ...(grabs ? { grabDir } : {}) })
+  // Windows: the resident helper grabs a window its gate allows at once, into this process's own directory.
+  // Under temp, not userData: that is in the roaming profile, where screen pixels must not land.
+  const grabs = windows
+    ? createAppshotGrabs({ root: path.join(app.getPath('temp'), 'hermes-appshot'), decode: decodeImage })
+    : undefined
+  const monitor = new CommandScreenshotMonitor({ appPath: app.getAppPath(), ...(grabs ? { grabDir: grabs.dir } : {}) })
   monitor.onGrab(grab => void grabs?.arrive(grab))
   // Whether an overlay window's refused still was logged for this appshot: one line, however many displays.
   let stillLogged = false
@@ -256,6 +258,13 @@ export function installCommandScreenshot({
   }
 
   // The helper's early-grab gate learns every chord and options change; until a policy arrives it never grabs early.
+  // A known race: when a change makes an app or site ask again, a chord in the few milliseconds before the
+  // helper has read the new line is still judged by the old one, and that window's pixels can reach the private
+  // grab directory; so can a chord pressed just before the change whose worker is still running (its
+  // address-bar read takes up to the gate's ReadMs, then the render). `beginAppshot` sees the old generation,
+  // and the file is deleted unread. Closing it would
+  // take an answer from the helper before any change counts as made (a check before its write only narrows it),
+  // and a change would then wait on, or fail with, a helper that is starting, hung or gone.
   const sendPolicy = () => {
     if (windows) {
       monitor.policy(policyGeneration, { ...grabPolicy(options), chord, hermesPid: process.pid })
@@ -299,7 +308,9 @@ export function installCommandScreenshot({
 
     if (window.gen !== policyGeneration || windowGuard(window)) {
       // Its grab line only deletes its file; main's own path decides, under the current policy and
-      // about a guarded window, which the gate never allows (a stale helper might).
+      // about a guarded window, which the gate never allows (a stale helper might). A stale grab may be
+      // of a window that asks now: its pixels are on disk until that line comes (the race at `sendPolicy`),
+      // but nothing opens the file, and a failed delete is swept when the monitor next starts.
       log(`[screenshot] appshot grab: ${window.gen !== policyGeneration ? 'stale' : 'guarded'}`)
 
       return

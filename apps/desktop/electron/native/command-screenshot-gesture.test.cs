@@ -1,6 +1,6 @@
 // Replays input scripts against command-screenshot-gesture.cs, and Raw Input
 // events through raw-input-win.cs's normaliser into it, and checks the early
-// grab's pure parts (WindowGuard, GrabGate, SiteMatch, BlankCheck, ChordClock, the lines).
+// grab's testable parts (WindowGuard, GrabGate, SiteMatch, BlankCheck, the grab directory, ChordClock, the lines).
 // Built with the helper's own sources and run on Windows by
 // command-screenshot-gesture-native.test.ts with the in-box csc, which passes
 // site-match.samples.tsv, the default sensitive list ('|'-joined), denied-names.samples.tsv
@@ -206,7 +206,7 @@ internal static class CommandScreenshotGestureTest
     private static RaiseGate ChordAt(long now)
     {
         RaiseGate gate = new RaiseGate();
-        gate.Chord(now);
+        gate.Chord(null, now);
         return gate;
     }
 
@@ -221,8 +221,16 @@ internal static class CommandScreenshotGestureTest
         RaiseGate once = ChordAt(1000);
         Expect("the first raise for a chord", "ok 4660 42", Gate(once, "raise 4660 42", 1100));
         Expect("a second raise for the same chord is stale", "stale", Gate(once, "raise 4660 42", 1200));
-        once.Chord(5000);
+        once.Chord(null, 5000);
         Expect("the next chord allows one raise again", "ok 4660 42", Gate(once, "raise 4660 42", 5010));
+
+        RaiseGate skipped = new RaiseGate();
+        skipped.Chord(GrabGate.Skip, 1000);
+        Expect("a skipped chord allows no raise", "stale", Gate(skipped, "raise 4660 42", 1010));
+        skipped.Chord(GrabGate.Consent, 2000);
+        skipped.Chord(GrabGate.Skip, 4000);
+        Expect("a skipped chord does not extend an earlier one's time", "stale", Gate(skipped, "raise 4660 42", 5001));
+        Expect("a skipped chord does not use an earlier one up", "ok 4660 42", Gate(skipped, "raise 4660 42", 5000));
 
         foreach (string bad in new[] { "raise", "raise 4660", "raise 0 42", "raise -1 42", "raise 4294967296 42",
             "raise 4660 0", "raise 4660 -1", "raise 4660 +42", "raise 4660 4294967296", "raise 0x1234 42",
@@ -417,9 +425,15 @@ internal static class CommandScreenshotGestureTest
             Decide(policy, "chrome.exe", delegate() { return Url(null); }));
         Expect("a failed read", "consent read 1", Decide(policy, "chrome.exe", never));
         foreach (string unclear in new[] { "web%2ewhatsapp.com", "WEB.WHATSAPP.COM\u0131", "discord.com/./channels",
-            "discord.com/%63hannels", "web.whatsapp.com:99999", "[::1]/" })
+            "discord.com/%63hannels", "web.whatsapp.com:99999", "[::1]/", "discord.com/x/../channels",
+            "discord.com/x/y/../../channels?q=1", "discord.com/x/%2E%2e/channels", "discord.com/x/.%2e/channels",
+            "discord.com/x\\..\\channels", "discord.com\\x/news", "example.com/news/." })
             Expect("an address this parser may misread: " + unclear, "consent read 1",
                 Decide(policy, "chrome.exe", delegate() { return Url(unclear); }));
+        foreach (string clear in new[] { "example.com/v1.2/.well-known/a..b", "example.com/news?next=/x/../y%2e\\z",
+            "example.com#/../a", "example.com/x/M%C3%BCnchen" })
+            Expect("dots that change no path: " + clear, "allowed read 1",
+                Decide(policy, "chrome.exe", delegate() { return Url(clear); }));
         Expect("an unlisted browser is not read", "allowed read 0", Decide(policy, "msedge.exe", never));
         Expect("no sensitive site still asks: no read", "allowed read 0",
             Decide(Parsed("policy 4\talt\t500\tsignal.exe\tchrome.exe"), "chrome.exe", never));
@@ -606,6 +620,36 @@ internal static class CommandScreenshotGestureTest
         Expect("a 1 x 1 window", "blank", Blank(1, 1, delegate(int x, int y) { return 7; }));
         Expect("samples are cell centres, inside", "25 775 0 1",BlankCheck.Sample(0, 800) + " " + BlankCheck.Sample(15, 800) + " " +
             BlankCheck.Sample(0, 1) + " " + BlankCheck.Sample(15, 2));
+    }
+
+    private static string GrabDirectory(params string[] args)
+    {
+        return CommandScreenshotInput.GrabDirectory(args) ?? "none";
+    }
+
+    private static void GrabDirectoryCases()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        string missing = Path.Combine(root, "4321");
+        Expect("a grab directory that is missing at launch is kept", missing, GrabDirectory("--grab-dir", missing));
+        Expect("a relative grab directory is refused", "none", GrabDirectory("--grab-dir", "grabs"));
+        Expect("no grab directory", "none|none", GrabDirectory() + "|" + GrabDirectory("--grab-dir"));
+        try
+        {
+            string name;
+            WindowGrabber grabber = new WindowGrabber(null, missing);
+            Expect("the first grab makes the directory", "True", grabber.Write(new byte[] { 1 }, out name).ToString());
+            string first = Path.Combine(missing, name);
+            Expect("the grab is in it", "True", File.Exists(first).ToString());
+            Directory.Delete(missing, true);
+            Expect("a directory removed since is made again", "True", grabber.Write(new byte[] { 1 }, out name).ToString());
+            Expect("a directory that cannot be made fails the grab", "False",
+                new WindowGrabber(null, Path.Combine(missing, name)).Write(new byte[] { 1 }, out name).ToString());
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 
     private static void ClockAndLineCases()
@@ -812,6 +856,7 @@ internal static class CommandScreenshotGestureTest
         Array.Copy(args, 3, lists, 0, lists.Length);
         WindowGuardCases(args[2], lists);
         BlankCheckCases();
+        GrabDirectoryCases();
         ClockAndLineCases();
 
         foreach (string failure in Failures) Console.WriteLine("FAIL " + failure);

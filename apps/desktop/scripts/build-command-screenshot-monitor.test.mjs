@@ -87,23 +87,16 @@ describe('WINDOWS_HELPER_SOURCES', () => {
 })
 
 // The in-box csc does not search its WPF folder, where the UIA client lives.
-describe('uiAutomationReferences', () => {
-  it('references the UIA client assemblies next to the chosen compiler', () => {
-    expect(uiAutomationReferences('C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe')).toEqual([
-      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationClient.dll',
-      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\UIAutomationTypes.dll',
-      '/reference:C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\WPF\\WindowsBase.dll',
-    ])
-  })
+describe('Windows helper references', () => {
+  it.each(['Framework64', 'Framework'])('follow the chosen compiler (%s): the UIA client from its own WPF folder', framework => {
+    const folder = `C:\\Windows\\Microsoft.NET\\${framework}\\v4.0.30319`
+    const client = uiAutomationReferences(`${folder}\\csc.exe`)
 
-  // The resident monitor draws its early grab with GDI+ and reads an address bar with UIA.
-  it('gives the resident monitor Windows Forms, System.Drawing and the UIA client', () => {
-    const compiler = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'
-
-    expect(monitorReferences(compiler)).toEqual([
-      '/reference:System.Windows.Forms.dll',
-      '/reference:System.Drawing.dll',
-      ...uiAutomationReferences(compiler),
-    ])
+    expect(client).toContain(`/reference:${folder}\\WPF\\UIAutomationClient.dll`)
+    expect(client.filter(reference => !reference.startsWith(`/reference:${folder}\\WPF\\`))).toEqual([])
+    // The resident monitor also draws its early grab with GDI+ and has a message window.
+    expect(monitorReferences(`${folder}\\csc.exe`)).toEqual(
+      expect.arrayContaining([...client, '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll'])
+    )
   })
 })

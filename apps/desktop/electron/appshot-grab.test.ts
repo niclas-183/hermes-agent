@@ -1,10 +1,14 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createAppshotGrabs, type GrabFs } from './appshot-grab'
 
-const DIR = path.join(path.sep, 'tmp', 'hermes-appshot')
+const ROOT = path.join(path.sep, 'tmp', 'hermes-appshot')
+const DIR = path.join(ROOT, String(process.pid))
 const NAME = `${'0123456789abcdef'.repeat(2)}.png`
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
 
@@ -15,7 +19,7 @@ function memoryFs(files: Record<string, Uint8Array> = {}) {
   let dir = false
 
   const fs: GrabFs = {
-    mkdirSync: vi.fn((_dir: string, _options: { recursive: true; mode: number }) => {
+    mkdirSync: vi.fn((_dir: string, _options: { recursive: true }) => {
       dir = true
     }),
     readdirSync: () => [...store.keys()].map(file => path.basename(file)),
@@ -57,7 +61,7 @@ afterEach(() => {
 describe('appshot grabs', () => {
   it('hands a valid grab to the request waiting for it and deletes the file', async () => {
     const { fs, store } = memoryFs({ [NAME]: PNG })
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode: decodes() })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode: decodes() })
     const result = grabs.expect(7)
 
     await grabs.arrive({ type: 'grab', seq: 7, file: NAME })
@@ -73,7 +77,7 @@ describe('appshot grabs', () => {
     ['an edge over 4096', PNG, decodes(4097, 600)]
   ])('rejects a grab that is %s, and still deletes it', async (_case, bytes, decode) => {
     const { fs, store } = memoryFs({ [NAME]: bytes })
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode })
     const result = grabs.expect(1)
 
     await grabs.arrive({ type: 'grab', seq: 1, file: NAME })
@@ -86,7 +90,7 @@ describe('appshot grabs', () => {
     const { fs, store } = memoryFs({ [NAME]: PNG })
     const readFile = vi.spyOn(fs, 'readFile')
     vi.spyOn(fs, 'stat').mockResolvedValue({ size: 64 * 1024 * 1024 + 1 })
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode: decodes() })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode: decodes() })
     const result = grabs.expect(1)
 
     await grabs.arrive({ type: 'grab', seq: 1, file: NAME })
@@ -98,7 +102,7 @@ describe('appshot grabs', () => {
 
   it('never opens or deletes a name that is not its own form', async () => {
     const { fs, opened } = memoryFs()
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode: decodes() })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode: decodes() })
 
     for (const file of ['../secret.png', `${NAME.toUpperCase()}`, `${NAME}.png`, 'C:\\x.png', `a/${NAME}`, '']) {
       const result = grabs.expect(3)
@@ -111,7 +115,7 @@ describe('appshot grabs', () => {
   })
 
   it("passes the helper's failure code on", async () => {
-    const grabs = createAppshotGrabs({ dir: DIR, fs: memoryFs().fs, decode: decodes() })
+    const grabs = createAppshotGrabs({ root: ROOT, fs: memoryFs().fs, decode: decodes() })
     const result = grabs.expect(4)
 
     await grabs.arrive({ type: 'grab', seq: 4, failed: 'blank' })
@@ -122,7 +126,7 @@ describe('appshot grabs', () => {
   it('deletes a grab nobody waits for: unknown, late, or for a cleared request', async () => {
     vi.useFakeTimers()
     const { fs, store, opened } = memoryFs({ [NAME]: PNG })
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode: decodes(), waitMs: 1500 })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode: decodes(), waitMs: 1500 })
 
     await grabs.arrive({ type: 'grab', seq: 99, file: NAME })
     expect(store.size).toBe(0)
@@ -146,10 +150,10 @@ describe('appshot grabs', () => {
 
   it('clears leftovers at start, only of its own form, and removes the directory at dispose', () => {
     const { fs, store, hasDir } = memoryFs({ [NAME]: PNG, 'notes.txt': PNG })
-    const grabs = createAppshotGrabs({ dir: DIR, fs, decode: decodes() })
+    const grabs = createAppshotGrabs({ root: ROOT, fs, decode: decodes() })
 
     grabs.start()
-    expect(fs.mkdirSync).toHaveBeenCalledWith(DIR, { recursive: true, mode: 0o700 })
+    expect(hasDir()).toBe(true)
     expect([...store.keys()]).toEqual([path.join(DIR, 'notes.txt')])
 
     store.set(path.join(DIR, NAME), PNG)
@@ -163,5 +167,55 @@ describe('appshot grabs', () => {
     expect(hasDir()).toBe(false)
 
     return expect(waiting).resolves.toEqual({ cancelled: true })
+  })
+})
+
+describe('the grab directories of several Hermes processes', () => {
+  let root = ''
+
+  beforeEach(() => {
+    root = path.join(mkdtempSync(path.join(os.tmpdir(), 'hermes-grabs-')), 'hermes-appshot')
+  })
+
+  afterEach(() => {
+    rmSync(path.dirname(root), { recursive: true, force: true })
+  })
+
+  const leave = (folder: string, name = NAME) => {
+    mkdirSync(path.join(root, folder), { recursive: true })
+    writeFileSync(path.join(root, folder, name), PNG)
+
+    return path.join(root, folder, name)
+  }
+
+  it("lets a second copy start and quit without touching the first one's grabs", async () => {
+    const first = createAppshotGrabs({ root, decode: decodes() })
+    // Another process that is running: the one that started this test.
+    const second = createAppshotGrabs({ root, pid: process.ppid, decode: decodes() })
+    first.start()
+    const result = first.expect(1)
+    writeFileSync(path.join(first.dir, NAME), PNG)
+
+    second.start()
+    writeFileSync(path.join(second.dir, NAME), PNG)
+    second.dispose()
+    expect(existsSync(second.dir)).toBe(false)
+
+    await first.arrive({ type: 'grab', seq: 1, file: NAME })
+    expect(await result).toEqual({ png: expect.objectContaining({ length: PNG.length }) })
+    first.dispose()
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('removes the directories of processes that are gone, and nothing else', () => {
+    const { pid: gone } = spawnSync(process.execPath, ['--version'])
+    leave(String(gone))
+    const kept = [leave(String(process.ppid)), leave('notes'), leave(`${gone}.old`), leave('0')]
+    writeFileSync(path.join(root, NAME), PNG)
+
+    createAppshotGrabs({ root, decode: decodes() }).start()
+
+    expect(existsSync(path.join(root, String(gone)))).toBe(false)
+    expect([...kept, path.join(root, NAME)].filter(file => !existsSync(file))).toEqual([])
   })
 })

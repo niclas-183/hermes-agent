@@ -600,11 +600,11 @@ describe('sent appshot chip', () => {
     expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull()
   })
 
-  it('shows the app read-only from a file written before the exe left the header, and none once it was removed', async () => {
-    const legacyPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_legacy.txt`
+  it('shows the app read-only from the sent file, and none once it was removed', async () => {
+    const sentPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_sent.txt`
     const removedPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_removed.txt`
     const files: Record<string, string> = {
-      [legacyPath]: ['[Appshot]', 'App: Helium (chrome.exe)', 'Window: YouTube - Helium', '---', read.text].join('\n'),
+      [sentPath]: formatAppshotWithout(read, []),
       [removedPath]: formatAppshotWithout(read, ['app'])
     }
     const readFileText = vi.fn(async (path: string) => ({ path, text: files[path]! }))
@@ -614,18 +614,15 @@ describe('sent appshot chip', () => {
     })
 
     await act(async () => {
-      render(wrap(<AppshotRefChip group={{ ...group, textPath: legacyPath, textRef: `@file:${legacyPath}` }} />))
+      render(wrap(<AppshotRefChip group={{ ...group, textPath: sentPath, textRef: `@file:${sentPath}` }} />))
     })
     await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
-    const legacy = await openDetail()
-    const appRow = within(legacy).getAllByRole('listitem')[0]!
+    const sent = await openDetail()
+    const appRow = within(sent).getAllByRole('listitem')[0]!
     expect(appRow.textContent).toBe('App · Helium')
     expect(within(appRow).queryByRole('button')).toBeNull()
     fireEvent.pointerMove(within(appRow).getByText('App').parentElement!, { pointerType: 'mouse' })
-    expect([...(await screen.findByRole('tooltip')).querySelectorAll('bdi')].map(node => node.textContent)).toEqual([
-      'Helium',
-      'chrome.exe'
-    ])
+    expect([...(await screen.findByRole('tooltip')).querySelectorAll('bdi')].map(node => node.textContent)).toEqual(['Helium'])
     cleanup()
 
     await act(async () => {
