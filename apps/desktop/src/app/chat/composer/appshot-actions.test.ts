@@ -58,7 +58,7 @@ describe('removeAppshotTextPart', () => {
     await second
 
     const last = savePastedText.mock.calls.at(-1)![0]
-    expect(parseAppshotText(last)?.context).toEqual({ app: 'Helium', process: 'helium.exe', title: '' })
+    expect(parseAppshotText(last)?.context).toEqual({ app: 'Helium', title: '' })
     expect(scope.$attachments.get()[0]!.path).toBe(`${DIR}/helium_appshot_${ID}_2.txt`)
     expect(deletePastedText.mock.calls.map(([path]) => path)).toEqual([text.path, `${DIR}/helium_appshot_${ID}_1.txt`])
     expect(options.onError).not.toHaveBeenCalled()

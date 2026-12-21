@@ -71,7 +71,9 @@ const EXTRAS_BOX: Record<ChipVariant, string> = { wide: 'size-3.5 [&>svg]:size-2
 
 interface AppshotModel {
   id: string
+  /** The chip's name for the app, kept when the person removed it from the read (`parts.app`). */
   app: string
+  /** The exe, for the App row's tooltip only; never in a file written now. */
   process?: string
   parts: AppshotIncludedParts
   /** The chip's square. */
@@ -88,7 +90,7 @@ interface AppshotModel {
   reading?: boolean
 }
 
-const NO_PARTS: AppshotIncludedParts = { text: undefined, title: undefined, url: undefined }
+const NO_PARTS: AppshotIncludedParts = { app: undefined, text: undefined, title: undefined, url: undefined }
 
 // Worst first: an error on either half outranks an upload still running on either.
 const UPLOAD_STATES_WORST_FIRST = ['error', 'uploading'] as const
@@ -647,6 +649,22 @@ function AppshotDetail({
         </button>
       )}
       <ul className="flex flex-col">
+        {/* Only with a read: the image tag's app names the chip, but is nothing the model reads. */}
+        {parts.app && (
+          <PartRow
+            label={c.appRow}
+            onRemove={removePart('app')}
+            removeLabel={c.removeApp}
+            // The exe only says which program file drew the window: kept to this tooltip.
+            tip={
+              <>
+                <bdi className="block">{parts.app}</bdi>
+                {model.process && <bdi className="block opacity-55">{model.process}</bdi>}
+              </>
+            }
+            value={<bdi>{parts.app}</bdi>}
+          />
+        )}
         <PartRow
           label={copy.screenshot}
           onRemove={onRemove}
@@ -723,13 +741,7 @@ function AppshotDetail({
             label={copy.windowTitle}
             onRemove={removePart('title')}
             removeLabel={copy.removeWindowTitle}
-            // The process only says which program drew the window: kept to the title's tooltip.
-            tip={
-              <>
-                <bdi className="block">{parts.title}</bdi>
-                {model.process && <bdi className="block opacity-55">{model.process}</bdi>}
-              </>
-            }
+            tip={<bdi>{parts.title}</bdi>}
             value={<bdi>{parts.title}</bdi>}
           />
         )}

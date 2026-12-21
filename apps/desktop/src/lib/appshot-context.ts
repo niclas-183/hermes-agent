@@ -5,7 +5,7 @@
  * `formatAppshotText` wrote.
  *
  *   [Appshot]
- *   App: Helium (helium.exe)
+ *   App: Helium          (its name, never its exe; none once the person removed it)
  *   Window: YouTube - Helium
  *   URL: youtube.com/watch?v=abc
  *   Note: 2 credential-like values were redacted.   (only when main redacted any)
@@ -13,7 +13,9 @@
  *   ---
  *   <body text>
  *
- * Title, URL and text arrive already redacted by main (`electron/redact-secrets.ts`).
+ * Title, URL and text arrive already redacted by main (`electron/redact-secrets.ts`). The exe
+ * (`process`) is for the UI only; files written before it left the header say
+ * `App: Helium (chrome.exe)`, and still parse.
  */
 import {
   type AppshotLink,
@@ -21,10 +23,17 @@ import {
   type ScreenshotWindowContext
 } from '../../electron/command-screenshot-types'
 
+/**
+ * The window as a read holds it. A read from main has both names; a saved file has no exe when it was
+ * written after the exe was dropped from the header, and no app when the person removed it.
+ */
+export type AppshotWindowContext = Omit<ScreenshotWindowContext, 'app' | 'process'> &
+  Partial<Pick<ScreenshotWindowContext, 'app' | 'process'>>
+
 export interface AppshotText {
   links?: AppshotLink[]
   infoOnly?: true
-  context: ScreenshotWindowContext
+  context: AppshotWindowContext
   text: string
   truncated: boolean
   /** How many credential-like values main replaced with `«redacted:…»` in the title, URL and text. */
@@ -55,7 +64,8 @@ const missingTextNote = (url: string) =>
 
 const TRUNCATED_SUFFIX = `\n\n[Truncated by Hermes: the window had more than ${SCREENSHOT_TEXT_MAX_CHARS.toLocaleString('en-US')} characters of text.]`
 
-const APP_LINE = /^(.*) \((.*)\)$/
+// The header's App line before the exe was dropped from it: `App: Helium (chrome.exe)`.
+const LEGACY_APP_LINE = /^(.+) \((.+\.exe)\)$/i
 
 // Each header field is one line, with no bidi control that could reorder how it reads.
 const oneLine = (value: string) =>
@@ -75,7 +85,12 @@ export function formatAppshotText(
 ): string {
   const title = oneLine(context.title)
   const url = oneLine(context.url ?? '')
-  const lines = [HEADER, `App: ${oneLine(context.app)} (${oneLine(context.process)})`]
+  const app = oneLine(context.app ?? '')
+  const lines = [HEADER]
+
+  if (app) {
+    lines.push(`App: ${app}`)
+  }
 
   if (title) {
     lines.push(`Window: ${title}`)
@@ -102,7 +117,7 @@ export function formatAppshotText(
   return lines.join('\n')
 }
 
-type AppshotHeader = Partial<ScreenshotWindowContext> & { redactions?: number; links?: AppshotLink[] }
+type AppshotHeader = Partial<AppshotWindowContext> & { redactions?: number; links?: AppshotLink[] }
 
 type HeaderField = (value: string, context: AppshotHeader) => boolean
 
@@ -115,16 +130,15 @@ const HEADER_FIELDS: Record<string, HeaderField> = {
     return true
   },
   'App: ': (value, context) => {
-    const match = APP_LINE.exec(value)
+    const legacy = LEGACY_APP_LINE.exec(value)
 
-    if (!match) {
-      return false
+    context.app = legacy ? legacy[1] : value
+
+    if (legacy) {
+      context.process = legacy[2]
     }
 
-    context.app = match[1]
-    context.process = match[2]
-
-    return true
+    return Boolean(value)
   },
   'Window: ': (value, context) => {
     context.title = value
@@ -163,15 +177,13 @@ export function parseAppshotText(content: string): AppshotText | null {
   }
 
   const context: AppshotHeader = {}
+  // No line at all once the app was removed from a window with no title, URL or note.
+  const header = content.slice(HEADER.length + 1, end)
 
-  for (const line of content.slice(HEADER.length + 1, end).split('\n')) {
+  for (const line of header ? header.split('\n') : []) {
     if (!readHeaderLine(line, context)) {
       return null
     }
-  }
-
-  if (context.app === undefined || context.process === undefined) {
-    return null
   }
 
   const body = content.slice(end + SEPARATOR.length + 2)
@@ -179,8 +191,8 @@ export function parseAppshotText(content: string): AppshotText | null {
 
   return {
     context: {
-      app: context.app,
-      process: context.process,
+      ...(context.app ? { app: context.app } : {}),
+      ...(context.process ? { process: context.process } : {}),
       title: context.title ?? '',
       ...(context.url ? { url: context.url } : {})
     },

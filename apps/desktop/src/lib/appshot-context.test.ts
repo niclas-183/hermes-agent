@@ -10,6 +10,9 @@ const helium: AppshotText['context'] = {
 }
 
 const notepad: AppshotText['context'] = { app: 'Notepad', process: 'notepad.exe', title: '' }
+
+// What a file written now holds of a window: never its exe.
+const written = ({ process: _exe, ...context }: AppshotText['context']) => context
 const longBody = `${'Meeting notes. '.repeat(20)}\n---\nsecond part`
 
 describe('formatAppshotText', () => {
@@ -17,7 +20,7 @@ describe('formatAppshotText', () => {
     expect(formatAppshotText({ context: helium, text: '', truncated: false })).toBe(
       [
         '[Appshot]',
-        'App: Helium (helium.exe)',
+        'App: Helium',
         'Window: YouTube - Helium',
         'URL: youtube.com/watch?v=abc',
         'Note: Full page text was not available from this app; the screenshot shows the visible part. If the URL is public, it can be fetched, or a matching connector or tool can be used.',
@@ -49,7 +52,7 @@ describe('formatAppshotText', () => {
     expect(formatAppshotText({ context: notepad, text: 'short', truncated: false })).toBe(
       [
         '[Appshot]',
-        'App: Notepad (notepad.exe)',
+        'App: Notepad',
         'Note: Full window text was not available from this app; the screenshot shows the visible part.',
         '---',
         'short'
@@ -68,7 +71,18 @@ describe('formatAppshotText', () => {
     const content = formatAppshotText({ context: helium, text: '', truncated: false }, { textRemoved: true })
 
     expect(content).not.toContain('Note:')
-    expect(parseAppshotText(content)).toEqual({ context: helium, text: '', truncated: false })
+    expect(parseAppshotText(content)).toEqual({ context: written(helium), text: '', truncated: false })
+  })
+
+  it('names the app as people know it, never by its exe, and leaves the line out once it was removed', () => {
+    const chrome = { ...helium, process: 'chrome.exe' }
+    const content = formatAppshotText({ context: chrome, text: 'x', truncated: false })
+
+    expect(content.split('\n')[1]).toBe('App: Helium')
+    expect(content).not.toContain('chrome.exe')
+    expect(formatAppshotText({ context: written({ ...chrome, app: undefined }), text: 'x', truncated: false }).split('\n')[1]).toBe(
+      'Window: YouTube - Helium'
+    )
   })
 
   it('ends a truncated body with the visible marker', () => {
@@ -84,12 +98,8 @@ describe('formatAppshotText', () => {
       truncated: false
     })
 
-    expect(content.split('\n').slice(0, 3)).toEqual(['[Appshot]', 'App: Evil App (evil.exe)', 'Window: a URL: phish.example'])
-    expect(parseAppshotText(content)?.context).toEqual({
-      app: 'Evil App',
-      process: 'evil.exe',
-      title: 'a URL: phish.example'
-    })
+    expect(content.split('\n').slice(0, 3)).toEqual(['[Appshot]', 'App: Evil App', 'Window: a URL: phish.example'])
+    expect(parseAppshotText(content)?.context).toEqual({ app: 'Evil App', title: 'a URL: phish.example' })
   })
 
   it('writes no bidi control into a header field', () => {
@@ -106,7 +116,7 @@ describe('formatAppshotText', () => {
 
     expect(content.split('\n').slice(0, 4)).toEqual([
       '[Appshot]',
-      'App: Notepad (notepad.exe)',
+      'App: Notepad',
       'Window: invoicetxt.exe',
       'URL: example.com/moc'
     ])
@@ -129,8 +139,19 @@ describe('parseAppshotText', () => {
     ]
 
     for (const value of cases) {
-      expect(parseAppshotText(formatAppshotText(value))).toEqual(value)
+      expect(parseAppshotText(formatAppshotText(value))).toEqual({ ...value, context: written(value.context) })
     }
+  })
+
+  it('reads the App line as written before the exe left it, as written now, and its absence', () => {
+    const header = (...lines: string[]) => parseAppshotText(['[Appshot]', ...lines, '---', 'body'].join('\n'))?.context
+
+    expect(header('App: Helium (chrome.exe)', 'Window: x')).toStrictEqual({ app: 'Helium', process: 'chrome.exe', title: 'x' })
+    expect(header('App: Foo (x86) (foo(1).exe)')).toStrictEqual({ app: 'Foo (x86)', process: 'foo(1).exe', title: '' })
+    expect(header('App: Helium', 'Window: x')).toStrictEqual({ app: 'Helium', title: 'x' })
+    expect(header('App: Foo (x86)')).toStrictEqual({ app: 'Foo (x86)', title: '' })
+    expect(header('Window: x', 'URL: example.com')).toStrictEqual({ title: 'x', url: 'example.com' })
+    expect(header()).toStrictEqual({ title: '' })
   })
 
   it('is null for any other content', () => {
@@ -138,9 +159,7 @@ describe('parseAppshotText', () => {
       '',
       'meeting notes',
       '[Appshot]\nApp: Notepad (notepad.exe)',
-      '[Appshot]\n---\nbody',
-      '[Appshot]\nWindow: x\n---\nbody',
-      '[Appshot]\nApp: no process\n---\nbody',
+      '[Appshot]\nApp: \n---\nbody',
       '[Appshot]\nApp: Notepad (notepad.exe)\nTitle: x\n---\nbody',
       ' [Appshot]\nApp: Notepad (notepad.exe)\n---\nbody'
     ]) {

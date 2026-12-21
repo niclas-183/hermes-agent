@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SETTINGS_ROUTE } from '@/app/routes'
 import { I18nProvider } from '@/i18n/context'
+import { formatAppshotWithout } from '@/lib/appshot'
 import type { AppshotText } from '@/lib/appshot-context'
 import { parseAppshotText } from '@/lib/appshot-context'
 import { type ComposerAttachment, createComposerAttachmentScope } from '@/store/composer'
@@ -139,6 +140,7 @@ describe('composer appshot chip', () => {
       .getAllByRole('listitem')
       .map(row => row.textContent)
     expect(rows).toEqual([
+      'App · Helium',
       'Screenshot',
       'Window text · 12,400 characters',
       'URL · www.youtube.com/watch?v=abc',
@@ -186,7 +188,7 @@ describe('composer appshot chip', () => {
     await waitFor(() => expect(deletePastedText).toHaveBeenCalledOnce())
     const [content, app, id] = savePastedText.mock.calls[0]!
     expect([app, id]).toEqual(['Helium', ID])
-    expect(parseAppshotText(content)).toEqual({ ...read, context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium' } })
+    expect(parseAppshotText(content)).toEqual({ ...read, context: { app: 'Helium', title: 'YouTube - Helium' } })
     expect(deletePastedText).toHaveBeenCalledWith(OLD_PATH)
 
     const swapped = scope.$attachments.get().find(attachment => attachment.appshot?.part === 'text')!
@@ -194,6 +196,57 @@ describe('composer appshot chip', () => {
     expect(swapped.appshot).toMatchObject({ removed: ['url'] })
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text and window title')
     expect(chip().textContent).toContain('Helium · YouTube - Helium')
+  })
+
+  it('leads its detail with the app by name on one line, its exe only in that row’s tooltip, and removes it from the file alone', async () => {
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => NEW_PATH)
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { deletePastedText: vi.fn(async () => true), savePastedText }
+    })
+    await renderComposer(appshot({ ...read, context: { ...read.context, process: 'chrome.exe' } }))
+    const dialog = await openDetail()
+    const appRow = within(dialog).getAllByRole('listitem')[0]!
+    const line = within(appRow).getByText('App').parentElement!
+
+    expect(appRow.textContent).toBe('App · Helium')
+    expect(line.classList.contains('truncate')).toBe(true)
+    expect(within(dialog).queryByText('chrome.exe')).toBeNull()
+
+    fireEvent.pointerMove(line, { pointerType: 'mouse' })
+    const tip = await screen.findByRole('tooltip')
+    expect([...tip.querySelectorAll('bdi')].map(node => node.textContent)).toEqual(['Helium', 'chrome.exe'])
+    fireEvent.pointerLeave(line, { pointerType: 'mouse' })
+
+    // One place for the exe: the window title's tooltip no longer repeats it.
+    const titleLine = within(dialog).getByText('Window title').parentElement!
+    fireEvent.pointerMove(titleLine, { pointerType: 'mouse' })
+    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toBe('YouTube - Helium'))
+
+    const remove = within(appRow).getByRole('button', { name: 'Remove app name' })
+    remove.focus()
+    await act(async () => {
+      fireEvent.click(remove)
+    })
+
+    await waitFor(() => expect(savePastedText).toHaveBeenCalledOnce())
+    const [content, name] = savePastedText.mock.calls[0]!
+    expect(content).not.toMatch(/^App:|chrome\.exe/m)
+    expect(parseAppshotText(content)).toEqual({ ...read, context: { title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' } })
+    // The file keeps its app-named place; only what it says changed.
+    expect(name).toBe('Helium')
+    expect(within(dialog).queryByText('App')).toBeNull()
+    expect(dialog.ownerDocument.activeElement).toBe(dialog)
+    // The chip still names the app for the person.
+    expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
+    expect(chip().textContent).toContain('Helium · youtube.com')
+  })
+
+  it('lists no App row for the picture alone: the app on its tag names the chip, and the model reads none of it', async () => {
+    await renderComposer([pictureOnly])
+    const dialog = await openDetail()
+
+    expect(within(dialog).getAllByRole('listitem').map(row => row.textContent)).toEqual(['Screenshot'])
   })
 
   it('says how many secrets main hid, counting only the parts still included', async () => {
@@ -539,9 +592,48 @@ describe('sent appshot chip', () => {
       expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
     )
     const dialog = await openDetail()
-    expect(within(dialog).getAllByRole('listitem')).toHaveLength(4)
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(dialog).getAllByRole('listitem')[0]!.textContent).toBe('App · Helium')
     expect(within(dialog).queryByRole('button', { name: /^Remove/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull()
+  })
+
+  it('shows the app read-only from a file written before the exe left the header, and none once it was removed', async () => {
+    const legacyPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_legacy.txt`
+    const removedPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_removed.txt`
+    const files: Record<string, string> = {
+      [legacyPath]: ['[Appshot]', 'App: Helium (chrome.exe)', 'Window: YouTube - Helium', '---', read.text].join('\n'),
+      [removedPath]: formatAppshotWithout(read, ['app'])
+    }
+    const readFileText = vi.fn(async (path: string) => ({ path, text: files[path]! }))
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { readFileDataUrl: vi.fn(async () => THUMB), readFileText }
+    })
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={{ ...group, textPath: legacyPath, textRef: `@file:${legacyPath}` }} />))
+    })
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
+    const legacy = await openDetail()
+    const appRow = within(legacy).getAllByRole('listitem')[0]!
+    expect(appRow.textContent).toBe('App · Helium')
+    expect(within(appRow).queryByRole('button')).toBeNull()
+    fireEvent.pointerMove(within(appRow).getByText('App').parentElement!, { pointerType: 'mouse' })
+    expect([...(await screen.findByRole('tooltip')).querySelectorAll('bdi')].map(node => node.textContent)).toEqual([
+      'Helium',
+      'chrome.exe'
+    ])
+    cleanup()
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={{ ...group, textPath: removedPath, textRef: `@file:${removedPath}` }} />))
+    })
+    // Named from the file name, as before the read: the label is the person's, not the model's.
+    await waitFor(() =>
+      expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
+    )
+    expect(within(await openDetail()).getAllByRole('listitem').map(row => row.textContent)).not.toContain('App · Helium')
   })
 
   it('reads the redaction count back from the sent file', async () => {

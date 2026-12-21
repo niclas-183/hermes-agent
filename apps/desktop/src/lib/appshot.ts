@@ -20,8 +20,8 @@ import { countRedactionSentinels } from '../../electron/redact-secrets'
 
 import { type AppshotText, formatAppshotText } from './appshot-context'
 
-/** A part of the window read the person can remove; the app always stays. */
-export type AppshotTextPart = 'text' | 'title' | 'url' | 'links'
+/** A part of the window read the person can remove. Removing the app takes it out of the file only: the chip still names it. */
+export type AppshotTextPart = 'app' | 'text' | 'title' | 'url' | 'links'
 
 /** The in-memory tag on an appshot's composer attachments. */
 export type ComposerAppshot =
@@ -89,6 +89,7 @@ export function appshotIncludedParts(read: AppshotText, removed: readonly Appsho
     !removed.includes(part) && value?.trim() ? value : undefined
 
   return {
+    app: keep('app', read.context.app),
     text: keep('text', read.text),
     ...(!removed.includes('links') && read.links?.length ? { links: read.links } : {}),
     title: keep('title', read.context.title),
@@ -98,6 +99,7 @@ export function appshotIncludedParts(read: AppshotText, removed: readonly Appsho
 
 export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
 
+/** Whether a read still says more than the app: its name alone is no reason to send the file. */
 export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url || parts.links)
 
 /**
@@ -111,20 +113,23 @@ export function appshotRedactions(read: AppshotText, removed: readonly AppshotTe
     return total
   }
 
-  const { text = '', title = '', url = '', links = [] } = appshotIncludedParts(read, removed)
+  const { app = '', text = '', title = '', url = '', links = [] } = appshotIncludedParts(read, removed)
 
-  return Math.min(total, countRedactionSentinels([read.context.app, read.context.process, title, url, text,
+  return Math.min(total, countRedactionSentinels([app, title, url, text,
     ...links.flatMap(link => [link.name, link.url])].join('\n')))
 }
 
 /** The file content for a read without the removed parts. */
 export function formatAppshotWithout(read: AppshotText, removed: readonly AppshotTextPart[]): string {
   const parts = appshotIncludedParts(read, removed)
-  const { url: _url, ...context } = read.context
 
   return formatAppshotText(
     {
-      context: { ...context, title: parts.title ?? '', ...(parts.url ? { url: parts.url } : {}) },
+      context: {
+        ...(parts.app ? { app: parts.app } : {}),
+        title: parts.title ?? '',
+        ...(parts.url ? { url: parts.url } : {})
+      },
       text: parts.text ?? '',
       infoOnly: read.infoOnly,
       links: parts.links,

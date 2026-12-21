@@ -123,6 +123,8 @@ const en = {
   infoBadge: 'Info',
   linkCount: (count: number, formatted: string) => (count === 1 ? '1 link' : `${formatted} links`),
   includesTip: (parts: string) => `Includes ${parts}`,
+  appRow: 'App',
+  removeApp: 'Remove app name',
   includedParts: { text: 'window text', links: 'link targets', url: 'the address', title: 'the window title' }
 }
 
@@ -238,6 +240,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 Link' : `${formatted} Links`),
     includesTip: parts => `Enthält ${parts}`,
+    appRow: 'App',
+    removeApp: 'App-Namen entfernen',
     includedParts: { text: 'Fenstertext', links: 'Linkziele', url: 'die Adresse', title: 'den Fenstertitel' }
   },
   es: {
@@ -349,6 +353,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: 'Info',
     linkCount: (count, formatted) => (count === 1 ? '1 enlace' : `${formatted} enlaces`),
     includesTip: parts => `Incluye ${parts}`,
+    appRow: 'App',
+    removeApp: 'Quitar nombre de la app',
     includedParts: { text: 'el texto de la ventana', links: 'los destinos de los enlaces', url: 'la dirección', title: 'el título de la ventana' }
   },
   fr: {
@@ -461,6 +467,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: 'Infos',
     linkCount: (count, formatted) => (count <= 1 ? `${formatted} lien` : `${formatted} liens`),
     includesTip: parts => `Contient ${parts}`,
+    appRow: 'Appli',
+    removeApp: 'Retirer le nom de l’appli',
     includedParts: { text: 'le texte de la fenêtre', links: 'la destination des liens', url: 'l’adresse', title: 'le titre de la fenêtre' }
   },
   ru: {
@@ -572,6 +580,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: 'Инфо',
     linkCount: (count, formatted) => `${formatted} ${RU_PLURAL(count, 'ссылка', 'ссылки', 'ссылок')}`,
     includesTip: parts => `Включает ${parts}`,
+    appRow: 'Приложение',
+    removeApp: 'Удалить название приложения',
     includedParts: { text: 'текст окна', links: 'адреса ссылок', url: 'адрес', title: 'заголовок окна' }
   },
   ja: {
@@ -682,6 +692,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: '情報',
     linkCount: (_count, formatted) => `リンク ${formatted} 件`,
     includesTip: parts => `${parts}を含みます`,
+    appRow: 'アプリ',
+    removeApp: 'アプリ名を削除',
     includedParts: { text: 'ウィンドウのテキスト', links: 'リンク先', url: 'アドレス', title: 'ウィンドウのタイトル' }
   },
   zh: {
@@ -787,6 +799,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: '信息',
     linkCount: (_count, formatted) => `${formatted} 个链接`,
     includesTip: parts => `包含${parts}`,
+    appRow: '应用',
+    removeApp: '移除应用名称',
     includedParts: { text: '窗口文本', links: '链接目标', url: '地址', title: '窗口标题' }
   },
   'zh-hant': {
@@ -892,6 +906,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: '資訊',
     linkCount: (_count, formatted) => `${formatted} 個連結`,
     includesTip: parts => `包含${parts}`,
+    appRow: '應用程式',
+    removeApp: '移除應用程式名稱',
     includedParts: { text: '視窗文字', links: '連結目標', url: '網址', title: '視窗標題' }
   },
   ar: {
@@ -1000,6 +1016,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     infoBadge: 'معلومات',
     linkCount: (count, formatted) => AR_LINKS[new Intl.PluralRules('ar').select(count)](formatted),
     includesTip: parts => `يتضمن ${parts}`,
+    appRow: 'التطبيق',
+    removeApp: 'إزالة اسم التطبيق',
     includedParts: { text: 'نص النافذة', links: 'وجهات الروابط', url: 'عنوان الويب', title: 'عنوان النافذة' }
   }
 }

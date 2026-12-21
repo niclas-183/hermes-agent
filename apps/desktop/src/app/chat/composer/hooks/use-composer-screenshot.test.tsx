@@ -474,7 +474,7 @@ describe('screenshot window text', () => {
     expect(captureText).toHaveBeenCalledExactlyOnceWith('gesture')
     expect(onAttach.mock.invocationCallOrder[0]).toBeLessThan(onAttachText.mock.invocationCallOrder[0]!)
     const [text, options] = onAttachText.mock.calls[0]!
-    expect(parseAppshotText(text)).toEqual({ context: notepad, text: 'meeting notes', truncated: false })
+    expect(parseAppshotText(text)).toEqual({ context: { app: 'Notepad', title: 'notes.txt - Notepad' }, text: 'meeting notes', truncated: false })
     expect(options).toMatchObject({ name: 'Notepad', label: copy.textAttachmentLabel.replace('{app}', 'Notepad') })
     expect(options?.isCurrent?.()).toBe(true)
     expect($notifications.get()).toEqual([])
@@ -491,7 +491,7 @@ describe('screenshot window text', () => {
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
     const [text, options] = onAttachText.mock.calls[0]!
     expect(text).toContain('\nNote: 2 credential-like values were redacted.\n')
-    expect(parseAppshotText(text)).toEqual(read)
+    expect(parseAppshotText(text)).toEqual({ ...read, context: { app: 'Notepad', title: 'notes.txt - Notepad' } })
     expect(options?.appshot).toMatchObject({ read })
   })
 
@@ -505,7 +505,7 @@ describe('screenshot window text', () => {
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
     const [text] = onAttachText.mock.calls[0]!
-    expect(parseAppshotText(text)).toEqual({ context: helium, text: '', truncated: false })
+    expect(parseAppshotText(text)).toEqual({ context: { app: 'Helium', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' }, text: '', truncated: false })
     expect(text).toContain('URL: youtube.com/watch?v=abc')
     expect($notifications.get()).toEqual([])
   })

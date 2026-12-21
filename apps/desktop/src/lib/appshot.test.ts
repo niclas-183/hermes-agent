@@ -108,6 +108,7 @@ describe('appshot labels', () => {
 describe('appshot parts', () => {
   it('lists what a read still includes and rewrites it without the removed parts', () => {
     expect(appshotIncludedParts(helium, ['url'])).toEqual({
+      app: 'Helium',
       text: 'Video page text',
       title: 'YouTube - Helium',
       url: undefined
@@ -115,13 +116,45 @@ describe('appshot parts', () => {
 
     const withoutText = formatAppshotWithout(helium, ['text'])
     expect(withoutText).not.toContain('Note:')
-    expect(parseAppshotText(withoutText)).toEqual({ ...helium, text: '', truncated: false })
+    expect(parseAppshotText(withoutText)).toEqual({
+      context: { app: 'Helium', title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
+      text: '',
+      truncated: false
+    })
 
     expect(parseAppshotText(formatAppshotWithout(helium, ['url', 'title']))).toEqual({
-      context: { app: 'Helium', process: 'helium.exe', title: '' },
+      context: { app: 'Helium', title: '' },
       text: 'Video page text',
       truncated: true
     })
+  })
+
+  it('drops only the App line when the app is removed', () => {
+    const withoutApp = formatAppshotWithout(helium, ['app'])
+
+    expect(withoutApp.split('\n').slice(0, 3)).toEqual(['[Appshot]', 'Window: YouTube - Helium', 'URL: www.youtube.com/watch?v=abc'])
+    expect(withoutApp).not.toMatch(/Helium \(|helium\.exe|^App:/m)
+    expect(parseAppshotText(withoutApp)).toStrictEqual({
+      context: { title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
+      text: 'Video page text',
+      truncated: true
+    })
+    expect(appshotIncludedParts(helium, ['app'])).toEqual({ ...appshotIncludedParts(helium), app: undefined })
+  })
+
+  it('counts a redaction in the app name only while the app is included', () => {
+    const read: AppshotText = {
+      context: { app: 'Helium «redacted:github-token»', process: 'helium.exe', title: 'Inbox', url: 'example.com/?code=«redacted:query:code»' },
+      text: 'Video page text',
+      truncated: false,
+      redactions: 2
+    }
+
+    expect(appshotRedactions(read, ['text'])).toBe(2)
+    expect(appshotRedactions(read, ['app'])).toBe(1)
+    expect(appshotRedactions(read, ['app', 'url'])).toBe(0)
+    expect(parseAppshotText(formatAppshotWithout(read, ['app']))?.redactions).toBe(1)
+    expect(formatAppshotWithout(read, ['app', 'url'])).not.toContain('redacted')
   })
 
   it('counts only the redactions in the parts still included, in the detail and in the file', () => {
