@@ -648,6 +648,41 @@ describe('screenshot window text', () => {
     expect($notifications.get()).toEqual([])
   })
 
+  it("tells the model a password manager's app name and nothing else, with no notice about missing text", async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app: 'KeePassXC' })
+    const context = { app: 'KeePassXC', process: 'keepassxc.exe', title: '' }
+    captureText.mockResolvedValue({ ok: true, context, text: '', truncated: false, redactions: 0, infoOnly: true })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(onAttachText.mock.calls[0]![0]).toBe('[Appshot]\nApp: KeePassXC\n---\n')
+    await act(async () => undefined)
+    expect($notifications.get()).toEqual([])
+  })
+
+  it.each([
+    ['a messaging chat takes no file', async (options?: { onMessagingChat?: () => void }) => (options?.onMessagingChat?.(), true)],
+    ['its file could not be saved', async () => false]
+  ])("never talks about window text when a password manager's app name is not attached because %s", async (_case, attach) => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app: 'KeePassXC' })
+    const context = { app: 'KeePassXC', process: 'keepassxc.exe', title: '' }
+    captureText.mockResolvedValueOnce({ ok: true, context, text: '', truncated: false, redactions: 0, infoOnly: true })
+    onAttachText.mockImplementation((_text, options) => attach(options))
+    mount('main', 'primary')
+    fire('minimal')
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+    expect($notifications.get()).toEqual([])
+
+    // A read that did look at the window still says so.
+    captureText.mockResolvedValueOnce({ ok: true, context: notepad, text: '', truncated: false, redactions: 0, infoOnly: true })
+    fire('info')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+  })
+
   it('puts an app name into the label and notices literally, even one with $ patterns', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })

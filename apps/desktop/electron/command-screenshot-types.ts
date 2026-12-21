@@ -7,7 +7,11 @@ export interface AppshotOptions {
   after: 'forward' | 'background'
   sensitive: string[]
   allowed: string[]
+  /** Password managers that no longer ask, by exe. Apart from `allowed`: they never give more than the `minimal` scope. */
+  allowedPasswordManagers: string[]
 }
+/** What an approved capture may carry: what the `level` says, or at most the picture and the app name. */
+export type AppshotScope = 'level' | 'minimal'
 export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
   { add: string } | { remove: string } | { allow: string } | { ask: string }
 /** What main asks before anything is captured, picture included; `app` is what the card names, if anything. */
@@ -16,8 +20,14 @@ export type AppshotPrompt =
   | { kind: 'sensitive'; app: string; level: AppshotOptions['level'] }
   /** A known browser whose address could not be read. `app`: its display name. There is nothing to always allow. */
   | { kind: 'unknown-site'; app: string; level: AppshotOptions['level'] }
-  /** A password manager, by its process or a name rule. No app name: for its web vault it would name the browser. */
-  | { kind: 'password'; level: AppshotOptions['level'] }
+  /**
+   * A password manager. `app`: its exe, which Always allow stores; absent when only a name rule matched, because
+   * the exe may then be a browser's, so there is no app to remember.
+   */
+  | { kind: 'password'; app?: string; level: AppshotOptions['level'] }
+/** Whether the question offers Always allow: only when there is an entry to remember. Main enforces what the card shows. */
+export const offersAlways = (prompt: AppshotPrompt): boolean =>
+  prompt.kind === 'sensitive' || (prompt.kind === 'password' && prompt.app !== undefined)
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
 /** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
 export type AppshotPresentation = 'front' | 'background' | false
@@ -89,10 +99,13 @@ export type ScreenshotResult =
       png: Uint8Array
       /**
        * Windows only: the window's app, for the chip's label alone (never model-facing). Redacted as the text
-       * path redacts it; absent when unidentified or when it names a password manager or sign-in window.
+       * path redacts it; absent when unidentified, or when it is a denied name nobody was asked about.
        */
       app?: string
-      /** Windows only: main started reading this window's text, which `captureText` hands over once done. */
+      /**
+       * Windows only: main started reading this window's text, which `captureText` hands over once done. Absent
+       * for a `minimal` capture: `captureText` still names its app, but nothing is being read.
+       */
       text?: true
     }
   | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }

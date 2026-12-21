@@ -168,18 +168,43 @@ describe('AppshotConsent', () => {
     expect(decide).toHaveBeenCalledExactlyOnceWith('once')
   })
 
-  it.each(LEVELS)('says a password manager gives only its picture, naming no app and no scope (%s)', level => {
+  it.each(LEVELS)('says what a password manager gives at %s, and offers only this once when no exe identifies it', level => {
     const decide = renderPrompt(level, undefined, undefined, { kind: 'password', level })
     const prompt = screen.getByRole('alertdialog', { name: c.passwordTitle })
 
     // Every word of the card: whatever is not here (an app name, a level's scope) is not shown.
-    expect(prompt.textContent).toBe([c.passwordTitle, c.passwordReason, c.passwordAsk, c.cancel, c.once].join(''))
+    expect(prompt.textContent).toBe([c.passwordTitle, c.passwordReason[level], c.passwordAsk, c.cancel, c.once].join(''))
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.once])
     expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
 
     act(() => void vi.advanceTimersByTime(500))
     fireEvent.click(screen.getByRole('button', { name: c.once }))
     expect(decide).toHaveBeenCalledExactlyOnceWith('once')
+  })
+
+  it('promises the app name only at the levels that attach it', () => {
+    expect(c.passwordReason.image).not.toContain('app name')
+    expect(c.passwordReason.info).toContain('app name')
+    expect(c.passwordReason.full).toBe(c.passwordReason.info)
+  })
+
+  it('offers to always allow a password manager its exe identifies, with Cancel focused and both Allows arming', () => {
+    const decide = renderPrompt('full', undefined, undefined, { kind: 'password', app: 'keepassxc.exe', level: 'full' })
+    const prompt = screen.getByRole('alertdialog', { name: c.passwordTitle })
+    const always = screen.getByRole('button', { name: c.alwaysFor('KeePassXC') })
+
+    expect(prompt.textContent).toContain(c.passwordReason.full)
+    expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.allow, c.once])
+    expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
+
+    act(() => void vi.advanceTimersByTime(499))
+    fireEvent.click(always)
+    fireEvent.click(screen.getByRole('button', { name: c.once }))
+    expect(decide).not.toHaveBeenCalled()
+
+    act(() => void vi.advanceTimersByTime(1))
+    fireEvent.click(always)
+    expect(decide).toHaveBeenCalledExactlyOnceWith('always')
   })
 
   it('names a sensitive site by the site, the entry Always allow stores', () => {

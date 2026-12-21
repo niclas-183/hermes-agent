@@ -238,6 +238,8 @@ export type WindowTextResult =
       partial: boolean
       source: 'text-pattern' | 'tree' | 'mixed' | 'none'
     }
+  /** Built by main (`minimalRead`), never by the helper: the app's name is all it knows. */
+  | { status: 'minimal'; context: ScreenshotWindowContext }
   | { status: 'denied'; by: WindowDenial; process: string; app: string }
   | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext }
 
@@ -282,6 +284,15 @@ const clamp = (value: string, max: number) =>
 // The helper reports a lowercase file name; an app name falls back to its stem.
 const appFor = (process: string, app: unknown) =>
   (shortString(app) && oneLine(app)) || process.replace(/\.exe$/i, '')
+
+/**
+ * What a capture approved for the `minimal` scope says beside its picture: the app's name, from the chord's
+ * own line. The text helper never runs for it, so there is no title, address, link or text to leak.
+ */
+export const minimalRead = ({ app, process = '' }: ScreenshotWindow): WindowTextResult => ({
+  status: 'minimal',
+  context: { app: appFor(process, app), process, title: '' }
+})
 
 // A typed search (whitespace) or an over-long value is no URL, nor is one with a control or bidi character.
 const urlFor = (url: unknown) =>
@@ -603,8 +614,8 @@ function redactedRead(context: ScreenshotWindowContext, text: string, truncated:
 /** What the renderer may learn: the window's context and text, or why there is none. Never the process path. */
 export function toScreenshotTextResult(result: WindowTextResult, level?: AppshotOptions['level']): ScreenshotTextResult {
   if (level === 'image') {return { ok: false, reason: 'disabled' }}
-  if (result.status !== 'denied' && result.context && level === 'info') {
-    return { ...redactedRead(result.context, '', false), infoOnly: true }
+  if (result.status === 'minimal' || (result.status !== 'denied' && result.context && level === 'info')) {
+    return { ...redactedRead(result.context!, '', false), infoOnly: true }
   }
   switch (result.status) {
     case 'ok':
@@ -625,6 +636,8 @@ export function toScreenshotTextResult(result: WindowTextResult, level?: Appshot
 /** A desktop.log line for every read without text; the text, title and URL are never logged. */
 export function windowTextSkipLog(result: WindowTextResult): string | null {
   switch (result.status) {
+    case 'minimal':
+      return null
     case 'ok':
       return result.text ? null : `[screenshot] window text empty${result.partial ? ' (partial)' : ''}`
     case 'denied':

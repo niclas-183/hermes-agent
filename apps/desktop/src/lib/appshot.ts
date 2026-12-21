@@ -102,6 +102,9 @@ export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
 /** Whether a read still says more than the app: its name alone is no reason to send the file. */
 export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url || parts.links)
 
+/** Whether the model reads anything beside the picture, be it only the app's name (all a password manager gives). */
+export const carriesAppshotRead = (parts: AppshotIncludedParts) => Boolean(parts.app) || hasAppshotParts(parts)
+
 /**
  * How many redacted values the parts a read still includes hold. Main counted them over the
  * whole read; once a part is removed, its sentinels no longer count (never more than main's).

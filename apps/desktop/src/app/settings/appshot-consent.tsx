@@ -7,7 +7,12 @@ import { appshotAppName } from '@/lib/appshot-apps'
 import { ShieldLock } from '@/lib/icons'
 import { ThemeProvider } from '@/themes/context'
 
-import type { AppshotDecision, AppshotPrompt, AppshotPromptSize } from '../../../electron/command-screenshot-types'
+import {
+  type AppshotDecision,
+  type AppshotPrompt,
+  type AppshotPromptSize,
+  offersAlways
+} from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
 
@@ -23,21 +28,18 @@ interface Question {
   title: string
   /** One paragraph each: why Hermes asks when the title does not say it all, what an appshot takes, the ask. */
   body: readonly string[]
-  /** Main cancels an Always allow for a question that does not offer it (electron/appshot-consent.ts). */
-  always: boolean
 }
 
 type Ask = (c: ReturnType<typeof appshotCopy>, app: string, level: AppshotPrompt['level']) => Question
 
 const QUESTIONS: Record<AppshotPrompt['kind'], Ask> = {
-  sensitive: (c, app, level) => ({ title: c.consentTitle(app), body: [c.consentScope[level], c.consentAsk], always: true }),
+  sensitive: (c, app, level) => ({ title: c.consentTitle(app), body: [c.consentScope[level], c.consentAsk] }),
   'unknown-site': (c, app, level) => ({
     title: c.unknownSiteTitle,
-    body: [c.unknownSiteReason(app), c.consentScope[level], c.consentAsk],
-    always: false
+    body: [c.unknownSiteReason(app), c.consentScope[level], c.consentAsk]
   }),
-  // No scope line: at every level only the picture is attached, which the reason says.
-  password: c => ({ title: c.passwordTitle, body: [c.passwordReason, c.passwordAsk], always: false })
+  // No scope line: the reason says what is attached, which is never the level's whole scope.
+  password: (c, _app, level) => ({ title: c.passwordTitle, body: [c.passwordReason[level], c.passwordAsk] })
 }
 
 interface ConsentProps {
@@ -67,8 +69,8 @@ function measure(frame: HTMLElement, card: HTMLElement): AppshotPromptSize {
 export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const app = 'app' in prompt ? appshotAppName(prompt.app) : ''
-  const { title, body, always } = QUESTIONS[prompt.kind](c, app, prompt.level)
+  const app = prompt.app === undefined ? '' : appshotAppName(prompt.app)
+  const { title, body } = QUESTIONS[prompt.kind](c, app, prompt.level)
   const frame = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLElement>(null)
   const [armed, setArmed] = useState(false)
@@ -115,9 +117,9 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
           <Button autoFocus onClick={() => decide('cancel')} size="sm" variant="ghost">
             {c.cancel}
           </Button>
-          {/* The title names the app; a long site or exe name in the label would push Allow once
-              onto its own row. The accessible name still says which app is always allowed. */}
-          {always && (
+          {/* Only where main takes it (electron/appshot-consent.ts). A long site or exe name in the label
+              would push Allow once onto its own row; the accessible name says which app is always allowed. */}
+          {offersAlways(prompt) && (
             <Button
               aria-disabled={!armed || undefined}
               aria-label={c.alwaysFor(app)}

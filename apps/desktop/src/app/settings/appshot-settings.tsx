@@ -10,7 +10,13 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n } from '@/i18n'
-import { appshotAppName, appshotSiteProduct, isAppshotSite, parseAppshotEntry } from '@/lib/appshot-apps'
+import {
+  appshotAppName,
+  appshotSiteProduct,
+  isAppshotPasswordManager,
+  isAppshotSite,
+  parseAppshotEntry
+} from '@/lib/appshot-apps'
 import {
   AppWindow,
   EyeOff,
@@ -491,6 +497,32 @@ function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { ex
   )
 }
 
+/** A password manager the person always allowed. It is listed only while it is, so switching it off removes the row. */
+function PasswordManagerRow({ exe, disabled, change }: Pick<OptionsProps, 'disabled' | 'change'> & { exe: string }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+  const name = appshotAppName(exe)
+
+  return (
+    <ListRow
+      action={
+        <label className={`flex items-center gap-2 ${CAPTION}`}>
+          {c.allow}
+          <Switch
+            aria-label={c.alwaysFor(name)}
+            checked
+            disabled={disabled}
+            onCheckedChange={() => void change({ ask: exe })}
+            size="xs"
+          />
+        </label>
+      }
+      description={c.passwordManagerRow}
+      title={<bdi className="wrap-anywhere">{name}</bdi>}
+    />
+  )
+}
+
 /** "+ Add an app or website" opens an inline field; main's own entry rule is checked here so a typo is explained. */
 function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
   const { locale } = useI18n()
@@ -522,6 +554,8 @@ function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
 
     if (!entry) {
       setError(c.invalid)
+    } else if (isAppshotPasswordManager(entry)) {
+      setError(c.addPasswordManager)
     } else if (options.sensitive.includes(entry)) {
       setError(c.duplicate(appshotAppName(entry)))
     } else if (await change({ add: entry })) {
@@ -578,7 +612,7 @@ function AddSensitiveApp({ options, disabled, change }: OptionsProps) {
   )
 }
 
-/** The Windows-only groups: what is read, where it goes, who asks first, who is never read. */
+/** The Windows-only groups: what is read, where it goes, who asks first, whose text is never attached. */
 export function AppshotSettings(props: OptionsProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
@@ -605,6 +639,9 @@ export function AppshotSettings(props: OptionsProps) {
         {options.sensitive.length === 0 && <SettingsEmptyRow title={c.empty} />}
         {options.sensitive.map(exe => (
           <SensitiveAppRow {...props} exe={exe} key={exe} />
+        ))}
+        {options.allowedPasswordManagers.map(exe => (
+          <PasswordManagerRow change={change} disabled={disabled} exe={exe} key={exe} />
         ))}
         <AddSensitiveApp {...props} />
       </AppshotGroup>

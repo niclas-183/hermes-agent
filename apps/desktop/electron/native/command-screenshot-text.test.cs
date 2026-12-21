@@ -75,6 +75,12 @@ internal static class CommandScreenshotTextTest
         WindowOwner named = new WindowOwner(11, "pm.exe", "Proton Pass", false, "");
         Expect("app name", Verdict(named, "Main", NoProcesses, names),
             "{\"status\":\"denied\",\"by\":\"name\",\"process\":\"pm.exe\",\"app\":\"Proton Pass\"}");
+        // A password manager by its process, whatever its title says: the check takes no level, it runs before
+        // any is looked at (CommandScreenshotText.Run), so an always allowed one is denied here all the same.
+        HashSet<string> vaults = WindowDenial.Processes("1password.exe,keepassxc.exe");
+        foreach (string vault in vaults)
+            Expect("password manager " + vault, Verdict(new WindowOwner(12, vault, "Vault", false, ""), "Main", vaults, names),
+                "{\"status\":\"denied\",\"by\":\"process\",\"process\":\"" + vault + "\",\"app\":\"Vault\"}");
         Expect("no names given", Verdict(named, "Main", NoProcesses, DeniedNames.Keys("")), "allowed");
     }
 

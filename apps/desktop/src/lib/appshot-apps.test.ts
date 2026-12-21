@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { appshotAppName, appshotSiteProduct, isAppshotSite, parseAppshotEntry } from './appshot-apps'
+import { PASSWORD_MANAGER_PROCESSES } from '../../electron/command-screenshot-text'
+
+import { appshotAppName, appshotSiteProduct, isAppshotPasswordManager, isAppshotSite, parseAppshotEntry } from './appshot-apps'
 
 describe('appshotAppName', () => {
   it.each([
@@ -9,6 +11,7 @@ describe('appshotAppName', () => {
     ['teams.exe', 'Microsoft Teams (classic)'],
     ['olk.exe', 'Outlook (new)'],
     ['windowscommunicationsapps.exe', 'Windows Mail'],
+    ['keepassxc.exe', 'KeePassXC'],
     ['notepad.exe', 'notepad'],
     ['My Tool.EXE', 'My Tool'],
     ['web.whatsapp.com', 'web.whatsapp.com'],
@@ -16,6 +19,17 @@ describe('appshotAppName', () => {
     ['discord.com/channels', 'discord.com/channels']
   ])('names %s as %s', (entry, name) => {
     expect(appshotAppName(entry)).toBe(name)
+  })
+
+  it('knows the product behind every password manager main can always allow', () => {
+    for (const exe of PASSWORD_MANAGER_PROCESSES) {
+      expect(appshotAppName(exe), exe).not.toBe(exe.replace('.exe', ''))
+      expect(isAppshotPasswordManager(exe), exe).toBe(true)
+    }
+
+    for (const other of ['signal.exe', 'mytool.exe', 'vault.bitwarden.com']) {
+      expect(isAppshotPasswordManager(other)).toBe(false)
+    }
   })
 
   it('tells a site from an app and names the product of a default site only', () => {

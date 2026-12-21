@@ -464,50 +464,131 @@ describe('Windows screenshot gesture', () => {
   )
 
   // The vault's tab title only the helper sees; its host only the probe; the native app main knows by its process.
-  it.each(
-    (['info', 'full'] as const).flatMap(level => [
-      [level, 'by its title', 'chrome.exe', { app: 'Google Chrome', guard: 'password' }, null] as const,
-      [level, 'by its host', 'chrome.exe', { app: 'Google Chrome' }, 'vault.bitwarden.com/#/vault'] as const,
-      [level, 'by its process', 'keepassxc.exe', { app: 'KeePassXC' }, null] as const
-    ])
-  )('takes only the picture of a password manager, and only once allowed (%s, %s)', async (level, _by, name, window, url) => {
+  const VAULTS = [
+    ['by its title', 'chrome.exe', { app: 'Google Chrome', guard: 'password' }, null],
+    ['by its host', 'chrome.exe', { app: 'Google Chrome' }, 'vault.bitwarden.com/#/vault'],
+    ['by its app name', 'pm.exe', { app: 'Proton Pass' }, null],
+    ['by its process', 'keepassxc.exe', { app: 'KeePassXC' }, null]
+  ] as const
+
+  // What a password manager gives beside its picture: the app's name, and no title, address, link, text or notice.
+  const minimalRead = (app: string, name: string) => ({
+    ok: true,
+    context: { app, process: name, title: '' },
+    text: '',
+    truncated: false,
+    redactions: 0,
+    infoOnly: true
+  })
+
+  const savedSettings = () => JSON.parse(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8'))
+
+  it.each((['image', 'info', 'full'] as const).flatMap(level => VAULTS.map(vault => [level, ...vault] as const)))(
+    'takes the picture and the app name of a password manager, and only once allowed (%s, %s)',
+    async (level, _by, name, window, url) => {
+      installOnWindows({ enabled: true, level })
+      primeImageCapture()
+      // What the text helper would hand over if anything asked it: it must never get the chance.
+      electron.extractWindowText.mockResolvedValue({ ...notepad, context: { app: window.app, process: name, title: 'My bank - vault' } } as WindowTextResult)
+      electron.readSiteUrl.mockResolvedValue(url)
+      const { event, sender } = subscribe()
+      const choice = Promise.withResolvers<string>()
+      confirm.mockReturnValueOnce(choice.promise)
+      const settings = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
+
+      const requestId = gesture(sender, name, window)
+      const captured = invoke('capture', event, requestId)
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
+      expect(confirm.mock.calls[0]![3]).toEqual({ kind: 'password', level, ...(name === 'keepassxc.exe' ? { app: name } : {}) })
+      expect(electron.getSources).not.toHaveBeenCalled()
+
+      choice.resolve('once')
+      // The chip names the app; nothing is being read, so it does not say so.
+      expect(await captured).toEqual({ ok: true, png, app: window.app })
+      expect(await invoke('text', event, requestId)).toEqual(level === 'image' ? { ok: false, reason: 'disabled' } : minimalRead(window.app, name))
+      expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+
+      // Cancel takes nothing, and nothing was remembered: the next one asked again.
+      electron.getSources.mockClear()
+      const cancelled = gesture(sender, name, window)
+      expect(await invoke('capture', event, cancelled)).toEqual({ ok: false, reason: 'cancelled' })
+      expect(await invoke('text', event, cancelled)).toEqual({ ok: false, reason: 'disabled' })
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(electron.getSources).not.toHaveBeenCalled()
+      expect(electron.extractWindowText).not.toHaveBeenCalled()
+      expect(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')).toBe(settings)
+    }
+  )
+
+  it.each(['image', 'info', 'full'] as const)('always allows a password manager by its exe, and still takes no text (%s)', async level => {
     installOnWindows({ enabled: true, level })
     primeImageCapture()
-    electron.readSiteUrl.mockResolvedValue(url)
+    electron.extractWindowText.mockResolvedValue(notepad)
     const { event, sender } = subscribe()
-    const choice = Promise.withResolvers<string>()
-    confirm.mockReturnValueOnce(choice.promise)
-    const settings = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
+    const take = async () => {
+      const requestId = gesture(sender, 'keepassxc.exe', { app: 'KeePassXC', guard: 'password' })
+      return [await invoke('capture', event, requestId), await invoke('text', event, requestId)]
+    }
+    const expected = [
+      { ok: true, png, app: 'KeePassXC' },
+      level === 'image' ? { ok: false, reason: 'disabled' } : minimalRead('KeePassXC', 'keepassxc.exe')
+    ]
 
-    const requestId = gesture(sender, name, window)
-    const captured = invoke('capture', event, requestId)
-    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
-    expect(confirm.mock.calls[0]![3]).toEqual({ kind: 'password', level })
-    expect(electron.getSources).not.toHaveBeenCalled()
+    confirm.mockResolvedValueOnce('always')
+    expect(await take()).toEqual(expected)
+    // Remembered apart from the sensitive list, on disk and in what Settings shows.
+    expect(savedSettings()).toMatchObject({ allowedPasswordManagers: ['keepassxc.exe'], allowed: [] })
+    expect(savedSettings().sensitive).not.toContain('keepassxc.exe')
+    expect(await invoke('settings:get', event)).toMatchObject({ appshots: { allowedPasswordManagers: ['keepassxc.exe'] } })
+
+    verify.mockClear()
+    expect(await take()).toEqual(expected)
+    expect(confirm).toHaveBeenCalledOnce()
+    // No question, but still the same window in front.
+    expect(verify).toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
 
-    choice.resolve('once')
-    // No text is read at all, so the page says nothing about text: neither that it is coming nor why it is not.
-    const result = await captured
-    expect(result).toMatchObject({ ok: true, png })
-    expect(result).not.toHaveProperty('text')
-    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
-    expect(electron.extractWindowText).not.toHaveBeenCalled()
-
-    // Cancel takes nothing, and nothing was remembered: the next one asked again.
-    electron.getSources.mockClear()
-    expect(await invoke('capture', event, gesture(sender, name, window))).toEqual({ ok: false, reason: 'cancelled' })
+    // Revoked in Settings, it asks again.
+    await invoke('settings:options', event, { ask: 'keepassxc.exe' })
+    expect(await take()).toEqual([{ ok: false, reason: 'cancelled' }, { ok: false, reason: 'disabled' }])
     expect(confirm).toHaveBeenCalledTimes(2)
-    expect(electron.getSources).not.toHaveBeenCalled()
-    expect(electron.extractWindowText).not.toHaveBeenCalled()
-    expect(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')).toBe(settings)
+  })
+
+  it('remembers no "always" for a password manager only its name gives away', async () => {
+    installOnWindows({ enabled: true, level: 'full' })
+    primeImageCapture()
+    const { event, sender } = subscribe()
+    const settings = savedSettings()
+    confirm.mockResolvedValueOnce('always')
+
+    expect(await invoke('capture', event, gesture(sender, 'chrome.exe', { app: 'Google Chrome', guard: 'password' }))).toMatchObject({ ok: true })
+    expect(savedSettings()).toEqual(settings)
+    expect(await invoke('capture', event, gesture(sender, 'chrome.exe', { app: 'Google Chrome', guard: 'password' }))).toEqual({ ok: false, reason: 'cancelled' })
+  })
+
+  it('redacts the app name of a password manager, and falls back to its file name', async () => {
+    installOnWindows({ enabled: true, level: 'info', allowedPasswordManagers: ['keepassxc.exe'] })
+    primeImageCapture()
+    const { event, sender } = subscribe()
+
+    for (const [window, app, redactions] of [
+      [{ app: 'KeePassXC ghp_0123456789abcdefghijklmnopqrstuvwxyzAB' }, 'KeePassXC «redacted:github-token»', 1],
+      [{}, 'keepassxc', 0]
+    ] as const) {
+      const requestId = gesture(sender, 'keepassxc.exe', window)
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app })
+      expect(await invoke('text', event, requestId)).toEqual({ ...minimalRead(app, 'keepassxc.exe'), redactions })
+    }
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it.each([
     ['by its process', 'credentialuibroker.exe', {}],
-    ["by the helper's guard", 'explorer.exe', { guard: 'system' }]
+    ["by the helper's guard", 'explorer.exe', { guard: 'system' }],
+    // An allowance for a password manager never reaches a window that is a system one too.
+    ["by the helper's guard, over an always allowed password manager", 'keepassxc.exe', { app: 'KeePassXC', guard: 'system' }]
   ] as const)('never captures a Windows sign-in or security window (%s), and says so', async (_by, name, window) => {
-    installOnWindows({ enabled: true, level: 'full' })
+    installOnWindows({ enabled: true, level: 'full', allowedPasswordManagers: ['keepassxc.exe'] })
     primeImageCapture()
     const { event, sender } = subscribe()
 
@@ -590,7 +671,7 @@ describe('Windows screenshot window text', () => {
     })
   })
 
-  it('names the app on the image result for the chip alone, redacted, and never a sign-in window', async () => {
+  it('names the app on the image result for the chip alone, redacted, and a password manager once allowed', async () => {
     primeImageCapture()
     electron.extractWindowText.mockReturnValue(new Promise(() => undefined))
     installOnWindows()
@@ -601,16 +682,20 @@ describe('Windows screenshot window text', () => {
     }
 
     expect(await take('Notepad')).toEqual({ ok: true, png, app: 'Notepad' })
-    // The text path's rules for an app name: a credential is redacted, a password manager or sign-in name withheld.
+    // The text path's rule for an app name: a credential is redacted.
     expect(await take('Notes ghp_0123456789abcdefghijklmnopqrstuvwxyzAB')).toEqual({
       ok: true,
       png,
       app: 'Notes «redacted:github-token»'
     })
-    for (const denied of ['1Password', 'Bitwarden']) {
+    for (const consented of ['1Password', 'Bitwarden']) {
       confirm.mockResolvedValueOnce('once')
-      expect(await take(denied)).toEqual({ ok: true, png })
+      expect(await take(consented)).toEqual({ ok: true, png, app: consented })
     }
+    // Any other denied name stays withheld, as on the text path: nobody was asked about this window.
+    electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1, ...identity, process: 'chrome.exe', app: 'Windows Security' })
+    electron.readSiteUrl.mockResolvedValue('example.com')
+    expect(await invoke('capture', event, sender.send.mock.calls.at(-1)![1])).toEqual({ ok: true, png })
     // Without a name from the helper (macOS, an unidentified owner), none.
     expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png })
   })
@@ -1481,21 +1566,24 @@ describe('Windows early grab', () => {
   it.each([
     ['the guard on the same line', { name: 'chrome.exe', guard: 'password' }, 'cancelled'],
     ['the process, on a line from a helper that knows no guard', { name: 'keepass.exe' }, 'cancelled'],
+    // Always allowed: no question, but main's own checked path, never the early grab or its text read.
+    ['an always allowed password manager', { name: 'keepassxc.exe', guard: 'password' }, 'allowed'],
     ['a system guard', { guard: 'system' }, 'blocked']
   ] as const)('never uses an early grab a gate allowed against %s: its file only goes', async (_case, line, reason) => {
     primeImageCapture()
-    installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full', allowedPasswordManagers: ['keepassxc.exe'] })
     ready()
     const { event, sender } = subscribe()
     const requestId = chord(sender, { seq: 6, ...line })
     electron.onGrab!({ type: 'grab', seq: 6, file: writeGrab() })
 
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason })
+    expect(await invoke('capture', event, requestId)).toMatchObject(reason === 'allowed' ? { ok: true, png } : { ok: false, reason })
     await vi.waitFor(() => expect(grabFiles()).toEqual([]))
     expect(decodeImage).not.toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
-    expect(electron.getSources).not.toHaveBeenCalled()
-    expect(confirm).toHaveBeenCalledTimes(reason === 'blocked' ? 0 : 1)
+    expect(verify.mock.calls.length > 0).toBe(reason === 'allowed')
+    expect(electron.getSources).toHaveBeenCalledTimes(reason === 'allowed' ? 1 : 0)
+    expect(confirm).toHaveBeenCalledTimes(reason === 'cancelled' ? 1 : 0)
     expect(otherLines()).toEqual(['[screenshot] appshot grab: guarded'])
   })
 

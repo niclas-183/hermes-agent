@@ -1,7 +1,21 @@
 // Main keys the sensitive list by lower-case process name or site entry (electron/appshot-policy.ts);
-// people know the product. Only the shipped defaults have a name here; any other app shows its file
-// name, and a site shows itself.
+// people know the product. Only the shipped defaults and the password managers main knows have a name
+// here; any other app shows its file name, and a site shows itself.
+const PASSWORD_MANAGERS: Readonly<Record<string, string>> = {
+  '1password.exe': '1Password',
+  'bitwarden.exe': 'Bitwarden',
+  'keepass.exe': 'KeePass',
+  'keepassxc.exe': 'KeePassXC',
+  'dashlane.exe': 'Dashlane',
+  'enpass.exe': 'Enpass',
+  'keeperpasswordmanager.exe': 'Keeper Password Manager',
+  'lastpass.exe': 'LastPass',
+  'nordpass.exe': 'NordPass',
+  'stpass.exe': 'Sticky Password'
+}
+
 const APP_NAMES: Readonly<Record<string, string>> = {
+  ...PASSWORD_MANAGERS,
   'signal.exe': 'Signal',
   'whatsapp.exe': 'WhatsApp',
   'whatsapp.root.exe': 'WhatsApp',
@@ -50,6 +64,9 @@ const SITE = /^(?=[^/]{1,253}(?:\/|$))(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a
 export function isAppshotSite(entry: string): boolean {
   return !EXE_NAME.test(entry)
 }
+
+/** A password manager main asks about on its own path and refuses on the sensitive list. `entry` as main stores it. */
+export const isAppshotPasswordManager = (entry: string): boolean => Object.hasOwn(PASSWORD_MANAGERS, entry)
 
 /** What people call the entry: an app's product name or file stem, or the site itself. A browser's display name stays as it is. */
 export function appshotAppName(entry: string): string {

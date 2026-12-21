@@ -8,6 +8,7 @@ import { type AppshotConfirm, createAppshotConsent } from './appshot-consent'
 import { type AppshotGrabsDeps, createAppshotGrabs, type GrabResult } from './appshot-grab'
 import { APPSHOT_OVERLAY_CAP_MS, type AppshotOverlayDeps, createAppshotOverlay } from './appshot-overlay'
 import {
+  alwaysAllow,
   approveAppshot,
   changeOptions,
   grabPolicy,
@@ -28,6 +29,7 @@ import {
 import {
   extractWindowText,
   isWindowNameDenied,
+  minimalRead,
   readSiteUrl,
   resolveCommandScreenshotTextPath,
   toScreenshotTextResult,
@@ -38,6 +40,7 @@ import {
 import type {
   AppshotOptions,
   AppshotPresentation,
+  AppshotScope,
   ScreenshotChord,
   ScreenshotStatus,
   ScreenshotTextResult,
@@ -62,9 +65,13 @@ const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-cha
 
 /**
  * The app name the chip shows from the image alone, under the text path's rules for an app name:
- * redacted, and none at all for a password manager or sign-in window (its name is withheld there too).
+ * redacted, and none at all when it is a denied name, unless the person allowed just that (`minimalApp`).
  */
-const chipAppName = (app: string | undefined) => (app && !isWindowNameDenied(app) ? redactSecrets(app).text : undefined)
+const chipAppName = ({ app, minimalApp }: Pick<ChordSeen, 'app' | 'minimalApp'>) => {
+  const name = minimalApp ?? (app && !isWindowNameDenied(app) ? app : undefined)
+
+  return name && redactSecrets(name).text
+}
 
 /** The capture overlay's Electron side; tests inject their own. */
 function electronOverlayDeps(log: (line: string) => void): AppshotOverlayDeps {
@@ -111,6 +118,8 @@ interface ChordSeen {
   recipient: BrowserWindow
   bounds: unknown
   app?: string
+  /** The app's name, once its capture was approved for the picture and that name alone. */
+  minimalApp?: string
   /** The overlay is already pre-warmed for it: at the chord (the early grab's path) or before the grab. */
   warm?: boolean
 }
@@ -227,7 +236,7 @@ export function installCommandScreenshot({
   // A request on the early grab's path, by requestId: its grab, which `prepare` takes instead of asking.
   const earlyGrabs = new Map<string, Promise<GrabResult>>()
   // Window text runs beside the image capture, keyed by its requestId; nothing on the image path awaits it.
-  const textJobs = new Map<string, { owner: number; promise: Promise<WindowTextResult> }>()
+  const textJobs = new Map<string, { owner: number; scope: AppshotScope; promise: Promise<WindowTextResult> }>()
   let textGeneration = 0
 
   try {
@@ -349,26 +358,36 @@ export function installCommandScreenshot({
     }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
-    const { decision, entry, pictureOnly } = await approveAppshot(target, options, question => ask(rendererUrl, preload,
+    const approval = await approveAppshot(target, options, question => ask(rendererUrl, preload,
       target, question, signal), checkTarget, probeSite)
+    const { entry } = approval
     timing?.mark(request, 'policy')
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
-    if (decision === 'cancelled' || decision === 'unavailable' || decision === 'blocked') {return { ok: false, reason: decision } as const}
-    if (decision === 'not-in-front') {return { ok: false, reason: decision, app: entry ?? targetName(target) } as const}
-    if (decision === 'always' && entry) {
-      const next = changeOptions(options, { allow: entry })
+    if (approval.decision === 'not-in-front') {return { ok: false, reason: approval.decision, app: entry ?? targetName(target) } as const}
+    if (!('scope' in approval)) {return { ok: false, reason: approval.decision } as const}
+    if (approval.decision === 'always' && entry) {
+      const next = alwaysAllow(options, entry)
       save({ enabled, chord, ...next })
       options = next
       changePolicy()
       publish()
     }
-    // The person agreed to a picture alone. The text helper judges the window by its title only when it runs,
-    // up to a prompt's 30 s later: by then the title may no longer name the vault.
-    if (options.level !== 'image' && !pictureOnly) {startTextJob(request, owner, target, options.level)}
+    if (approval.scope === 'minimal') {holdMinimal(request, owner, target)}
+    else if (options.level !== 'image') {startTextJob(request, owner, target, options.level)}
     return 'ready' as const
   }
 
-  const startTextJob = (requestId: string, owner: number, target: ScreenshotWindow, level: 'info' | 'full') => {
+  /**
+   * The person agreed to the picture and the app's name: main has both, so the text helper is not started.
+   * It would judge the window by its title only when it runs, up to a prompt's 30 s later: by then the
+   * title may no longer name the vault. "Screenshot only" sends no app name either, so there is no read.
+   */
+  const holdMinimal = (requestId: string, owner: number, target: ScreenshotWindow) => {
+    if (chordSeen?.id === requestId) {chordSeen.minimalApp = targetName(target)}
+    if (options.level !== 'image') {holdText(requestId, owner, 'minimal', Promise.resolve(minimalRead(target)))}
+  }
+
+  const holdText = (requestId: string, owner: number, scope: AppshotScope, promise: Promise<WindowTextResult>) => {
     // Oldest first: Map keeps insertion order.
     for (const id of textJobs.keys()) {
       if (textJobs.size < TEXT_JOBS_MAX) {
@@ -378,11 +397,15 @@ export function installCommandScreenshot({
       textJobs.delete(id)
     }
 
-    const promise = extractWindowText({ windowId: target.windowId, helperPath: textHelperPath, target, level })
-    textJobs.set(requestId, { owner, promise })
-    timing?.text(requestId, promise)
+    textJobs.set(requestId, { owner, scope, promise })
     // Text nobody fetches leaves main's memory on its own; requestIds are never reused.
     setTimeout(() => textJobs.delete(requestId), TEXT_JOB_TTL_MS).unref?.()
+  }
+
+  const startTextJob = (requestId: string, owner: number, target: ScreenshotWindow, level: 'info' | 'full') => {
+    const promise = extractWindowText({ windowId: target.windowId, helperPath: textHelperPath, target, level })
+    holdText(requestId, owner, 'level', promise)
+    timing?.text(requestId, promise)
     void promise.then(result => {
       const line = windowTextSkipLog(result)
 
@@ -704,9 +727,10 @@ export function installCommandScreenshot({
       const win = trustedWindow(event)
       if (result.ok && win) {
         const seen = chordSeen?.id === requestId ? chordSeen : undefined
-        const app = chipAppName(seen?.app)
+        const app = seen && chipAppName(seen)
         // The chip names the app and says the text is coming from its first frame, before the read is done.
-        result = { ...result, ...(app ? { app } : {}), ...(job ? { text: true as const } : {}) }
+        // A minimal read is only the app's name, so no text is coming.
+        result = { ...result, ...(app ? { app } : {}), ...(job?.scope === 'level' ? { text: true as const } : {}) }
         timing?.mark(requestId, 'image')
         startPresentation(requestId, owner, win, result.png, motion === true, seen)
       }

@@ -47,7 +47,7 @@ const en = {
     'API keys, tokens and passwords in the window text, title and links are removed on this PC before anything is sent. The picture itself is not changed.',
   askFirst: 'Sensitive apps and sites ask first',
   askFirstText:
-    'Messengers and email apps, and their websites, ask before anything is captured, even the picture. Password managers ask too, and then attach only the picture.',
+    'Messengers and email apps, and their websites, ask before anything is captured, even the picture. So do password managers, and from them never more than the picture and the app name is attached.',
   shortcut: 'Shortcut',
   capture: 'Capture',
   level: 'What an appshot includes',
@@ -73,7 +73,7 @@ const en = {
   new: 'New chat',
   timing: 'Automatic uses the last chat you used in the past 60 seconds. Otherwise it starts a new draft.',
   sensitive: 'Sensitive apps and sites',
-  ask: 'These apps and websites ask before anything is captured, even the picture. Turn on Always allow to skip the question for one of them.',
+  ask: 'These apps and websites ask before anything is captured, even the picture. Turn on Always allow to skip the question for one of them. Password managers ask too, and are listed here once you always allow them.',
   allow: 'Always allow',
   alwaysFor: (app: string) => `Always allow for ${app}`,
   removeFor: (app: string) => `Remove ${app}`,
@@ -82,13 +82,15 @@ const en = {
   addHint: 'An app’s .exe file name, as Task Manager shows it under Details, or a website address, like mail.example.com or example.com/mail.',
   invalid: 'Enter a program file name that ends in .exe, like example.exe, or a website address, like mail.example.com.',
   duplicate: (app: string) => `${app} is already on the list.`,
+  addPasswordManager: 'Password managers always ask first. Once you always allow one, it is listed here.',
   add: 'Add',
   reset: 'Reset list and permissions',
-  empty: 'No sensitive apps or websites. Only password managers still ask first.',
+  empty: 'No sensitive apps or websites on the list. Password managers still ask first, unless you always allow them.',
   website: 'Website',
-  blocked: 'Blocked apps',
+  passwordManagerRow: 'Password manager. Never more than the screenshot and the app name.',
+  blocked: 'Protected apps',
   blockedDesc:
-    'Hermes never attaches text or app info from password managers. A password manager asks before its picture is taken, and then only the picture is attached. Windows sign-in, admin (UAC) and security prompts are never captured, not even the picture. This cannot be changed.',
+    'Hermes never attaches text, titles or addresses from password managers, even after you allow them. Windows sign-in, admin (UAC) and security prompts are never captured, not even the picture. This cannot be changed.',
   learnMore: 'Learn more',
   learnMoreDesc: 'How Hermes reads a window and hides secrets',
   learnRead:
@@ -111,8 +113,14 @@ const en = {
   unknownSiteReason: (app: string) =>
     `Hermes couldn’t read the address in this ${app} window, so it can’t tell whether it shows a sensitive site like a messenger or email.`,
   passwordTitle: 'This looks like a password manager',
-  passwordReason:
-    'Its text, title and address are never attached. Only the picture would be, and any password visible in the window would be in it.',
+  passwordReason: {
+    image:
+      'Its text, title and address are never attached, only the picture. Any password visible in the window will be in the picture.',
+    info:
+      'Its text, title and address are never attached, only the picture and the app name. Any password visible in the window will be in the picture.',
+    full:
+      'Its text, title and address are never attached, only the picture and the app name. Any password visible in the window will be in the picture.'
+  },
   passwordAsk: 'Attach the picture anyway?',
   once: 'Allow once',
   cancel: 'Cancel',
@@ -174,7 +182,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'API-Schlüssel, Tokens und Passwörter im Fenstertext, im Titel und in Links werden auf diesem PC entfernt, bevor etwas gesendet wird. Das Bild selbst wird nicht verändert.',
     askFirst: 'Sensible Apps und Websites fragen zuerst',
     askFirstText:
-      'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser. Passwort-Manager fragen ebenfalls nach und hängen dann nur das Bild an.',
+      'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser. Passwort-Manager fragen ebenfalls nach, und von ihnen wird nie mehr als das Bild und der App-Name angehängt.',
     shortcut: 'Tastenkürzel',
     capture: 'Aufnahme',
     level: 'Was ein Appshot enthält',
@@ -201,7 +209,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     timing:
       'Automatisch verwendet den zuletzt in den vergangenen 60 Sekunden genutzten Chat. Sonst entsteht ein neuer Entwurf.',
     sensitive: 'Sensible Apps und Websites',
-    ask: 'Diese Apps und Websites fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Mit „Immer erlauben“ entfällt die Frage für einen Eintrag.',
+    ask: 'Diese Apps und Websites fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Mit „Immer erlauben“ entfällt die Frage für einen Eintrag. Passwort-Manager fragen ebenfalls nach und stehen hier, sobald Sie sie immer erlauben.',
     allow: 'Immer erlauben',
     alwaysFor: app => `Immer erlauben für ${app}`,
     removeFor: app => `${app} entfernen`,
@@ -210,13 +218,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Der Name der .exe-Datei der App, wie ihn der Task-Manager unter „Details“ zeigt, oder die Adresse einer Website, zum Beispiel mail.example.com oder example.com/mail.',
     invalid: 'Geben Sie einen Dateinamen ein, der auf .exe endet (zum Beispiel example.exe), oder eine Website-Adresse wie mail.example.com.',
     duplicate: app => `${app} steht schon auf der Liste.`,
+    addPasswordManager: 'Passwort-Manager fragen immer zuerst nach. Sobald Sie einen immer erlauben, steht er hier.',
     add: 'Hinzufügen',
     reset: 'Liste und Freigaben zurücksetzen',
-    empty: 'Keine sensiblen Apps oder Websites. Nur Passwort-Manager fragen weiterhin nach.',
+    empty: 'Keine sensiblen Apps oder Websites auf der Liste. Passwort-Manager fragen weiterhin nach, außer Sie erlauben sie immer.',
     website: 'Website',
-    blocked: 'Gesperrte Apps',
+    passwordManagerRow: 'Passwort-Manager. Nie mehr als der Screenshot und der App-Name.',
+    blocked: 'Geschützte Apps',
     blockedDesc:
-      'Aus Passwort-Managern hängt Hermes nie Text oder App-Infos an. Ein Passwort-Manager fragt nach, bevor sein Bild aufgenommen wird, und dann wird nur das Bild angehängt. Anmelde-, Administrator- (UAC) und Sicherheitsabfragen von Windows werden nie aufgenommen, auch nicht als Bild. Das lässt sich nicht ändern.',
+      'Aus Passwort-Managern hängt Hermes nie Text, Titel oder Adressen an, auch nicht, nachdem Sie sie erlaubt haben. Anmelde-, Administrator- (UAC) und Sicherheitsabfragen von Windows werden nie aufgenommen, auch nicht als Bild. Das lässt sich nicht ändern.',
     learnMore: 'Mehr erfahren',
     learnMoreDesc: 'Wie Hermes ein Fenster liest und Geheimnisse verbirgt',
     learnRead:
@@ -239,8 +249,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes konnte die Adresse in diesem Fenster von ${app} nicht lesen und kann daher nicht erkennen, ob es eine sensible Website zeigt, etwa einen Messenger oder ein E-Mail-Postfach.`,
     passwordTitle: 'Das sieht nach einem Passwort-Manager aus',
-    passwordReason:
-      'Text, Titel und Adresse werden nie angehängt. Angehängt würde nur das Bild, und jedes sichtbare Passwort wäre darin zu sehen.',
+    passwordReason: {
+      image:
+        'Text, Titel und Adresse werden nie angehängt, nur das Bild. Jedes im Fenster sichtbare Passwort ist auf dem Bild zu sehen.',
+      info:
+        'Text, Titel und Adresse werden nie angehängt, nur das Bild und der App-Name. Jedes im Fenster sichtbare Passwort ist auf dem Bild zu sehen.',
+      full:
+        'Text, Titel und Adresse werden nie angehängt, nur das Bild und der App-Name. Jedes im Fenster sichtbare Passwort ist auf dem Bild zu sehen.'
+    },
     passwordAsk: 'Bild trotzdem anhängen?',
     once: 'Einmal erlauben',
     cancel: 'Abbrechen',
@@ -299,7 +315,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Las claves de API, los tokens y las contraseñas del texto de la ventana, del título y de los enlaces se eliminan en tu PC antes de enviar nada. La imagen en sí no se modifica.',
     askFirst: 'Las apps y webs sensibles preguntan antes',
     askFirstText:
-      'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen. Los gestores de contraseñas también preguntan, y entonces solo se adjunta la imagen.',
+      'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen. Los gestores de contraseñas también, y de ellos nunca se adjunta más que la imagen y el nombre de la app.',
     shortcut: 'Atajo',
     capture: 'Captura',
     level: 'Qué incluye un Appshot',
@@ -325,7 +341,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Nuevo chat',
     timing: 'Automático usa el último chat utilizado en los últimos 60 segundos. Si no hay ninguno, crea un borrador.',
     sensitive: 'Apps y webs sensibles',
-    ask: 'Estas apps y webs preguntan antes de capturar nada, ni siquiera la imagen. Activa Permitir siempre para que una de ellas deje de preguntar.',
+    ask: 'Estas apps y webs preguntan antes de capturar nada, ni siquiera la imagen. Activa Permitir siempre para que una de ellas deje de preguntar. Los gestores de contraseñas también preguntan y aparecen aquí cuando los permites siempre.',
     allow: 'Permitir siempre',
     alwaysFor: app => `Permitir siempre para ${app}`,
     removeFor: app => `Quitar ${app}`,
@@ -334,13 +350,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'El nombre del archivo .exe de la app, como aparece en Detalles del Administrador de tareas, o la dirección de una web, como mail.example.com o example.com/mail.',
     invalid: 'Escribe un nombre de archivo que termine en .exe, por ejemplo example.exe, o la dirección de una web, como mail.example.com.',
     duplicate: app => `${app} ya está en la lista.`,
+    addPasswordManager: 'Los gestores de contraseñas siempre preguntan antes. Cuando permites uno siempre, aparece aquí.',
     add: 'Añadir',
     reset: 'Restablecer lista y permisos',
-    empty: 'No hay apps ni webs sensibles. Solo los gestores de contraseñas siguen preguntando antes.',
+    empty: 'No hay apps ni webs sensibles en la lista. Los gestores de contraseñas siguen preguntando antes, salvo que los permitas siempre.',
     website: 'Sitio web',
-    blocked: 'Apps bloqueadas',
+    passwordManagerRow: 'Gestor de contraseñas. Nunca más que la captura y el nombre de la app.',
+    blocked: 'Apps protegidas',
     blockedDesc:
-      'Hermes nunca adjunta texto ni datos de la app de los gestores de contraseñas. Un gestor de contraseñas pregunta antes de que se tome su imagen, y entonces solo se adjunta la imagen. Los avisos de inicio de sesión, de administrador (UAC) y de seguridad de Windows no se capturan nunca, ni siquiera como imagen. Esto no se puede cambiar.',
+      'Hermes nunca adjunta texto, títulos ni direcciones de los gestores de contraseñas, ni siquiera después de que los permitas. Los avisos de inicio de sesión, de administrador (UAC) y de seguridad de Windows no se capturan nunca, ni siquiera como imagen. Esto no se puede cambiar.',
     learnMore: 'Más información',
     learnMoreDesc: 'Cómo lee Hermes una ventana y oculta secretos',
     learnRead:
@@ -363,8 +381,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes no pudo leer la dirección en esta ventana de ${app}, así que no sabe si muestra una web sensible, como una de mensajería o de correo.`,
     passwordTitle: 'Esto parece un gestor de contraseñas',
-    passwordReason:
-      'Su texto, su título y su dirección nunca se adjuntan. Solo se adjuntaría la imagen, y en ella aparecería cualquier contraseña visible en la ventana.',
+    passwordReason: {
+      image:
+        'Su texto, su título y su dirección nunca se adjuntan, solo la imagen. Cualquier contraseña visible en la ventana aparecerá en la imagen.',
+      info:
+        'Su texto, su título y su dirección nunca se adjuntan, solo la imagen y el nombre de la app. Cualquier contraseña visible en la ventana aparecerá en la imagen.',
+      full:
+        'Su texto, su título y su dirección nunca se adjuntan, solo la imagen y el nombre de la app. Cualquier contraseña visible en la ventana aparecerá en la imagen.'
+    },
     passwordAsk: '¿Adjuntar la imagen de todos modos?',
     once: 'Permitir una vez',
     cancel: 'Cancelar',
@@ -423,7 +447,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Les clés d’API, jetons et mots de passe présents dans le texte de la fenêtre, le titre et les liens sont supprimés sur votre PC avant tout envoi. L’image elle-même n’est pas modifiée.',
     askFirst: 'Les applis et sites sensibles demandent d’abord',
     askFirstText:
-      'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image. Les gestionnaires de mots de passe demandent aussi, et seule l’image est alors jointe.',
+      'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image. Les gestionnaires de mots de passe aussi, et jamais plus que leur image et le nom de l’appli n’est joint.',
     shortcut: 'Raccourci',
     capture: 'Capture',
     level: 'Contenu d’un Appshot',
@@ -450,7 +474,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     timing:
       'Le mode automatique choisit la dernière discussion utilisée dans les 60 dernières secondes. Sinon, il crée un brouillon.',
     sensitive: 'Applis et sites sensibles',
-    ask: 'Ces applis et sites web demandent avant toute capture, même de l’image. Activez Toujours autoriser pour que l’un d’eux ne demande plus.',
+    ask: 'Ces applis et sites web demandent avant toute capture, même de l’image. Activez Toujours autoriser pour que l’un d’eux ne demande plus. Les gestionnaires de mots de passe demandent aussi et apparaissent ici une fois que vous les autorisez toujours.',
     allow: 'Toujours autoriser',
     alwaysFor: app => `Toujours autoriser pour ${app}`,
     removeFor: app => `Retirer ${app}`,
@@ -459,13 +483,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Le nom du fichier .exe de l’appli, tel qu’il apparaît dans l’onglet Détails du Gestionnaire des tâches, ou l’adresse d’un site, comme mail.example.com ou example.com/mail.',
     invalid: 'Saisissez un nom de fichier se terminant par .exe, par exemple example.exe, ou l’adresse d’un site, comme mail.example.com.',
     duplicate: app => `${app} est déjà dans la liste.`,
+    addPasswordManager: 'Les gestionnaires de mots de passe demandent toujours d’abord. Une fois que vous en autorisez un toujours, il apparaît ici.',
     add: 'Ajouter',
     reset: 'Réinitialiser la liste et les autorisations',
-    empty: 'Aucune appli ni aucun site sensible. Seuls les gestionnaires de mots de passe demandent encore avant.',
+    empty: 'Aucune appli ni aucun site sensible dans la liste. Les gestionnaires de mots de passe demandent encore avant, sauf si vous les autorisez toujours.',
     website: 'Site web',
-    blocked: 'Applis bloquées',
+    passwordManagerRow: 'Gestionnaire de mots de passe. Jamais plus que la capture et le nom de l’appli.',
+    blocked: 'Applis protégées',
     blockedDesc:
-      'Hermes ne joint jamais de texte ni d’infos d’appli provenant des gestionnaires de mots de passe. Un gestionnaire de mots de passe demande avant que son image soit prise, et seule l’image est alors jointe. Les invites de connexion, d’administrateur (UAC) et de sécurité de Windows ne sont jamais capturées, pas même en image. Ce réglage ne peut pas être modifié.',
+      'Hermes ne joint jamais le texte, le titre ni l’adresse d’un gestionnaire de mots de passe, même après votre autorisation. Les invites de connexion, d’administrateur (UAC) et de sécurité de Windows ne sont jamais capturées, pas même en image. Ce réglage ne peut pas être modifié.',
     learnMore: 'En savoir plus',
     learnMoreDesc: 'Comment Hermes lit une fenêtre et masque les secrets',
     learnRead:
@@ -488,8 +514,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes n’a pas pu lire l’adresse dans cette fenêtre ${app} et ne peut donc pas savoir si elle affiche un site sensible, comme une messagerie ou des courriels.`,
     passwordTitle: 'Cela ressemble à un gestionnaire de mots de passe',
-    passwordReason:
-      'Son texte, son titre et son adresse ne sont jamais joints. Seule l’image le serait, et tout mot de passe visible dans la fenêtre y figurerait.',
+    passwordReason: {
+      image:
+        'Son texte, son titre et son adresse ne sont jamais joints, seulement l’image. Tout mot de passe visible dans la fenêtre figurera sur l’image.',
+      info:
+        'Son texte, son titre et son adresse ne sont jamais joints, seulement l’image et le nom de l’appli. Tout mot de passe visible dans la fenêtre figurera sur l’image.',
+      full:
+        'Son texte, son titre et son adresse ne sont jamais joints, seulement l’image et le nom de l’appli. Tout mot de passe visible dans la fenêtre figurera sur l’image.'
+    },
     passwordAsk: 'Joindre l’image quand même ?',
     once: 'Autoriser une fois',
     cancel: 'Annuler',
@@ -548,7 +580,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Ключи API, токены и пароли в тексте окна, заголовке и ссылках удаляются на вашем ПК, прежде чем что-либо будет отправлено. Само изображение не изменяется.',
     askFirst: 'Конфиденциальные приложения и сайты спрашивают заранее',
     askFirstText:
-      'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением. Менеджеры паролей тоже спрашивают, и тогда прикрепляется только изображение.',
+      'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением. Менеджеры паролей тоже спрашивают, и от них никогда не прикрепляется ничего, кроме изображения и названия приложения.',
     shortcut: 'Сочетание клавиш',
     capture: 'Снимок',
     level: 'Содержимое Appshot',
@@ -574,7 +606,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Новый чат',
     timing: 'Автоматически выбирается последний чат, открытый за последние 60 секунд. Иначе создаётся новый черновик.',
     sensitive: 'Конфиденциальные приложения и сайты',
-    ask: 'Эти приложения и сайты спрашивают перед любым снимком, даже перед изображением. Включите «Разрешать всегда», чтобы приложение или сайт больше не спрашивали.',
+    ask: 'Эти приложения и сайты спрашивают перед любым снимком, даже перед изображением. Включите «Разрешать всегда», чтобы приложение или сайт больше не спрашивали. Менеджеры паролей тоже спрашивают и появляются здесь, когда вы разрешаете их всегда.',
     allow: 'Разрешать всегда',
     alwaysFor: app => `Разрешать всегда для ${app}`,
     removeFor: app => `Удалить ${app}`,
@@ -583,13 +615,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Имя файла .exe приложения, как на вкладке «Подробности» диспетчера задач, или адрес сайта, например mail.example.com или example.com/mail.',
     invalid: 'Введите имя файла, оканчивающееся на .exe, например example.exe, или адрес сайта, например mail.example.com.',
     duplicate: app => `${app} уже в списке.`,
+    addPasswordManager: 'Менеджеры паролей всегда спрашивают заранее. Когда вы разрешите один из них всегда, он появится здесь.',
     add: 'Добавить',
     reset: 'Сбросить список и разрешения',
-    empty: 'Нет конфиденциальных приложений и сайтов. Заранее спрашивают только менеджеры паролей.',
+    empty: 'В списке нет конфиденциальных приложений и сайтов. Менеджеры паролей по-прежнему спрашивают заранее, если вы не разрешили их всегда.',
     website: 'Сайт',
-    blocked: 'Заблокированные приложения',
+    passwordManagerRow: 'Менеджер паролей. Ничего, кроме снимка и названия приложения.',
+    blocked: 'Защищённые приложения',
     blockedDesc:
-      'Hermes никогда не прикрепляет текст и сведения о приложении из менеджеров паролей. Менеджер паролей спрашивает, прежде чем будет снято его изображение, и тогда прикрепляется только изображение. Запросы входа, прав администратора (UAC) и безопасности Windows никогда не снимаются, даже как изображение. Это нельзя изменить.',
+      'Hermes никогда не прикрепляет текст, заголовки и адреса из менеджеров паролей, даже после вашего разрешения. Запросы входа, прав администратора (UAC) и безопасности Windows никогда не снимаются, даже как изображение. Это нельзя изменить.',
     learnMore: 'Подробнее',
     learnMoreDesc: 'Как Hermes читает окно и скрывает секреты',
     learnRead:
@@ -612,8 +646,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes не удалось прочитать адрес в этом окне ${app}, поэтому неизвестно, открыт ли в нём конфиденциальный сайт, например мессенджер или почта.`,
     passwordTitle: 'Похоже, это менеджер паролей',
-    passwordReason:
-      'Его текст, заголовок и адрес никогда не прикрепляются. Будет прикреплено только изображение, и любой видимый в окне пароль окажется на нём.',
+    passwordReason: {
+      image:
+        'Его текст, заголовок и адрес никогда не прикрепляются, только изображение. Любой видимый в окне пароль окажется на изображении.',
+      info:
+        'Его текст, заголовок и адрес никогда не прикрепляются, только изображение и название приложения. Любой видимый в окне пароль окажется на изображении.',
+      full:
+        'Его текст, заголовок и адрес никогда не прикрепляются, только изображение и название приложения. Любой видимый в окне пароль окажется на изображении.'
+    },
     passwordAsk: 'Всё равно прикрепить изображение?',
     once: 'Разрешить один раз',
     cancel: 'Отмена',
@@ -672,7 +712,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'ウィンドウのテキスト、タイトル、リンクに含まれる API キー、トークン、パスワードは、何かを送信する前にこの PC 上で削除されます。画像自体は加工されません。',
     askFirst: '機密アプリとサイトは事前に確認します',
     askFirstText:
-      'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。パスワードマネージャーでも確認し、許可した場合も添付するのは画像だけです。',
+      'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。パスワードマネージャーでも確認し、画像とアプリ名以外が添付されることはありません。',
     shortcut: 'ショートカット',
     capture: '撮影',
     level: 'Appshot に含める内容',
@@ -697,7 +737,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新規チャット',
     timing: '自動では過去60秒間に最後に使ったチャットを選びます。なければ新しい下書きを作成します。',
     sensitive: '機密アプリとサイト',
-    ask: 'これらのアプリと Web サイトでは、画像も含めて何かを撮影する前に確認します。「常に許可」をオンにすると、その項目では確認しません。',
+    ask: 'これらのアプリと Web サイトでは、画像も含めて何かを撮影する前に確認します。「常に許可」をオンにすると、その項目では確認しません。パスワードマネージャーでも確認し、「常に許可」にしたものはここに表示されます。',
     allow: '常に許可',
     alwaysFor: app => `${app} を常に許可`,
     removeFor: app => `${app} を削除`,
@@ -706,13 +746,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'アプリの .exe ファイル名（タスク マネージャーの「詳細」タブで確認できます）、または Web サイトのアドレス（例: mail.example.com、example.com/mail）です。',
     invalid: '.exe で終わるファイル名（例: example.exe）か、Web サイトのアドレス（例: mail.example.com）を入力してください。',
     duplicate: app => `${app} はすでにリストにあります。`,
+    addPasswordManager: 'パスワードマネージャーは必ず事前に確認します。「常に許可」にすると、ここに表示されます。',
     add: '追加',
     reset: 'リストと許可をリセット',
-    empty: '機密アプリや Web サイトはありません。事前に確認するのはパスワードマネージャーだけです。',
+    empty: 'リストに機密アプリや Web サイトはありません。パスワードマネージャーは、「常に許可」にしない限り、引き続き事前に確認します。',
     website: 'Web サイト',
-    blocked: 'ブロック対象のアプリ',
+    passwordManagerRow: 'パスワードマネージャー。スクリーンショットとアプリ名以外は添付されません。',
+    blocked: '保護されたアプリ',
     blockedDesc:
-      'パスワードマネージャーのテキストやアプリ情報を添付することはありません。画像を撮影する前に確認し、許可した場合も添付するのは画像だけです。Windows のサインイン・管理者（UAC）・セキュリティの確認画面は、画像も含めて一切撮影しません。この設定は変更できません。',
+      'パスワードマネージャーのテキスト、タイトル、アドレスは、許可した後でも添付しません。Windows のサインイン・管理者（UAC）・セキュリティの確認画面は、画像も含めて一切撮影しません。この設定は変更できません。',
     learnMore: '詳細',
     learnMoreDesc: 'Hermes がウィンドウを読み取り、機密情報を隠すしくみ',
     learnRead:
@@ -735,8 +777,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `この ${app} ウィンドウのアドレスを読み取れなかったため、メッセージやメールなどの機密サイトが表示されているかどうかを判断できません。`,
     passwordTitle: 'パスワードマネージャーのようです',
-    passwordReason:
-      'テキスト、タイトル、アドレスが添付されることはありません。添付されるのは画像だけですが、ウィンドウに表示されているパスワードはすべて画像に写ります。',
+    passwordReason: {
+      image:
+        'テキスト、タイトル、アドレスが添付されることはなく、添付されるのは画像だけです。ウィンドウに表示されているパスワードはすべて画像に写ります。',
+      info:
+        'テキスト、タイトル、アドレスが添付されることはなく、添付されるのは画像とアプリ名だけです。ウィンドウに表示されているパスワードはすべて画像に写ります。',
+      full:
+        'テキスト、タイトル、アドレスが添付されることはなく、添付されるのは画像とアプリ名だけです。ウィンドウに表示されているパスワードはすべて画像に写ります。'
+    },
     passwordAsk: 'それでも画像を添付しますか？',
     once: '今回のみ許可',
     cancel: 'キャンセル',
@@ -793,7 +841,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       '在发送任何内容之前，窗口文本、标题和链接中的 API 密钥、令牌和密码会在你的电脑上被移除。图片本身不会被修改。',
     askFirst: '敏感应用和网站会先询问',
     askFirstText:
-      '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。密码管理器也会先询问，并且只附加图片。',
+      '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。密码管理器也会先询问，并且最多只附加图片和应用名称。',
     shortcut: '快捷键',
     capture: '截取',
     level: 'Appshot 包含的内容',
@@ -817,7 +865,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新建聊天',
     timing: '自动选择过去 60 秒内最近使用的聊天，否则创建新草稿。',
     sensitive: '敏感应用和网站',
-    ask: '这些应用和网站在截取任何内容之前都会先询问，包括图片。开启“始终允许”后，该项不再询问。',
+    ask: '这些应用和网站在截取任何内容之前都会先询问，包括图片。开启“始终允许”后，该项不再询问。密码管理器也会先询问，始终允许后会列在这里。',
     allow: '始终允许',
     alwaysFor: app => `始终允许 ${app}`,
     removeFor: app => `移除 ${app}`,
@@ -826,13 +874,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: '应用的 .exe 文件名（可在任务管理器的“详细信息”中找到），或网站地址，例如 mail.example.com 或 example.com/mail。',
     invalid: '请输入以 .exe 结尾的文件名（例如 example.exe），或网站地址（例如 mail.example.com）。',
     duplicate: app => `${app} 已在列表中。`,
+    addPasswordManager: '密码管理器始终会先询问。将其设为始终允许后，会列在这里。',
     add: '添加',
     reset: '重置列表和权限',
-    empty: '没有敏感应用或网站。只有密码管理器仍会先询问。',
+    empty: '列表中没有敏感应用或网站。密码管理器仍会先询问，除非你始终允许它们。',
     website: '网站',
-    blocked: '已屏蔽的应用',
+    passwordManagerRow: '密码管理器。最多只附加截图和应用名称。',
+    blocked: '受保护的应用',
     blockedDesc:
-      'Hermes 从不附加密码管理器中的文本或应用信息。截取密码管理器的图片之前会先询问，并且只附加图片。Windows 登录、管理员（UAC）和安全提示从不截取，连图片也不会。此设置无法更改。',
+      'Hermes 从不附加密码管理器中的文本、标题或地址，即使你已允许。Windows 登录、管理员（UAC）和安全提示从不截取，连图片也不会。此设置无法更改。',
     learnMore: '了解更多',
     learnMoreDesc: 'Hermes 如何读取窗口并隐藏机密',
     learnRead:
@@ -854,8 +904,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes 无法读取此 ${app} 窗口中的地址，因此无法判断其中是否显示聊天或邮件等敏感网站。`,
     passwordTitle: '这看起来像密码管理器',
-    passwordReason:
-      '其中的文本、标题和地址绝不会被附加。只会附加图片，但窗口中可见的任何密码都会出现在图片里。',
+    passwordReason: {
+      image:
+        '其中的文本、标题和地址绝不会被附加，只会附加图片。窗口中可见的任何密码都会出现在图片里。',
+      info:
+        '其中的文本、标题和地址绝不会被附加，只会附加图片和应用名称。窗口中可见的任何密码都会出现在图片里。',
+      full:
+        '其中的文本、标题和地址绝不会被附加，只会附加图片和应用名称。窗口中可见的任何密码都会出现在图片里。'
+    },
     passwordAsk: '仍要附加图片吗？',
     once: '允许一次',
     cancel: '取消',
@@ -911,7 +967,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       '在傳送任何內容之前，視窗文字、標題和連結中的 API 金鑰、權杖和密碼會在你的電腦上被移除。圖片本身不會被修改。',
     askFirst: '敏感應用程式和網站會先詢問',
     askFirstText:
-      '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。密碼管理工具也會先詢問，而且只附加圖片。',
+      '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。密碼管理工具也會先詢問，而且最多只附加圖片和應用程式名稱。',
     shortcut: '快速鍵',
     capture: '擷取',
     level: 'Appshot 包含的內容',
@@ -935,7 +991,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新增聊天',
     timing: '自動選擇過去 60 秒內最近使用的聊天，否則建立新草稿。',
     sensitive: '敏感應用程式和網站',
-    ask: '這些應用程式和網站在擷取任何內容前都會先詢問，包括圖片。開啟「一律允許」後，該項目就不再詢問。',
+    ask: '這些應用程式和網站在擷取任何內容前都會先詢問，包括圖片。開啟「一律允許」後，該項目就不再詢問。密碼管理工具也會先詢問，一律允許後會列在這裡。',
     allow: '一律允許',
     alwaysFor: app => `一律允許 ${app}`,
     removeFor: app => `移除 ${app}`,
@@ -944,13 +1000,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: '應用程式的 .exe 檔名（可在工作管理員的「詳細資料」中找到），或網站網址，例如 mail.example.com 或 example.com/mail。',
     invalid: '請輸入以 .exe 結尾的檔名（例如 example.exe），或網站網址（例如 mail.example.com）。',
     duplicate: app => `${app} 已在清單中。`,
+    addPasswordManager: '密碼管理工具一律會先詢問。將其設為一律允許後，會列在這裡。',
     add: '新增',
     reset: '重設清單和權限',
-    empty: '沒有敏感應用程式或網站。只有密碼管理工具仍會先詢問。',
+    empty: '清單中沒有敏感應用程式或網站。密碼管理工具仍會先詢問，除非你一律允許它們。',
     website: '網站',
-    blocked: '已封鎖的應用程式',
+    passwordManagerRow: '密碼管理工具。最多只附加截圖和應用程式名稱。',
+    blocked: '受保護的應用程式',
     blockedDesc:
-      'Hermes 從不附加密碼管理工具中的文字或應用程式資訊。擷取密碼管理工具的圖片前會先詢問，而且只附加圖片。Windows 登入、系統管理員（UAC）和安全性提示一律不擷取，連圖片也不會。此設定無法變更。',
+      'Hermes 從不附加密碼管理工具中的文字、標題或網址，即使你已允許。Windows 登入、系統管理員（UAC）和安全性提示一律不擷取，連圖片也不會。此設定無法變更。',
     learnMore: '深入了解',
     learnMoreDesc: 'Hermes 如何讀取視窗並隱藏機密',
     learnRead:
@@ -972,8 +1030,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `Hermes 無法讀取此 ${app} 視窗中的網址，因此無法判斷其中是否顯示通訊或電子郵件等敏感網站。`,
     passwordTitle: '這看起來像密碼管理工具',
-    passwordReason:
-      '其中的文字、標題和網址絕不會被附加。只會附加圖片，但視窗中看得到的任何密碼都會出現在圖片裡。',
+    passwordReason: {
+      image:
+        '其中的文字、標題和網址絕不會被附加，只會附加圖片。視窗中看得到的任何密碼都會出現在圖片裡。',
+      info:
+        '其中的文字、標題和網址絕不會被附加，只會附加圖片和應用程式名稱。視窗中看得到的任何密碼都會出現在圖片裡。',
+      full:
+        '其中的文字、標題和網址絕不會被附加，只會附加圖片和應用程式名稱。視窗中看得到的任何密碼都會出現在圖片裡。'
+    },
     passwordAsk: '仍要附加圖片嗎？',
     once: '允許一次',
     cancel: '取消',
@@ -1030,7 +1094,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'تُزال مفاتيح API والرموز المميزة وكلمات المرور الموجودة في نص النافذة وعنوانها وروابطها على جهازك قبل إرسال أي شيء. لا تُعدَّل الصورة نفسها.',
     askFirst: 'التطبيقات والمواقع الحساسة تسأل أولًا',
     askFirstText:
-      'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة. ويسأل مديرو كلمات المرور أيضًا، ثم تُرفق الصورة فقط.',
+      'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة. وكذلك مديرو كلمات المرور، ولا يُرفق منهم أبدًا أكثر من الصورة واسم التطبيق.',
     shortcut: 'الاختصار',
     capture: 'الالتقاط',
     level: 'محتوى Appshot',
@@ -1055,7 +1119,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'محادثة جديدة',
     timing: 'يختار الوضع التلقائي آخر محادثة استخدمتها خلال 60 ثانية، وإلا ينشئ مسودة جديدة.',
     sensitive: 'تطبيقات ومواقع حساسة',
-    ask: 'تسأل هذه التطبيقات والمواقع قبل التقاط أي شيء، حتى الصورة. فعّل «السماح دائمًا» ليتوقف أحدها عن السؤال.',
+    ask: 'تسأل هذه التطبيقات والمواقع قبل التقاط أي شيء، حتى الصورة. فعّل «السماح دائمًا» ليتوقف أحدها عن السؤال. ويسأل مديرو كلمات المرور أيضًا، ويظهرون هنا بعد أن تسمح بهم دائمًا.',
     allow: 'السماح دائمًا',
     alwaysFor: app => `السماح دائمًا لـ ${app}`,
     removeFor: app => `إزالة ${app}`,
@@ -1064,13 +1128,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'اسم ملف ‎.exe الخاص بالتطبيق كما يظهر في «التفاصيل» في إدارة المهام، أو عنوان موقع مثل mail.example.com أو example.com/mail.',
     invalid: 'أدخل اسم ملف ينتهي بـ ‎.exe، مثل example.exe، أو عنوان موقع مثل mail.example.com.',
     duplicate: app => `${app} موجود في القائمة بالفعل.`,
+    addPasswordManager: 'يسأل مديرو كلمات المرور أولًا دائمًا. وعندما تسمح بأحدهم دائمًا، يظهر هنا.',
     add: 'إضافة',
     reset: 'إعادة ضبط القائمة والأذونات',
-    empty: 'لا توجد تطبيقات أو مواقع حساسة. مديرو كلمات المرور وحدهم ما زالوا يسألون أولًا.',
+    empty: 'لا توجد تطبيقات أو مواقع حساسة في القائمة. ما زال مديرو كلمات المرور يسألون أولًا، ما لم تسمح بهم دائمًا.',
     website: 'موقع ويب',
-    blocked: 'التطبيقات المحظورة',
+    passwordManagerRow: 'مدير كلمات مرور. لا يُرفق أبدًا أكثر من لقطة الشاشة واسم التطبيق.',
+    blocked: 'التطبيقات المحمية',
     blockedDesc:
-      'لا يُرفق Hermes أبدًا النص أو معلومات التطبيق من مديري كلمات المرور. يسأل مدير كلمات المرور قبل التقاط صورته، ثم تُرفق الصورة فقط. لا تُلتقط أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان في Windows، ولا حتى كصورة. لا يمكن تغيير ذلك.',
+      'لا يُرفق Hermes أبدًا النص أو العناوين أو الروابط من مديري كلمات المرور، حتى بعد أن تسمح بهم. لا تُلتقط أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان في Windows، ولا حتى كصورة. لا يمكن تغيير ذلك.',
     learnMore: 'معرفة المزيد',
     learnMoreDesc: 'كيف يقرأ Hermes النافذة ويخفي الأسرار',
     learnRead:
@@ -1092,8 +1158,14 @@ const COPY: Record<BundledLocale, typeof en> = {
     unknownSiteReason: app =>
       `تعذّر على Hermes قراءة العنوان في نافذة ${app} هذه، لذا لا يمكنه معرفة ما إذا كانت تعرض موقعًا حساسًا، مثل موقع مراسلة أو بريد إلكتروني.`,
     passwordTitle: 'تبدو هذه النافذة كمدير كلمات مرور',
-    passwordReason:
-      'لا يُرفق أبدًا نصها أو عنوانها أو رابطها. ستُرفق الصورة فقط، وستظهر فيها أي كلمة مرور مرئية في النافذة.',
+    passwordReason: {
+      image:
+        'لا يُرفق أبدًا نصها أو عنوانها أو رابطها، بل الصورة فقط. ستظهر في الصورة أي كلمة مرور مرئية في النافذة.',
+      info:
+        'لا يُرفق أبدًا نصها أو عنوانها أو رابطها، بل الصورة واسم التطبيق فقط. ستظهر في الصورة أي كلمة مرور مرئية في النافذة.',
+      full:
+        'لا يُرفق أبدًا نصها أو عنوانها أو رابطها، بل الصورة واسم التطبيق فقط. ستظهر في الصورة أي كلمة مرور مرئية في النافذة.'
+    },
     passwordAsk: 'هل تريد إرفاق الصورة على أي حال؟',
     once: 'السماح مرة واحدة',
     cancel: 'إلغاء',

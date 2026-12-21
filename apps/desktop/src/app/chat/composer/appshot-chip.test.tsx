@@ -722,6 +722,29 @@ describe('appshot chip layouts', () => {
     expect(within(chip()).getByText('Screenshot only')).toBeDefined()
   })
 
+  it('says a read of the app name alone carries app info, never that it is the screenshot only', async () => {
+    const minimal: AppshotText = { context: { app: 'Helium', process: 'helium.exe', title: '' }, text: '', truncated: false, infoOnly: true }
+    await renderComposer(appshot(minimal))
+    expect(summaryLine(within(chip()).getByText('App info'))).toBe('App info')
+    expect(within(chip()).queryByText('Screenshot only')).toBeNull()
+    expect(extrasMark(chip())).not.toBeNull()
+    // The hint lists window text, title and links, none of which this has.
+    expect(screen.queryByRole('status')).toBeNull()
+    cleanup()
+
+    setPortalDensity('compact')
+    await renderComposer(appshot(minimal))
+    expect(within(chip()).getByText('Info')).toBeDefined()
+    cleanup()
+
+    // Without its app name it is the picture alone again, in the chip and in the file.
+    setPortalDensity('comfortable')
+    const [shot, name] = appshot(minimal)
+    await renderComposer([shot!, { ...name!, appshot: { id: ID, part: 'text', read: minimal, removed: ['app'], owned: true } }])
+    expect(within(chip()).getByText('Screenshot only')).toBeDefined()
+    expect(extrasMark(chip())).toBeNull()
+  })
+
   it('names what it includes, and says so in its tooltip instead of a title', async () => {
     await renderComposer(appshot({ ...read, links }))
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))

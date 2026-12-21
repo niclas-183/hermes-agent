@@ -221,8 +221,8 @@ describe('ScreenshotSettings', () => {
 
     try {
       const { api } = installBridge()
-      const appshots = { level: 'image', destination: 'auto', after: 'forward', sensitive: ['sample.exe'], allowed: [] } as const
-      const settings: ScreenshotStatus = { enabled: true, state: 'ready', chord: 'alt', appshots: { ...appshots, sensitive: ['sample.exe'], allowed: [] } }
+      const appshots = { level: 'image', destination: 'auto', after: 'forward', sensitive: ['sample.exe'], allowed: [], allowedPasswordManagers: [] } as const
+      const settings: ScreenshotStatus = { enabled: true, state: 'ready', chord: 'alt', appshots: { ...appshots, sensitive: ['sample.exe'], allowed: [], allowedPasswordManagers: [] } }
       api.getSettings.mockResolvedValueOnce(settings)
       render(<ScreenshotSettings />)
       const c = appshotCopy('en')
@@ -291,7 +291,8 @@ const APPSHOTS = {
   destination: 'auto',
   after: 'forward',
   sensitive: ['signal.exe', 'mytool.exe'],
-  allowed: ['mytool.exe']
+  allowed: ['mytool.exe'],
+  allowedPasswordManagers: []
 } satisfies ScreenshotStatus['appshots']
 
 const WINDOWS: ScreenshotStatus = {
@@ -556,6 +557,25 @@ describe('Appshots page', () => {
     expect(within(screen.getByRole('list', { name: c.blocked })).getByText('Bitwarden')).toBeTruthy()
   })
 
+  it('lists a password manager only while it is always allowed, and switching it off revokes that', async () => {
+    const { api } = await renderWindows({ ...WINDOWS, appshots: { ...APPSHOTS, allowedPasswordManagers: ['keepassxc.exe'] } })
+    const row = () => screen.queryByRole('switch', { name: c.alwaysFor('KeePassXC') })
+
+    expect(row()?.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText(c.passwordManagerRow)).toBeTruthy()
+    // The switch is its only control, and it stands after the sensitive entries.
+    expect(screen.queryByRole('button', { name: c.removeFor('KeePassXC') })).toBeNull()
+    expect(within(row()!.closest('section')!).getAllByRole('switch').map(item => item.getAttribute('aria-label'))).toEqual(
+      ['Signal', 'mytool', 'KeePassXC'].map(c.alwaysFor)
+    )
+
+    api.changeOptions.mockResolvedValueOnce(WINDOWS)
+    await click(row()!)
+    expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ ask: 'keepassxc.exe' })
+    expect(row()).toBeNull()
+    expect(screen.queryByText(c.passwordManagerRow)).toBeNull()
+  })
+
   it('explains a rejected app name inline and clears the field after an add main confirmed', async () => {
     const { api } = await renderWindows()
 
@@ -572,6 +592,12 @@ describe('Appshots page', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     await click(screen.getByRole('button', { name: c.add }))
     expect(screen.getByRole('alert').textContent).toBe(c.duplicate('Signal'))
+    expect(api.changeOptions).not.toHaveBeenCalled()
+
+    // Main refuses a password manager on this list: say where it is listed instead.
+    fireEvent.change(field, { target: { value: 'KeePassXC.exe' } })
+    await click(screen.getByRole('button', { name: c.add }))
+    expect(screen.getByRole('alert').textContent).toBe(c.addPasswordManager)
     expect(api.changeOptions).not.toHaveBeenCalled()
 
     // An unconfirmed write keeps what was typed.

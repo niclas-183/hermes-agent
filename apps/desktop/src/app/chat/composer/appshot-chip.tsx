@@ -24,6 +24,7 @@ import {
   appshotRedactions,
   type AppshotRefGroup,
   type AppshotTextPart,
+  carriesAppshotRead,
   hasAppshotParts
 } from '@/lib/appshot'
 import { type AppshotText, parseAppshotText } from '@/lib/appshot-context'
@@ -158,7 +159,7 @@ function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): 
 function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string): string[] {
   const { parts } = model
 
-  if (!hasAppshotParts(parts)) {
+  if (!carriesAppshotRead(parts)) {
     return model.reading ? [c.readingText] : model.app ? [c.image] : []
   }
 
@@ -169,11 +170,11 @@ function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale
   return [...read, ...links]
 }
 
-/** The flat chip's one badge: "Text · URL", "Info" for a window title alone, none for the picture alone. */
+/** The flat chip's one badge: "Text · URL", "Info" for a window title or an app name alone, none for the picture alone. */
 function flatMarkers(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts): string | undefined {
   const markers = [parts.text && copy.markerText, parts.url && copy.markerUrl, parts.links && c.links].filter(Boolean)
 
-  return markers.length ? markers.join(' · ') : parts.title ? c.infoBadge : undefined
+  return markers.length ? markers.join(' · ') : parts.title || parts.app ? c.infoBadge : undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -408,9 +409,9 @@ function AppshotChip({
   const [open, setOpen] = useState(false)
   const [tipOpen, setTipOpen] = useState(false)
   const variant: ChipVariant = useStore($portalDensity) === 'compact' ? 'flat' : 'wide'
-  const extras = hasAppshotParts(model.parts)
   const visible = usePaneVisible()
-  const hint = useAppshotHint(model.id, surface === 'composer' && extras && visible && !held)
+  // Its words list the window's text, title and links: not beside a read of the app's name alone.
+  const hint = useAppshotHint(model.id, surface === 'composer' && hasAppshotParts(model.parts) && visible && !held)
   const hasUploadError = model.uploadState === 'error'
   const names = appshotNames(copy, c, model.app)
   const tip = includesTip(c, model.parts, locale)
@@ -458,7 +459,7 @@ function AppshotChip({
                 ref={triggerRef}
                 type="button"
               >
-                <ChipThumb extras={extras} model={model} variant={variant} />
+                <ChipThumb extras={carriesAppshotRead(model.parts)} model={model} variant={variant} />
                 <ChipText model={model} variant={variant} />
               </button>
             </PopoverTrigger>

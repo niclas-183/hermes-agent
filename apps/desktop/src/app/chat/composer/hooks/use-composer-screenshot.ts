@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { type Translations, useI18n } from '@/i18n'
-import { appshotImageFileName, newAppshotId } from '@/lib/appshot'
+import { appshotImageFileName, appshotIncludedParts, hasAppshotParts, newAppshotId } from '@/lib/appshot'
 import { appshotAppName } from '@/lib/appshot-apps'
 import { formatAppshotText } from '@/lib/appshot-context'
 import { playShutterSound } from '@/lib/shutter-sound'
@@ -234,7 +234,9 @@ export function useComposerScreenshot({
             redactions: result.redactions
           }
 
-          let told = false
+          // The app's name alone (a password manager): nobody tried to read text, so no notice may say it is missing.
+          const nameOnly = Boolean(read.infoOnly) && !hasAppshotParts(appshotIncludedParts(read))
+          let told = nameOnly
 
           const saved = await attachPastedText?.(formatAppshotText(read), {
             destination,
@@ -244,6 +246,7 @@ export function useComposerScreenshot({
             label: withApp(copy.textAttachmentLabel, result.context.app),
             isCurrent: () => isCurrent() && imageInDraft(),
             onMessagingChat: () => {
+              if (told) {return}
               told = true
               notify({ kind: 'info', title: copy.enabledTitle, message: copy.textMessagingChat })
             }

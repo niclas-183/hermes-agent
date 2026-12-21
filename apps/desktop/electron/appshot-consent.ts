@@ -10,7 +10,7 @@ import {
   type Screen
 } from 'electron'
 
-import type { AppshotDecision, AppshotPrompt, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
+import { type AppshotDecision, type AppshotPrompt, type ConsentEvent, offersAlways, type ScreenshotWindow } from './command-screenshot-types'
 
 /** Starts the helper's watch for an unfocused prompt (prompt and target HWNDs); returns the stop. */
 export type ConsentWatch = (prompt: number, target: number, onEvent: (event: ConsentEvent) => void) => () => void
@@ -46,12 +46,13 @@ export type AppshotConfirm = (
 
 // The window's largest size; the renderer's card is fitted inside it before the first show.
 const MAX_WIDTH = 420
-/** Per question: how tall its card may get, and whether it offers Always allow. */
-const PROMPTS: Record<AppshotPrompt['kind'], { maxHeight: number; always: boolean }> = {
-  sensitive: { maxHeight: 264, always: true },
-  // Also says why it asks: with a wide interface font that is taller than 264, and the card would scroll.
-  'unknown-site': { maxHeight: 340, always: false },
-  password: { maxHeight: 300, always: false }
+/** How tall each question's card may get. */
+const MAX_HEIGHTS: Record<AppshotPrompt['kind'], number> = {
+  sensitive: 264,
+  // These also say why Hermes asks or what is left out: with a wide interface font that is taller than 264,
+  // and the card would scroll.
+  'unknown-site': 340,
+  password: 340
 }
 const TIMEOUT_MS = 30_000
 /** Allow once / Always allow ignore clicks and Enter this long after the show, as browser permission prompts do. */
@@ -99,8 +100,8 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
     const dip = displays.screenToDipRect(null, target.bounds)
     const area = displays.getDisplayMatching(dip).workArea
     const maxWidth = Math.min(MAX_WIDTH, area.width)
-    const { always, maxHeight: cardHeight } = PROMPTS[prompt.kind]
-    const maxHeight = Math.min(cardHeight, area.height)
+    const always = offersAlways(prompt)
+    const maxHeight = Math.min(MAX_HEIGHTS[prompt.kind], area.height)
 
     // Centered over the target, a little below its top edge, always on the work area.
     const place = (width: number, height: number) => ({

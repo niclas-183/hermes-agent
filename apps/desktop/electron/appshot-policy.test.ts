@@ -4,8 +4,8 @@ import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
-import { WINDOW_GUARD_ARGS } from './command-screenshot-text'
+import { alwaysAllow, approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
+import { PASSWORD_MANAGER_PROCESSES, WINDOW_GUARD_ARGS } from './command-screenshot-text'
 import type { ScreenshotWindow } from './command-screenshot-types'
 
 const execFile = vi.hoisted(() => vi.fn())
@@ -185,7 +185,8 @@ describe('sensitive sites', () => {
 
     expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
       decision: 'always',
-      entry: 'web.whatsapp.com'
+      entry: 'web.whatsapp.com',
+      scope: 'level'
     })
     expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'web.whatsapp.com', level: 'info' })
@@ -237,7 +238,7 @@ describe('sensitive sites', () => {
 
     const sites = options.sensitive.filter(item => !item.endsWith('.exe'))
     const allAllowed = sites.reduce((next, site) => changeOptions(next, { allow: site }), options)
-    expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null })
+    expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null, scope: 'level' })
     const removed = sites.reduce((next, site) => changeOptions(next, { remove: site }), options)
     probe.mockResolvedValue(null)
     await approveAppshot({ ...fixture, process: 'msedge.exe' }, removed, confirm, verify, probe)
@@ -278,7 +279,8 @@ describe('a browser whose site is unknown', () => {
       const confirm = vi.fn()
       expect(await approveAppshot(browser, readOptions(), confirm, inFront(), async () => url)).toEqual({
         decision: 'once',
-        entry: null
+        entry: null,
+        scope: 'level'
       })
       expect(confirm).not.toHaveBeenCalled()
     }
@@ -290,7 +292,8 @@ describe('a browser whose site is unknown', () => {
       const confirm = vi.fn().mockResolvedValue('once')
       expect(await approveAppshot(browser, options, confirm, inFront(), async () => null)).toEqual({
         decision: 'once',
-        entry: null
+        entry: null,
+        scope: 'level'
       })
       expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown-site' }))
     }
@@ -336,33 +339,95 @@ describe('a window whose text is never read', () => {
     return { approve, confirm, probe, verify }
   }
 
-  const passwordManagers: [string, ScreenshotWindow][] = [
-    ['its process', { ...plain, process: 'keepassxc.exe' }],
-    ["the helper's guard, for a vault in a browser tab", { ...plain, process: 'chrome.exe', app: 'Google Chrome', guard: 'password' }],
-    ['its app name', { ...plain, process: 'pm.exe', app: 'Proton Pass' }]
+  /** What the prompt may name: the exe, only when it identifies the app. */
+  const passwordManagers: [string, ScreenshotWindow, string | null][] = [
+    ['its process', { ...plain, process: 'keepassxc.exe' }, 'keepassxc.exe'],
+    ["its process, with the helper's guard", { ...plain, process: '1password.exe', app: '1Password', guard: 'password' }, '1password.exe'],
+    ["the helper's guard alone, for a vault in a browser tab", { ...plain, process: 'chrome.exe', app: 'Google Chrome', guard: 'password' }, null],
+    ['its app name alone', { ...plain, process: 'pm.exe', app: 'Proton Pass' }, null]
   ]
 
-  it.each(LEVELS.flatMap(level => passwordManagers.map(([by, window]) => [level, by, window] as const)))(
+  it.each(LEVELS.flatMap(level => passwordManagers.map(([by, window, app]) => [level, by, window, app] as const)))(
     'asks about a password manager before a %s capture, by %s, and before any probe',
-    async (level, _by, window) => {
+    async (level, _by, window, app) => {
       const { approve, confirm, probe, verify } = deciding()
-      expect(await approve(window, level)).toEqual({ decision: 'cancelled', entry: null })
-      // The kind alone: no app name, which for a web vault would be the browser's.
-      expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level })
+      expect(await approve(window, level)).toEqual({ decision: 'cancelled', entry: app })
+      // Without an exe that identifies it: the kind alone, no app name, which for a web vault would be the browser's.
+      expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level, ...(app ? { app } : {}) })
       expect(probe).not.toHaveBeenCalled()
       expect(verify).not.toHaveBeenCalled()
     }
   )
 
-  it('never remembers an answer about a password manager, not even one put on the list and allowed', async () => {
-    const window = { ...plain, process: '1password.exe', app: '1Password' }
-    const { approve, confirm, verify } = deciding('always')
-    const allowed = changeOptions(changeOptions(readOptions(), { add: '1password.exe' }), { allow: '1password.exe' })
+  it.each(LEVELS.flatMap(level => PASSWORD_MANAGER_PROCESSES.map(process => [level, process] as const)))(
+    'remembers an always for %s and %s: no question any more, still checked, still minimal',
+    async (level, process) => {
+      const { approve, confirm, verify } = deciding('always')
+      const window = { ...plain, process }
+      const first = await approve(window, level)
+      expect(first).toEqual({ decision: 'always', entry: process, scope: 'minimal' })
 
-    expect((await approve(window, 'full', allowed)).entry).toBeNull()
+      const options = alwaysAllow(readOptions(), first.entry!)
+      expect(options.allowedPasswordManagers).toEqual([process])
+      // Never on the sensitive list: nothing done there can touch it.
+      expect(options).toMatchObject({ sensitive: readOptions().sensitive, allowed: [] })
+
+      confirm.mockClear()
+      verify.mockClear()
+      expect(await approve(window, level, options)).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
+      expect(confirm).not.toHaveBeenCalled()
+      expect(verify).toHaveBeenCalledExactlyOnceWith(window)
+      verify.mockResolvedValue(false)
+      expect(await approve(window, level, options)).toEqual({ decision: 'unavailable', entry: null })
+    }
+  )
+
+  it('hands back nothing to remember for a password manager no exe identifies, and one allowed exe covers no other', async () => {
+    const { approve, confirm } = deciding('always')
+    const options = alwaysAllow(readOptions(), 'keepassxc.exe')
+
+    for (const [, window, app] of passwordManagers.filter(([, { process }]) => process !== 'keepassxc.exe')) {
+      expect(await approve(window, 'full', options)).toEqual({ decision: 'always', entry: app, scope: 'minimal' })
+    }
+    expect(confirm).toHaveBeenCalledTimes(3)
+  })
+
+  it.each<[string, Partial<ScreenshotWindow>]>([
+    ["the helper's guard", { guard: 'system' }],
+    ['its app name', { app: 'Windows Security' }]
+  ])('blocks an always allowed password manager whose window is a system one too, by %s', async (_by, system) => {
+    const { approve, confirm, verify } = deciding('once')
+    const options = alwaysAllow(readOptions(), 'keepassxc.exe')
+
+    for (const level of LEVELS) {
+      expect(await approve({ ...plain, process: 'keepassxc.exe', ...system }, level, options)).toEqual({ decision: 'blocked', entry: null })
+    }
+    expect(confirm).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+  })
+
+  it('takes neither its question nor its scope from the sensitive list', async () => {
+    const window = { ...plain, process: '1password.exe', app: '1Password' }
+    const { approve, confirm } = deciding('once')
+
+    // A file from when one could be put on the list and "allowed" there: it asks as a password manager and gives no text.
+    const listed = readOptions({ ...savedOptions(readOptions()), sensitive: ['signal.exe', '1password.exe'], allowed: ['1password.exe'] })
+    expect(await approve(window, 'full', listed)).toEqual({ decision: 'once', entry: '1password.exe', scope: 'minimal' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', app: '1password.exe', level: 'full' })
+
+    // Allowed as one: what is added to or removed from the list neither revokes nor widens that.
+    const added = changeOptions(alwaysAllow(readOptions(), '1password.exe'), { add: 'notes.exe' })
+    confirm.mockClear()
+    for (const options of [added, changeOptions(added, { remove: 'notes.exe' })]) {
+      expect(await approve(window, 'full', options)).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
+    }
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('says why nothing came when an allowed password manager was not back in front', async () => {
+    const { approve, verify } = deciding('always')
     verify.mockResolvedValue(false)
-    expect(await approve(window, 'full', allowed)).toEqual({ decision: 'not-in-front', entry: null })
-    expect(confirm.mock.calls).toEqual(Array(2).fill([{ kind: 'password', level: 'full' }]))
+    expect(await approve({ ...plain, process: '1password.exe' }, 'full')).toEqual({ decision: 'not-in-front', entry: '1password.exe' })
   })
 
   it.each<[string, ScreenshotWindow]>([
@@ -399,7 +464,7 @@ describe('a window whose text is never read', () => {
     const browser = { ...plain, process }
     const options = { ...readOptions(), sensitive: [] }
 
-    expect(await approve({ ...browser, app: 'Windows Security' }, 'full', options)).toEqual({ decision: 'once', entry: null })
+    expect(await approve({ ...browser, app: 'Windows Security' }, 'full', options)).toEqual({ decision: 'once', entry: null, scope: 'level' })
     expect(confirm).not.toHaveBeenCalled()
 
     for (const window of [{ app: 'Bitwarden' }, { app: 'KeePass - Windows Security' }, { guard: 'password' as const }]) {
@@ -427,13 +492,13 @@ describe('a window whose text is never read', () => {
   })
 
   it.each(['vault.bitwarden.com/#/vault', 'https://my.1password.com/home', 'keepersecurity.com'])(
-    'asks about a password manager only the address names (%s), and takes only its picture',
+    'asks about a password manager only the address names (%s), offers nothing to remember, and keeps it minimal',
     async address => {
       const { approve, confirm, probe } = deciding('once')
       probe.mockResolvedValue(address)
       const window = { ...plain, process: 'chrome.exe', app: 'Google Chrome' }
 
-      expect(await approve(window, 'full')).toEqual({ decision: 'once', entry: null, pictureOnly: true })
+      expect(await approve(window, 'full')).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
       expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level: 'full' })
     }
   )
@@ -443,7 +508,7 @@ describe('a window whose text is never read', () => {
 
     for (const address of ['github.com/bitwarden/clients?q=keeper', 'windows-security.example.com']) {
       probe.mockResolvedValue(address)
-      expect(await approve({ ...plain, process: 'chrome.exe', app: 'Google Chrome' })).toEqual({ decision: 'once', entry: null })
+      expect(await approve({ ...plain, process: 'chrome.exe', app: 'Google Chrome' })).toEqual({ decision: 'once', entry: null, scope: 'level' })
     }
 
     expect(confirm).not.toHaveBeenCalled()
@@ -451,7 +516,7 @@ describe('a window whose text is never read', () => {
 
   it('leaves an ordinary window alone', async () => {
     const { approve, confirm } = deciding()
-    expect(await approve(plain)).toEqual({ decision: 'once', entry: null })
+    expect(await approve(plain)).toEqual({ decision: 'once', entry: null, scope: 'level' })
     expect(confirm).not.toHaveBeenCalled()
   })
 })
@@ -507,5 +572,46 @@ describe('sensitive list', () => {
     const full = Array.from({ length: 128 }, (_, i) => `app${i}.exe`)
     expect(readOptions({ sensitive: full }).sensitive).toEqual([...full, ...defaultSites])
     expect(readOptions({ ...savedOptions(readOptions({ sensitive: full })) }).sensitive).toHaveLength(128 + defaultSites.length)
+  })
+})
+
+describe('always allowed password managers', () => {
+  const saved = (allowedPasswordManagers: unknown) => readOptions({ ...savedOptions(readOptions()), allowedPasswordManagers })
+
+  it('reads only listed exes back, and asks as before for a file from before the field or one that is damaged', () => {
+    expect(readOptions().allowedPasswordManagers).toEqual([])
+    expect(readOptions({ level: 'full', sensitive: ['signal.exe'], allowed: ['signal.exe'] }).allowedPasswordManagers).toEqual([])
+    for (const invalid of [null, 'keepass.exe', { 0: 'keepass.exe' }, [42], ['keepass.exe', 42]]) {
+      expect(saved(invalid).allowedPasswordManagers).toEqual([])
+    }
+    // Neither an ordinary app, nor a browser, nor a sign-in window can be let in through the file.
+    expect(saved(['KeePass.EXE', 'signal.exe', 'chrome.exe', 'consent.exe', 'vault.bitwarden.com', 'keepass.exe']).allowedPasswordManagers).toEqual(['keepass.exe'])
+  })
+
+  it('survives a restart, is revoked by ask, and is cleared by a reset', () => {
+    const allowed = ['keepass.exe', '1password.exe'].reduce(alwaysAllow, readOptions())
+    expect(readOptions(JSON.parse(JSON.stringify(savedOptions(allowed))))).toEqual(allowed)
+
+    const revoked = changeOptions(allowed, { ask: 'keepass.exe' })
+    expect(revoked).toEqual({ ...allowed, allowedPasswordManagers: ['1password.exe'] })
+    expect(changeOptions(allowed, { reset: true }).allowedPasswordManagers).toEqual([])
+  })
+
+  it('takes no other change: the settings page can only revoke one', () => {
+    const allowed = alwaysAllow(readOptions(), 'keepass.exe')
+    for (const change of [{ add: 'keepass.exe' }, { add: 'KeePassXC.EXE' }, { allow: 'keepass.exe' }, { remove: 'keepass.exe' }, { ask: '1password.exe' }, { ask: 'unknown.exe' }, { allow: '1password.exe' }]) {
+      expect(() => changeOptions(allowed, change)).toThrow()
+    }
+  })
+
+  it('drops password managers from the sensitive list of an older file, and keeps everything else on it', () => {
+    const before = { ...savedOptions(readOptions()), sensitive: ['signal.exe', 'keepass.exe', 'notes.exe'], allowed: ['keepass.exe', 'notes.exe'] }
+    // Being allowed on that list never stopped one asking, so it is not taken over as an allowance either.
+    expect(readOptions(before)).toMatchObject({ sensitive: ['signal.exe', 'notes.exe'], allowed: ['notes.exe'], allowedPasswordManagers: [] })
+    expect(readOptions({ ...before, sensitive: ['keepass.exe'] }).sensitive).toEqual([])
+  })
+
+  it('remembers any other always on the sensitive list, as before', () => {
+    expect(alwaysAllow(readOptions(), 'signal.exe')).toEqual(changeOptions(readOptions(), { allow: 'signal.exe' }))
   })
 })

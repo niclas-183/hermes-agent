@@ -8,7 +8,14 @@ import {
   urlHost,
   WINDOW_GUARD_ARGS
 } from './command-screenshot-text'
-import type { AppshotDecision, AppshotOptions, AppshotPrompt, ScreenshotWindow, WindowGuard } from './command-screenshot-types'
+import type {
+  AppshotDecision,
+  AppshotOptions,
+  AppshotPrompt,
+  AppshotScope,
+  ScreenshotWindow,
+  WindowGuard
+} from './command-screenshot-types'
 
 /**
  * The sensitive list's defaults, one list: apps by lower-case exe name, and their web versions by
@@ -105,6 +112,8 @@ function names(value: unknown): string[] | null {
   return list && list.every(Boolean) ? [...new Set(list as string[])] : null
 }
 
+const isPasswordManager = (name: string) => PASSWORD_MANAGER_PROCESSES.includes(name)
+
 const SCHEME = /^[a-z][a-z\d+.-]*:\/\//i
 
 /** An address bar's value as a URL: a scheme is optional, except that `about:` has no `//`. Null when it is none. */
@@ -165,8 +174,10 @@ export function isPlainAddress(url: string): boolean {
 
 /** Only a fresh install defaults to info. Old text consent did not cover link targets. */
 export function readOptions(saved?: Record<string, unknown>): AppshotOptions {
-  const { level, destination, after, sensitive, allowed, includeText, sensitiveVersion } = saved ?? {}
-  const kept = names(sensitive)
+  const { level, destination, after, sensitive, allowed, allowedPasswordManagers, includeText, sensitiveVersion } = saved ?? {}
+  // A password manager asks on its own path, whatever this list says: a file that still lists one must not
+  // show it twice in Settings.
+  const kept = names(sensitive)?.filter(name => !isPasswordManager(name))
   // Narrows only: a list from before sites existed gains the default sites, and nothing is dropped.
   const old = typeof sensitiveVersion !== 'number' || sensitiveVersion < SENSITIVE_VERSION
   const list = !kept ? [...DEFAULTS] : old ? [...new Set([...kept, ...DEFAULTS.filter(site)])] : kept
@@ -177,7 +188,8 @@ export function readOptions(saved?: Record<string, unknown>): AppshotOptions {
     after: after === 'background' ? after : 'forward',
     destination: destination === 'current' || destination === 'new' ? destination : 'auto',
     sensitive: list,
-    allowed: (names(allowed) ?? []).filter(name => list.includes(name))
+    allowed: (names(allowed) ?? []).filter(name => list.includes(name)),
+    allowedPasswordManagers: (names(allowedPasswordManagers) ?? []).filter(isPasswordManager)
   }
 }
 
@@ -201,25 +213,39 @@ export function savedOptions<T extends AppshotOptions>(options: T): T & { sensit
   return { ...options, sensitiveVersion: SENSITIVE_VERSION }
 }
 
+/**
+ * What an answered "Always allow" remembers: `entry` as `approveAppshot` handed it back. A password manager
+ * goes on its own list, which only that answer can add to (never `changeOptions`, so never a page): what is
+ * done to the sensitive list can neither stop one asking nor give it more than the `minimal` scope.
+ */
+export function alwaysAllow(options: AppshotOptions, entry: string): AppshotOptions {
+  return isPasswordManager(entry)
+    ? { ...options, allowedPasswordManagers: [...new Set([...options.allowedPasswordManagers, entry])] }
+    : changeOptions(options, { allow: entry })
+}
+
 export function changeOptions(options: AppshotOptions, change: unknown): AppshotOptions {
   const entries = change && typeof change === 'object' ? Object.entries(change) : []
   if (entries.length !== 1) {throw new Error('Expected one Appshot setting')}
   const [key, value] = entries[0]!
-  const { sensitive, allowed } = options
+  const { sensitive, allowed, allowedPasswordManagers } = options
   if (key === 'level' && ['image', 'info', 'full'].includes(value)) {return { ...options, level: value }}
   if (key === 'after' && ['background', 'forward'].includes(value)) {return { ...options, after: value }}
   if (key === 'destination' && ['current', 'auto', 'new'].includes(value)) {return { ...options, destination: value }}
-  if (key === 'reset' && value === true) {return { ...options, sensitive: [...DEFAULTS], allowed: [] }}
+  if (key === 'reset' && value === true) {return { ...options, sensitive: [...DEFAULTS], allowed: [], allowedPasswordManagers: [] }}
   const name = entry(value)
   if (!name) {throw new Error('Expected an executable name or a site')}
+  if (key === 'add' && isPasswordManager(name)) {throw new Error('A password manager always asks')}
   if (key === 'add' && sensitive.length < LIST_MAX) {return { ...options, sensitive: [...new Set([...sensitive, name])] }}
-  if (!sensitive.includes(name)) {throw new Error('Not a sensitive app')}
+  const revokes = key === 'ask' && allowedPasswordManagers.includes(name)
+  if (!sensitive.includes(name) && !revokes) {throw new Error('Not a sensitive app')}
   if (key === 'allow') {return { ...options, allowed: [...new Set([...allowed, name])] }}
   if (key !== 'ask' && key !== 'remove') {throw new Error('Invalid Appshot setting')}
   return {
     ...options,
     sensitive: key === 'remove' ? sensitive.filter(item => item !== name) : sensitive,
-    allowed: allowed.filter(item => item !== name)
+    allowed: allowed.filter(item => item !== name),
+    allowedPasswordManagers: revokes ? allowedPasswordManagers.filter(item => item !== name) : allowedPasswordManagers
   }
 }
 
@@ -245,20 +271,17 @@ export function targetName({ app, process = '' }: ScreenshotWindow): string {
 }
 
 /**
- * `entry` is the sensitive-list entry the question was about (a site entry or the process name),
- * so "Always allow" stores exactly that; null when nothing was asked, or when the question was
- * about an unknown site or a password manager: that answer is never remembered.
+ * `entry` is what the question was about (a sensitive-list entry, or a password manager's exe), so
+ * "Always allow" stores exactly that; null when nothing was asked, or when the question was about an
+ * unknown site or a password manager no exe identifies: that answer is never remembered.
+ *
+ * `not-in-front`: the person allowed it, but the target was not back in front in time. `blocked`: a
+ * Windows sign-in, UAC or security prompt, which nobody can allow.
  */
-export interface AppshotApproval {
-  /**
-   * `not-in-front`: the person allowed it, but the target was not back in front in time. `blocked`: a
-   * Windows sign-in, UAC or security prompt, which nobody can allow.
-   */
-  decision: 'once' | 'always' | 'cancelled' | 'unavailable' | 'not-in-front' | 'blocked'
-  entry: string | null
-  /** A password manager: its text is not even read, whatever the level. */
-  pictureOnly?: true
-}
+export type AppshotApproval =
+  | { decision: 'once' | 'always'; entry: string | null; scope: AppshotScope }
+  | { decision: 'not-in-front'; entry: string | null }
+  | { decision: 'cancelled' | 'unavailable' | 'blocked'; entry: string | null }
 
 /**
  * Whether a chord's window may be captured only after the person agrees, or never. The helper already
@@ -275,7 +298,7 @@ export function windowGuard({ process = '', app = '', guard }: ScreenshotWindow)
   return guard || isPasswordManagerName(app) || PASSWORD_MANAGER_PROCESSES.includes(process) ? 'password' : null
 }
 
-/** What to ask about the target, if anything, and the list entry an "always" stores. */
+/** What to ask about the target, if anything, and the entry an "always" stores. */
 interface AppshotQuestion {
   prompt: AppshotPrompt | null
   entry: string | null
@@ -304,12 +327,24 @@ function sensitiveQuestion(target: ScreenshotWindow, name: string, options: Apps
 }
 
 /**
+ * The question about a password manager, unless its exe is always allowed. Only its exe can be: a name rule
+ * alone (a title, an app name, a vault's host) may be about a browser, which must not be remembered.
+ */
+function passwordQuestion(name: string, { allowedPasswordManagers, level }: AppshotOptions): AppshotQuestion {
+  if (!isPasswordManager(name)) {return { prompt: { kind: 'password', level }, entry: null }}
+  if (allowedPasswordManagers.includes(name)) {return { prompt: null, entry: null }}
+  return { prompt: { kind: 'password', app: name, level }, entry: name }
+}
+
+/**
  * Decides before a window is captured at all, at every level: the picture is covered too. A Windows
- * sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified; a
- * password manager always asks, before any probe and whatever the sensitive list allows; anything
- * else asks by the sensitive list. While a sensitive site still asks, `probe` reads a known browser's
- * address bar (null when it can't), and a password manager's host there asks as its title would. With
- * no such site there is no probe, so then nothing tells a vault whose tab title does not name it.
+ * sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified, and before
+ * anything the person allowed; a password manager asks unless its exe is always allowed, before any probe
+ * and whatever the sensitive list says, and its scope is `minimal` either way: its text may hold entries
+ * that are not on screen; anything else asks by the sensitive list. While a sensitive site still asks,
+ * `probe` reads a known browser's address bar (null when it can't), and a password manager's host there
+ * asks as its title would. With no such site there is no probe, so then nothing tells a vault whose tab
+ * title does not name it.
  */
 export async function approveAppshot(
   target: ScreenshotWindow,
@@ -326,12 +361,10 @@ export async function approveAppshot(
   const probed = !guard && BROWSERS.has(name) && pendingSites(options).length > 0
   const url = probed ? await probe(target) : undefined
   const vault = guard === 'password' || (!!url && isPasswordManagerName(urlHost(url)))
-  const { prompt, entry }: AppshotQuestion = vault
-    ? { prompt: { kind: 'password', level: options.level }, entry: null }
-    : sensitiveQuestion(target, name, options, url)
+  const { prompt, entry } = vault ? passwordQuestion(name, options) : sensitiveQuestion(target, name, options, url)
   const choice = prompt ? await confirm(prompt) : 'once'
   if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry }}
-  if (await verify(target)) {return { decision: choice, entry, ...(vault ? { pictureOnly: true } : {}) }}
+  if (await verify(target)) {return { decision: choice, entry, scope: vault ? 'minimal' : 'level' }}
   // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
   return { decision: prompt ? 'not-in-front' : 'unavailable', entry }
 }

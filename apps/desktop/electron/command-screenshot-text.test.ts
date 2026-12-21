@@ -12,6 +12,7 @@ import {
   isSystemWindowName,
   isWindowNameDenied,
   isWindowTextDenied,
+  minimalRead,
   parseWindowTextResult,
   readSiteUrl,
   resolveCommandScreenshotTextPath,
@@ -535,6 +536,21 @@ describe('renderer result and log', () => {
     for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'helper-error'] as const) {
       expect(toScreenshotTextResult({ status: 'unavailable', reason })).toEqual({ ok: false, reason: 'unavailable' })
     }
+  })
+
+  it('hands over a minimal read as the app name alone, at no level with a notice, and nothing for the picture alone', () => {
+    const read = minimalRead({ windowId: 1, width: 1, height: 1, process: 'keepassxc.exe', app: 'KeePassXC\u202e' })
+    for (const level of ['info', 'full'] as const) {
+      expect(toScreenshotTextResult(read, level)).toEqual({
+        ok: true,
+        context: { app: 'KeePassXC', process: 'keepassxc.exe', title: '' },
+        text: '',
+        truncated: false,
+        redactions: 0,
+        infoOnly: true
+      })
+    }
+    expect(toScreenshotTextResult(read, 'image')).toEqual({ ok: false, reason: 'disabled' })
   })
 
   it('hands a window denied by its title over as a name match, never with the title or the app to blame', () => {

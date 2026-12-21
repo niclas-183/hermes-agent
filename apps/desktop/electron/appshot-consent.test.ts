@@ -316,6 +316,20 @@ describe('appshot consent window', () => {
     }
   })
 
+  it('takes "always" for a password manager its exe identifies', async () => {
+    const prompt = open({ asked: { kind: 'password', app: 'keepassxc.exe', level: 'full' } })
+    prompt.fit()
+    prompt.window.focused = true
+    prompt.send(DECIDE, 'always')
+    // Still not before it is armed.
+    expect(await prompt.settled()).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, 'always')
+
+    expect(await prompt.settled()).toBe('always')
+    expectTornDown(prompt)
+  })
+
   const ENDINGS: [string, (prompt: ReturnType<typeof open>) => void][] = [
     ['abort', prompt => prompt.controller.abort()],
     [
