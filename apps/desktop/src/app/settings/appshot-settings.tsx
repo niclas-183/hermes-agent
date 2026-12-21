@@ -208,8 +208,8 @@ export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
   )
 }
 
-/** The promises that hold at every level, under the explainer. */
-export function AppshotLimits() {
+/** The promises under the explainer; key removal only applies once text is read, so not to the picture alone. */
+export function AppshotLimits({ level }: { level: Level }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
 
@@ -232,6 +232,7 @@ export function AppshotLimits() {
         title={c.neverTitle}
         wide
       />
+      {level !== 'image' && <ListRow description={c.secretsText} title={c.secretsTitle} />}
       <ListRow description={c.askFirstText} title={c.askFirst} />
     </>
   )

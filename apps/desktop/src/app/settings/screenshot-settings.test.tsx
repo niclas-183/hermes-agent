@@ -338,6 +338,20 @@ describe('Appshots page', () => {
     expect(screen.getByText(c.askFirstText)).toBeTruthy()
   })
 
+  it('says keys are hidden only at levels that read text, following the confirmed level', async () => {
+    const { api } = await renderWindows()
+    expect(screen.getByText(c.secretsTitle)).toBeTruthy()
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'image' } })
+    await click(screen.getByRole('button', { name: c.image }))
+    expect(screen.queryByText(c.secretsTitle)).toBeNull()
+    expect(screen.getByText(c.neverTitle)).toBeTruthy()
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'full' } })
+    await click(screen.getByRole('button', { name: c.full }))
+    expect(screen.getByText(c.secretsTitle)).toBeTruthy()
+  })
+
   it('lets the explainer animation be paused and resumed', async () => {
     const { view } = await renderWindows()
     const demo = () => view.container.querySelector('[data-appshot-demo]')?.getAttribute('data-appshot-demo')

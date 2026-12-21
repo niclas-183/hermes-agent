@@ -3564,6 +3564,8 @@
     "redesign.appshots.remove",
     "redesign.appshots.removeFor",
     "redesign.appshots.reset",
+    "redesign.appshots.secretsText",
+    "redesign.appshots.secretsTitle",
     "redesign.appshots.sensitive",
     "redesign.appshots.settings",
     "redesign.appshots.shortcut",

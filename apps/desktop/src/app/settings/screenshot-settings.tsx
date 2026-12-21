@@ -246,7 +246,7 @@ export function ScreenshotSettings({ embedded = false }: { embedded?: boolean })
     <>
       <AppshotGroup description={c.subtitle} icon={AppWindow} title={t.settings.subpages.screenCapture}>
         {status && (status.appshots || !isWindowsPlatform()) && <AppshotExplainer status={status} />}
-        {status?.appshots && <AppshotLimits />}
+        {status?.appshots && <AppshotLimits level={status.appshots.level} />}
       </AppshotGroup>
       <AppshotGroup icon={Keyboard} title={c.shortcut}>
         {rows}

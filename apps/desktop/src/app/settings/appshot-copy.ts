@@ -42,6 +42,9 @@ const en = {
     'Hermes captures just the focused window you pressed the keys in. Other windows, apps and browser tabs are never included.',
   neverTitle: 'Never read, even in front',
   never: ['Password fields', 'Password managers', 'Sign-in and admin prompts'] as Three,
+  secretsTitle: 'Keys and tokens are hidden',
+  secretsText:
+    'API keys, tokens and passwords in the window text, title and links are removed on this PC before anything is sent. The picture itself is not changed.',
   askFirst: 'Sensitive apps and sites ask first',
   askFirstText: 'Messengers and email apps, and their websites, ask before anything is captured, even the picture.',
   shortcut: 'Shortcut',
@@ -152,6 +155,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Hermes erfasst nur das aktive Fenster, in dem Sie die Tasten gedrückt haben. Andere Fenster, Apps und Browser-Tabs sind nie dabei.',
     neverTitle: 'Nie gelesen, auch im Vordergrund',
     never: ['Passwortfelder', 'Passwortmanager', 'Anmelde- und Administratorabfragen'],
+    secretsTitle: 'Schlüssel und Tokens werden ausgeblendet',
+    secretsText:
+      'API-Schlüssel, Tokens und Passwörter im Fenstertext, im Titel und in Links werden auf diesem PC entfernt, bevor etwas gesendet wird. Das Bild selbst wird nicht verändert.',
     askFirst: 'Sensible Apps und Websites fragen zuerst',
     askFirstText: 'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser.',
     shortcut: 'Tastenkürzel',
@@ -260,6 +266,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Hermes captura solo la ventana activa en la que pulsaste las teclas. Nunca incluye otras ventanas, apps ni pestañas del navegador.',
     neverTitle: 'Nunca se lee, ni siquiera en primer plano',
     never: ['Campos de contraseña', 'Gestores de contraseñas', 'Avisos de inicio de sesión y de administrador'],
+    secretsTitle: 'Las claves y los tokens se ocultan',
+    secretsText:
+      'Las claves de API, los tokens y las contraseñas del texto de la ventana, del título y de los enlaces se eliminan en tu PC antes de enviar nada. La imagen en sí no se modifica.',
     askFirst: 'Las apps y webs sensibles preguntan antes',
     askFirstText: 'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen.',
     shortcut: 'Atajo',
@@ -367,6 +376,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Hermes ne capture que la fenêtre active dans laquelle vous avez appuyé sur les touches. Les autres fenêtres, applis et onglets du navigateur n’en font jamais partie.',
     neverTitle: 'Jamais lu, même au premier plan',
     never: ['Les champs de mot de passe', 'Les gestionnaires de mots de passe', 'Les invites de connexion et d’administrateur'],
+    secretsTitle: 'Les clés et les jetons sont masqués',
+    secretsText:
+      'Les clés d’API, jetons et mots de passe présents dans le texte de la fenêtre, le titre et les liens sont supprimés sur votre PC avant tout envoi. L’image elle-même n’est pas modifiée.',
     askFirst: 'Les applis et sites sensibles demandent d’abord',
     askFirstText: 'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image.',
     shortcut: 'Raccourci',
@@ -475,6 +487,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Hermes снимает только активное окно, в котором вы нажали клавиши. Другие окна, приложения и вкладки браузера никогда не попадают в снимок.',
     neverTitle: 'Не читается даже в активном окне',
     never: ['Поля паролей', 'Менеджеры паролей', 'Запросы входа и прав администратора'],
+    secretsTitle: 'Ключи и токены скрываются',
+    secretsText:
+      'Ключи API, токены и пароли в тексте окна, заголовке и ссылках удаляются на вашем ПК, прежде чем что-либо будет отправлено. Само изображение не изменяется.',
     askFirst: 'Конфиденциальные приложения и сайты спрашивают заранее',
     askFirstText: 'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением.',
     shortcut: 'Сочетание клавиш',
@@ -582,6 +597,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Hermes が撮影するのは、キーを押したときの最前面のウィンドウだけです。他のウィンドウ、アプリ、ブラウザーのタブは含まれません。',
     neverTitle: '最前面でも読み取らないもの',
     never: ['パスワード欄', 'パスワードマネージャー', 'サインインと管理者の確認画面'],
+    secretsTitle: 'キーとトークンは隠されます',
+    secretsText:
+      'ウィンドウのテキスト、タイトル、リンクに含まれる API キー、トークン、パスワードは、何かを送信する前にこの PC 上で削除されます。画像自体は加工されません。',
     askFirst: '機密アプリとサイトは事前に確認します',
     askFirstText: 'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。',
     shortcut: 'ショートカット',
@@ -686,6 +704,9 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText: 'Hermes 只截取你按下快捷键时最前面的那个窗口。其他窗口、应用和浏览器标签页都不会包含在内。',
     neverTitle: '即使在最前面也不读取',
     never: ['密码字段', '密码管理器', '登录和管理员提示'],
+    secretsTitle: '密钥和令牌会被隐藏',
+    secretsText:
+      '在发送任何内容之前，窗口文本、标题和链接中的 API 密钥、令牌和密码会在你的电脑上被移除。图片本身不会被修改。',
     askFirst: '敏感应用和网站会先询问',
     askFirstText: '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。',
     shortcut: '快捷键',
@@ -787,6 +808,9 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText: 'Hermes 只擷取你按下快速鍵時最前方的那個視窗。其他視窗、應用程式和瀏覽器分頁都不會包含在內。',
     neverTitle: '即使在最前方也不讀取',
     never: ['密碼欄位', '密碼管理工具', '登入和系統管理員提示'],
+    secretsTitle: '金鑰和權杖會被隱藏',
+    secretsText:
+      '在傳送任何內容之前，視窗文字、標題和連結中的 API 金鑰、權杖和密碼會在你的電腦上被移除。圖片本身不會被修改。',
     askFirst: '敏感應用程式和網站會先詢問',
     askFirstText: '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。',
     shortcut: '快速鍵',
@@ -889,6 +913,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       'يلتقط Hermes النافذة الأمامية التي ضغطت فيها المفاتيح فقط. لا تُضمَّن أبدًا النوافذ الأخرى أو التطبيقات الأخرى أو علامات تبويب المتصفح.',
     neverTitle: 'لا يُقرأ أبدًا، حتى في المقدمة',
     never: ['حقول كلمات المرور', 'مديري كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول'],
+    secretsTitle: 'تُخفى المفاتيح والرموز المميزة',
+    secretsText:
+      'تُزال مفاتيح API والرموز المميزة وكلمات المرور الموجودة في نص النافذة وعنوانها وروابطها على جهازك قبل إرسال أي شيء. لا تُعدَّل الصورة نفسها.',
     askFirst: 'التطبيقات والمواقع الحساسة تسأل أولًا',
     askFirstText: 'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة.',
     shortcut: 'الاختصار',
