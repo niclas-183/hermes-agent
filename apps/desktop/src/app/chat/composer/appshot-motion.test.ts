@@ -91,6 +91,19 @@ describe('appshot landing in the composer', () => {
     expect(animations).toEqual([])
   })
 
+  it('finds a held chip whose composer mounts only after the search began (a revealed draft), within its bound', async () => {
+    holdAppshot(ID)
+    const found = findAppshotThumb(ID)
+    runFrames()
+    vi.advanceTimersByTime(250)
+    // The revealed draft's composer mounts with the chip, held from its first render.
+    stageChip()
+    runFrames()
+
+    expect(await found).toEqual(new DOMRect(40, 600, 52, 32))
+    expect(entry()).toBe('held')
+  })
+
   it('keeps the chip held until the copy lands, then shows it, settling the thumbnail and fading the label in', () => {
     const { chip, cover, label } = stageChip()
     const before = snapshot()

@@ -43,6 +43,45 @@ type CapturedAppshot = Extract<ScreenshotResult, { ok: true }>
 // A function replacement: `$` in an app name (any exe author picks it) is not a pattern.
 const withApp = (template: string, app: string) => template.replace('{app}', () => app)
 
+/** The longest a gesture keeps watching the settings; a continuation after it is stale. */
+export const APPSHOT_GESTURE_MS = 30_000
+
+/** Why an appshot's window text was not attached, for desktop.log: a reason only, never the text or the app. */
+type TextDrop = 'draft-closed' | 'image-removed' | 'stale'
+
+/**
+ * The gesture's own watch on the settings, independent of the composer it began in (a new draft's
+ * reveal hides that one): another gateway route, or appshots turned off, cancels it. Released once
+ * the gesture settles, at the latest after APPSHOT_GESTURE_MS, when the gesture counts as stale.
+ */
+function watchGesture(api: Pick<ScreenshotApi, 'onStatus'>) {
+  let changed = false
+  let stale = false
+
+  const offRoute = $activeGatewayRoute.listen(() => {
+    changed = true
+  })
+
+  const offStatus = api.onStatus(status => {
+    if (!status.enabled) {
+      changed = true
+    }
+  })
+
+  const release = () => {
+    clearTimeout(timer)
+    offRoute()
+    offStatus()
+  }
+
+  const timer = setTimeout(() => {
+    stale = true
+    release()
+  }, APPSHOT_GESTURE_MS)
+
+  return { changed: () => changed, stale: () => stale, release }
+}
+
 // Why no window text was attached; `disabled` stays silent.
 const TEXT_NOTICES: Partial<
   Record<Exclude<ScreenshotTextResult, { ok: true }>['reason'], (copy: ScreenshotCopy, app: string) => string>
@@ -83,6 +122,20 @@ export function useComposerScreenshot({
   }, [scope, surfaceId, origin, visible])
   const latest = useRef({ onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot })
   latest.current = { onAttachImageBlob, onAttachPastedText, copy: t.settings.screenshot }
+  // A gesture outlives the effect below (its visibility changes); one at a time per composer still.
+  const busy = useRef(false)
+  // The draft this composer shows, as one identity: hiding it keeps it, a draft switch (even a round
+  // trip) or an unmount ends it. A gesture whose destination is this composer lasts only as long.
+  const shownDraft = useRef<object | null>(null)
+
+  useLayoutEffect(() => {
+    const draft = {}
+    shownDraft.current = draft
+
+    return () => {
+      if (shownDraft.current === draft) {shownDraft.current = null}
+    }
+  }, [scope, surfaceId, origin])
 
   useLayoutEffect(() => {
     const api = window.hermesDesktop?.screenshot
@@ -91,22 +144,8 @@ export function useComposerScreenshot({
       return
     }
 
-    let generation = 0
-    let mounted = true
-    let busy = false
-
-    const offRoute = $activeGatewayRoute.listen(() => {
-      generation += 1
-    })
-
-    const offStatus = api.onStatus(status => {
-      if (!status.enabled) {
-        generation += 1
-      }
-    })
-
     const offRequest = api.onRequest((requestId, route) => {
-      if (busy || getActiveComposer('screenshot') !== scope.target || getVisibleComposerSurfaceId(scope.target) !== surfaceId) {
+      if (busy.current || getActiveComposer('screenshot') !== scope.target || getVisibleComposerSurfaceId(scope.target) !== surfaceId) {
         return
       }
 
@@ -116,10 +155,16 @@ export function useComposerScreenshot({
         return
       }
 
-      const capturedGeneration = generation
+      const watch = watchGesture(api)
+      const draft = shownDraft.current
+      const originLive = () => draft !== null && shownDraft.current === draft
       const plan = route && planAppshot(route, scope, origin)
+      // Until the destination is resolved the gesture belongs to this composer and its plan (which
+      // guards creating a draft); then to a new draft alone, wherever this composer went.
+      let planned = () => !plan || plan.current()
       let destination: AppshotDraft | undefined
-      const isCurrent = () => mounted && capturedGeneration === generation && (!plan || plan.current()) && (!destination || destination.current())
+      const draftLive = () => (destination ? destination.current() : originLive() && planned())
+      const isCurrent = () => !watch.changed() && !watch.stale() && draftLive()
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
       // One id per gesture tags both halves from the start; the chip is found by it (`data-appshot-id`).
       const appshotId = newAppshotId()
@@ -131,7 +176,29 @@ export function useComposerScreenshot({
           .get()
           .some(attachment => attachment?.appshot?.id === appshotId && attachment.appshot.part === 'image')
 
-      busy = true
+      // Text is never dropped silently: a draft that still holds the screenshot hears that the context
+      // changed; otherwise only desktop.log learns why. False while the text may still join its screenshot.
+      const dropReason = (): TextDrop | 'settings-changed' | null => {
+        if (watch.stale()) {return 'stale'}
+        if (!draftLive()) {return 'draft-closed'}
+        if (!imageInDraft()) {return 'image-removed'}
+
+        return watch.changed() ? 'settings-changed' : null
+      }
+
+      const dropText = () => {
+        const reason = dropReason()
+
+        if (reason === 'settings-changed') {
+          report(latest.current.copy.contextChanged)
+        } else if (reason) {
+          window.hermesDesktop?.logLine?.(`[screenshot] appshot text dropped: ${reason}`)
+        }
+
+        return reason !== null
+      }
+
+      busy.current = true
 
       // Window text (main reads it in parallel) is attached after the image, outside busy and
       // without holding the landing: a slow read never holds the image, the chip or the next gesture.
@@ -145,6 +212,8 @@ export function useComposerScreenshot({
         }
 
         if (!isCurrent()) {
+          if (result.ok) {dropText()}
+
           return
         }
 
@@ -177,6 +246,10 @@ export function useComposerScreenshot({
             }
           })
 
+          if (!saved && dropText()) {
+            return
+          }
+
           // One notice per appshot: a messaging chat already said why no text came along.
           if (!told && isCurrent() && imageInDraft() && (!saved || result.notice)) {
             const message = result.notice === 'elevated' ? appshotCopy(locale).elevated(result.context.app) : copy.textUnavailable
@@ -205,7 +278,10 @@ export function useComposerScreenshot({
         let attached = false
 
         try {
-          if (plan) {destination = await plan.resolve()}
+          if (plan) {
+            destination = await plan.resolve()
+            planned = () => true
+          }
           if (isCurrent()) {
             // Before the image attaches, so the chip's first render already knows how it shows: held for
             // the overlay's copy when one may land on it (Windows, Bring Hermes forward, motion), else fading in.
@@ -220,7 +296,7 @@ export function useComposerScreenshot({
         } catch {
           report(latest.current.copy.captureFailed)
         } finally {
-          busy = false
+          busy.current = false
         }
 
         if (!attached) {
@@ -230,11 +306,23 @@ export function useComposerScreenshot({
         }
 
         plan?.remember(destination)
-        void attachText().catch(() => report(latest.current.copy.textUnavailable))
+        // Read in parallel with the landing: the flash never waits for the text.
+        const textAttached = attachText().catch(() => report(latest.current.copy.textUnavailable))
+
+        try {
+          await presentAppshot()
+        } finally {
+          await textAttached
+        }
+      }
+
+      // Revealing a new draft hides the composer the gesture began in; the landing goes on in the draft.
+      const presentAppshot = async () => {
+        const inDraft = () => isCurrent() && imageInDraft()
         let landed = false
 
         try {
-          if (!route || !isCurrent() || !imageInDraft()) {return}
+          if (!route || !inDraft()) {return}
           const presented = await api.present(requestId, motion)
           if (!presented || !isCurrent()) {return}
           const reveal = destination?.reveal ?? (() => { if (isCurrent()) {requestComposerFocus(scope.target)} })
@@ -244,7 +332,7 @@ export function useComposerScreenshot({
             notify({ title: latest.current.copy.enabledTitle, kind: 'info', message: copy.attached, action: { label: copy.open, onClick: reveal } })
           } else {
             reveal()
-            landed = await landAppshot(api, requestId, appshotId, motion, isCurrent)
+            landed = await landAppshot(api, requestId, appshotId, motion, inDraft)
           }
         } finally {
           // A held chip never waits for a landing that is not coming.
@@ -277,17 +365,12 @@ export function useComposerScreenshot({
         if (captured) {
           await attachAppshot(captured).catch(() => report(latest.current.copy.textUnavailable))
         } else {
-          busy = false
+          busy.current = false
         }
-      })()
+      })().finally(watch.release)
     })
 
-    return () => {
-      mounted = false
-      offRoute()
-      offStatus()
-      offRequest()
-    }
+    return offRequest
   }, [origin, locale, visible, scope, surfaceId])
 }
 

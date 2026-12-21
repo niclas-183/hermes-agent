@@ -1,17 +1,23 @@
 import { useStore } from '@nanostores/react'
 import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react'
+import { atom } from 'nanostores'
 import type { PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { I18nProvider } from '@/i18n'
 import { en } from '@/i18n/en'
 import { parseAppshotText } from '@/lib/appshot-context'
-import { createComposerAttachmentScope } from '@/store/composer'
+import { type ComposerAttachmentScope, createComposerAttachmentScope, takeSessionDraft } from '@/store/composer'
+import { $activeGatewayRoute } from '@/store/gateway'
 import { $notifications } from '@/store/notifications'
+import type * as SessionStatesModule from '@/store/session-states'
+import { $sessionTiles } from '@/store/session-states'
 
-import type { ScreenshotApi } from '../../../../../electron/command-screenshot-types'
+import type { ScreenshotApi, ScreenshotStatus } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
 import type { ImageBlobOptions, PastedTextOptions } from '../../hooks/use-composer-actions'
+import { registerAppshotDraftCreator } from '../appshot-destination'
 import type * as MotionModule from '../appshot-motion'
 import { APPSHOT_HOLD_CAP_MS } from '../appshot-motion'
 import { $appshotEntries, $readingAppshots, type AppshotEntry } from '../appshot-presence'
@@ -19,7 +25,7 @@ import { AttachmentList } from '../attachments'
 import { markActiveComposer } from '../focus'
 import { ComposerScopeProvider, ComposerSurfaceProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
-import { useComposerScreenshot } from './use-composer-screenshot'
+import { APPSHOT_GESTURE_MS, useComposerScreenshot } from './use-composer-screenshot'
 
 // The chip's DOM half of the capture motion is its own module (appshot-motion.test.ts). Here the
 // person's motion setting and the thumbnail's measurement are the seams; the hold, the settle and the
@@ -45,7 +51,19 @@ vi.mock('../appshot-motion', async importOriginal => {
   }
 })
 
+// Revealing a draft is the seam where the app hides (or unmounts) the composer a gesture began in.
+const reveal = vi.hoisted(() => ({ focusOpenSession: vi.fn<typeof SessionStatesModule.focusOpenSession>() }))
+
+vi.mock('@/store/session-states', async importOriginal => {
+  const actual = await importOriginal<typeof SessionStatesModule>()
+  reveal.focusOpenSession.mockImplementation(actual.focusOpenSession)
+
+  return { ...actual, focusOpenSession: reveal.focusOpenSession }
+})
+
 const listeners = new Set<Parameters<ScreenshotApi['onRequest']>[0]>()
+const statusListeners = new Set<(status: ScreenshotStatus) => void>()
+const logLine = vi.fn<(line: string) => void>()
 const present = vi.fn<ScreenshotApi['present']>().mockResolvedValue('front')
 const land = vi.fn<ScreenshotApi['land']>().mockResolvedValue({ landsInMs: 230 })
 const capture = vi.fn<ScreenshotApi['capture']>()
@@ -66,15 +84,31 @@ const THUMB = 'data:image/png;base64,dGh1bWI='
 const png = new Uint8Array([1])
 const notepad = { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt - Notepad' }
 
-function mount(target: string, surfaceId: string, key = 'draft-a') {
-  const scope = { ...MAIN_COMPOSER_SCOPE, target, attachments: createComposerAttachmentScope() }
+interface MountOptions {
+  /** The composer's own agent (a draft is created for it). */
+  owner?: boolean
+  /** A draft's composer mounts with what was stashed for it. */
+  attachments?: ComposerAttachmentScope
+}
 
-  // What the composer's attachImageBlob does with an appshot screenshot: a chip tagged with its id (and app).
+function mount(target: string, surfaceId: string, key = 'draft-a', { owner, attachments }: MountOptions = {}) {
+  const scope = {
+    ...MAIN_COMPOSER_SCOPE,
+    ...(owner ? { connectionId: 'local', profile: 'fixture' } : {}),
+    target,
+    attachments: attachments ?? createComposerAttachmentScope()
+  }
+
+  // The pane's visibility: an inactive tab stays mounted, hidden.
+  const $visible = atom(true)
+
+  // What the composer's attachImageBlob does with an appshot screenshot: a chip tagged with its id (and app),
+  // in the gesture's destination draft when it has one.
   const attachImage = async (blob: Blob, isCurrent?: () => boolean, options?: ImageBlobOptions) => {
     const attached = await onAttach(blob, isCurrent, options)
 
     if (attached && options?.appshotId) {
-      scope.attachments.add({
+      ;(options.destination?.attachments() ?? scope.attachments).add({
         appshot: { id: options.appshotId, part: 'image', ...(options.appshotApp ? { app: options.appshotApp } : {}) },
         id: `image:${options.appshotId}`,
         kind: 'image',
@@ -99,14 +133,16 @@ function mount(target: string, surfaceId: string, key = 'draft-a') {
 
   const Wrapper = ({ children }: PropsWithChildren) => (
     <I18nProvider configClient={null}>
-      <ComposerScopeProvider value={scope}>
-        <ComposerSurfaceProvider value={surfaceId}>
-          <div data-composer-surface-id={surfaceId} data-composer-target={target}>
-            {children}
-            <Chips />
-          </div>
-        </ComposerSurfaceProvider>
-      </ComposerScopeProvider>
+      <PaneVisibleContext.Provider value={useStore($visible)}>
+        <ComposerScopeProvider value={scope}>
+          <ComposerSurfaceProvider value={surfaceId}>
+            <div data-composer-surface-id={surfaceId} data-composer-target={target}>
+              {children}
+              <Chips />
+            </div>
+          </ComposerSurfaceProvider>
+        </ComposerScopeProvider>
+      </PaneVisibleContext.Provider>
     </I18nProvider>
   )
 
@@ -119,8 +155,10 @@ function mount(target: string, surfaceId: string, key = 'draft-a') {
     }
   )
 
-  return Object.assign(hook, { scope })
+  return Object.assign(hook, { scope, $visible })
 }
+
+type Mounted = ReturnType<typeof mount>
 
 function bridge() {
   // Main answers `disabled` while window text is off (always on macOS).
@@ -138,7 +176,11 @@ function bridge() {
       present,
       land,
       openPermissionSettings: vi.fn(),
-      onStatus: () => () => undefined,
+      onStatus: callback => {
+        statusListeners.add(callback)
+
+        return () => statusListeners.delete(callback)
+      },
       capture,
       captureText,
       onRequest: callback => {
@@ -146,18 +188,25 @@ function bridge() {
 
         return () => listeners.delete(callback)
       }
-    } as ScreenshotApi
+    } as ScreenshotApi,
+    logLine
   }
 }
+
+const initialGatewayRoute = $activeGatewayRoute.get()
 
 afterEach(() => {
   cleanup()
   listeners.clear()
+  statusListeners.clear()
+  $activeGatewayRoute.set(initialGatewayRoute)
+  $sessionTiles.set([])
   $notifications.set([])
   captureText.mockReset()
   motion.allowed = true
   vi.clearAllMocks()
   delete window.hermesDesktop.screenshot
+  delete window.hermesDesktop.logLine
   markActiveComposer('main')
   $appshotEntries.set({})
   $readingAppshots.set({})
@@ -687,6 +736,8 @@ describe('screenshot window text', () => {
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
     expect(onAttachText.mock.calls[0]![1]?.isCurrent?.()).toBe(false)
+    await waitFor(() => expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot text dropped: image-removed'))
+    expect($notifications.get()).toEqual([])
   })
 
   it('drops text that arrives after the draft changed', async () => {
@@ -702,5 +753,246 @@ describe('screenshot window text', () => {
     await act(async () => answer({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }))
     expect(onAttachText).not.toHaveBeenCalled()
     expect($notifications.get()).toEqual([])
+    expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot text dropped: draft-closed')
+  })
+})
+
+type TextResult = Awaited<ReturnType<ScreenshotApi['captureText']>>
+
+const SLOT = { x: 40, y: 600, width: 52, height: 32 }
+const notes: TextResult = { ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }
+
+let drafts = 0
+
+/** Automatic and New chat: the draft opened in the background for the gesture, a tab that exists. */
+function draftCreator() {
+  // Each test its own draft: a session draft's stash outlives the test.
+  const stored = `appshot-draft-${++drafts}`
+
+  const off = registerAppshotDraftCreator(async (_dock, options) => {
+    $sessionTiles.set([{ storedSessionId: stored, runtimeId: 'runtime', dir: 'center' }])
+    options?.onBackgroundDraft?.(stored, 'runtime')
+  })
+
+  return { stored, off }
+}
+
+/**
+ * Revealing the draft, as the app does it: its tab comes to the front, which unmounts or hides the
+ * composer the gesture began in, and the draft's own composer mounts with what was stashed for it.
+ */
+function revealHides(origin: Mounted, how: 'unmounts' | 'hides') {
+  let destination: Mounted | undefined
+
+  reveal.focusOpenSession.mockImplementationOnce(stored => {
+    if (how === 'unmounts') {
+      origin.unmount()
+    } else {
+      act(() => origin.$visible.set(false))
+    }
+
+    const attachments = createComposerAttachmentScope()
+    attachments.$attachments.set(takeSessionDraft(stored).attachments)
+    destination = mount(`tile:${stored}`, 'tab', 'tab-draft', { attachments })
+
+    return 'tile'
+  })
+
+  return () => destination
+}
+
+// The slot is measured only where the chip really is: in the composer mounted last (the revealed draft's).
+const chipOnPage = async (id: string) =>
+  chipRoots().some(root => root.dataset.appshotId === id) ? new DOMRect(SLOT.x, SLOT.y, SLOT.width, SLOT.height) : null
+
+/** What attachPastedText does with an appshot's text while it is current: a text chip in its destination draft (else `scope`). */
+const attachTextTo = (scope: ComposerAttachmentScope) => async (_text: string, options?: PastedTextOptions) => {
+  if (!options?.isCurrent?.() || !options.appshot) {
+    return false
+  }
+
+  const { id, read } = options.appshot
+  ;(options.destination?.attachments() ?? scope).add({
+    appshot: { id, part: 'text', read, removed: [], owned: true },
+    id: `text:${id}`,
+    kind: 'file',
+    label: options.label ?? 'text'
+  })
+
+  return true
+}
+
+const parts = (scope: ComposerAttachmentScope) => scope.$attachments.get().map(attachment => [attachment.appshot?.id, attachment.appshot?.part])
+
+/** An appshot whose window text is still being read, landing after `route`; resolves the read when asked. */
+async function appshotWithPendingText(route: Parameters<Parameters<ScreenshotApi['onRequest']>[0]>[1]) {
+  const read = Promise.withResolvers<TextResult>()
+  capture.mockResolvedValueOnce({ ok: true, png, app: 'Notepad', text: true })
+  captureText.mockReturnValueOnce(read.promise)
+  motion.findAppshotThumb.mockImplementationOnce(chipOnPage)
+  await act(async () => listeners.forEach(listener => listener('request', route)))
+  await waitFor(() => expect(land).toHaveBeenCalledOnce())
+
+  return { id: onAttach.mock.calls[0]![2]!.appshotId!, answer: (result: TextResult) => act(async () => read.resolve(result)) }
+}
+
+describe('an appshot after the composer it began in is hidden or gone', () => {
+  it.each([
+    ['Automatic', 'auto', 'unmounts'],
+    ['Automatic', 'auto', 'hides'],
+    ['New chat', 'new', 'unmounts']
+  ] as const)('%s (%s): the landing and the window text reach the new draft after its reveal %s the composer', async (_case, destination, how) => {
+    bridge()
+    const { stored, off } = draftCreator()
+    const origin = mount('main', 'primary', `${destination}-${how}`, { owner: true })
+    const revealed = revealHides(origin, how)
+    onAttachText.mockImplementationOnce(attachTextTo(origin.scope.attachments))
+
+    const { id, answer } = await appshotWithPendingText({ destination, after: 'forward' })
+    expect(reveal.focusOpenSession).toHaveBeenCalledOnce()
+    expect(revealed()).toBeDefined()
+    // The slot is the chip in the revealed draft's composer, which settles under the copy.
+    expect(land).toHaveBeenCalledExactlyOnceWith('request', SLOT)
+    expect(motion.settleAppshot).toHaveBeenCalledExactlyOnceWith(id, 230)
+    await waitFor(() => expect($appshotEntries.get()[id]).toBeUndefined())
+    expect(chipRoots()).toHaveLength(1)
+    expect(heldRoots()).toEqual([])
+    expect(motion.fadeInAppshot).not.toHaveBeenCalled()
+
+    await answer(notes)
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    const options = onAttachText.mock.calls[0]![1]!
+    expect(options.destination?.stored).toBe(stored)
+    expect(options.isCurrent?.()).toBe(true)
+    expect(parts(revealed()!.scope.attachments)).toEqual([[id, 'image'], [id, 'text']])
+    expect(parts(origin.scope.attachments)).toEqual([])
+    expect($notifications.get()).toEqual([])
+    expect(logLine).not.toHaveBeenCalled()
+    off()
+  })
+
+  it('Current chat: the landing and the window text reach the draft the gesture began in', async () => {
+    bridge()
+    const origin = mount('main', 'primary', 'current-chat', { owner: true })
+    onAttachText.mockImplementationOnce(attachTextTo(origin.scope.attachments))
+
+    const { id, answer } = await appshotWithPendingText(forward)
+    expect(reveal.focusOpenSession).not.toHaveBeenCalled()
+    expect(land).toHaveBeenCalledExactlyOnceWith('request', SLOT)
+    expect(motion.settleAppshot).toHaveBeenCalledExactlyOnceWith(id, 230)
+
+    await answer(notes)
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(onAttachText.mock.calls[0]![1]!.destination).toBeUndefined()
+    expect(parts(origin.scope.attachments)).toEqual([[id, 'image'], [id, 'text']])
+    expect($notifications.get()).toEqual([])
+    expect(logLine).not.toHaveBeenCalled()
+  })
+
+  it('drops the text of a draft closed before it arrived, telling only desktop.log why', async () => {
+    bridge()
+    const { off } = draftCreator()
+    const origin = mount('main', 'primary', 'closed-draft', { owner: true })
+    const revealed = revealHides(origin, 'unmounts')
+
+    const { answer } = await appshotWithPendingText({ destination: 'auto', after: 'forward' })
+    revealed()!.unmount()
+    act(() => $sessionTiles.set([]))
+    await answer(notes)
+
+    expect(onAttachText).not.toHaveBeenCalled()
+    expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot text dropped: draft-closed')
+    expect($notifications.get()).toEqual([])
+    off()
+  })
+
+  it.each([
+    ['the gateway route changed', () => $activeGatewayRoute.set('another-profile')],
+    ['appshots were turned off', () => statusListeners.forEach(listener => listener({ enabled: false, state: 'disabled' }))]
+  ])('cancels the gesture when %s after its composer was gone, saying so once in the draft that has its picture', async (reason, change) => {
+    bridge()
+    const { off } = draftCreator()
+    const origin = mount('main', 'primary', `settings-${reason}`, { owner: true })
+    const revealed = revealHides(origin, 'unmounts')
+
+    const { id, answer } = await appshotWithPendingText({ destination: 'auto', after: 'forward' })
+    act(change)
+    await answer(notes)
+
+    expect(onAttachText).not.toHaveBeenCalled()
+    expect(parts(revealed()!.scope.attachments)).toEqual([[id, 'image']])
+    expect($notifications.get().map(({ message }) => message)).toEqual([copy.contextChanged])
+    expect(logLine).not.toHaveBeenCalled()
+    off()
+  })
+
+  it('lets go of its settings listeners once the window text and the landing settled', async () => {
+    bridge()
+    mount('main', 'primary', 'release')
+    const routeListeners = $activeGatewayRoute.lc
+
+    const { answer } = await appshotWithPendingText(forward)
+    // The landing settled; the text is still being read.
+    expect($activeGatewayRoute.lc).toBe(routeListeners + 1)
+    expect(statusListeners.size).toBe(1)
+
+    await answer(notes)
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    await waitFor(() => expect($activeGatewayRoute.lc).toBe(routeListeners))
+    expect(statusListeners.size).toBe(0)
+  })
+
+  it.each([
+    ['the capture failed', () => capture.mockResolvedValueOnce({ ok: false, reason: 'unavailable' })],
+    [
+      'the image was not attached',
+      () => {
+        capture.mockResolvedValueOnce({ ok: true, png })
+        onAttach.mockResolvedValueOnce(false)
+      }
+    ]
+  ])('lets go of its settings listeners when %s', async (outcome, arrange) => {
+    bridge()
+    mount('main', 'primary', `release-${outcome}`)
+    const routeListeners = $activeGatewayRoute.lc
+    arrange()
+
+    fire('gesture')
+    await waitFor(() => expect(capture).toHaveBeenCalledOnce())
+    await waitFor(() => expect($activeGatewayRoute.lc).toBe(routeListeners))
+    expect(statusListeners.size).toBe(0)
+    expect(captureText).not.toHaveBeenCalled()
+  })
+
+  it('lets go of its settings listeners after the bound when it never settles, and logs a text that comes later as stale', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      bridge()
+      mount('main', 'primary', 'never-settles')
+      const routeListeners = $activeGatewayRoute.lc
+      const read = Promise.withResolvers<TextResult>()
+      capture.mockResolvedValueOnce({ ok: true, png, text: true })
+      captureText.mockReturnValueOnce(read.promise)
+      await act(async () => listeners.forEach(listener => listener('gesture')))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(captureText).toHaveBeenCalledOnce()
+      expect($activeGatewayRoute.lc).toBe(routeListeners + 1)
+
+      await act(() => vi.advanceTimersByTimeAsync(APPSHOT_GESTURE_MS - 1))
+      expect($activeGatewayRoute.lc).toBe(routeListeners + 1)
+      expect(statusListeners.size).toBe(1)
+
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect($activeGatewayRoute.lc).toBe(routeListeners)
+      expect(statusListeners.size).toBe(0)
+
+      await act(async () => read.resolve(notes))
+      expect(onAttachText).not.toHaveBeenCalled()
+      expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot text dropped: stale')
+      expect($notifications.get()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
