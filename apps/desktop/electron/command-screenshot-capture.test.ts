@@ -31,7 +31,23 @@ describe('Command screenshot capture', () => {
     expect(await capture.take(7, request)).toEqual({ ok: false, reason: 'expired' })
 
     sources.mockResolvedValue([{ id: 'window:99:0', thumbnail: { isEmpty: () => false, toPNG: () => png } }])
-    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable', code: 'no-source' })
+  })
+
+  it('answers every failed thumbnail capture with the code it reports, once', async () => {
+    const sources = vi.fn<() => Promise<{ id: string; thumbnail: { isEmpty(): boolean; toPNG(): Uint8Array } }[]>>()
+    const failed = vi.fn()
+    const capture = createScreenshotCapture({ failed, getSources: sources, hasScreenPermission: () => true })
+    const take = () => capture.take(7, capture.request(7, window)!)
+
+    sources.mockResolvedValueOnce([])
+    expect(await take()).toEqual({ ok: false, reason: 'unavailable', code: 'no-source' })
+    sources.mockResolvedValueOnce([{ id: 'window:42:0', thumbnail: { isEmpty: () => true, toPNG: () => png } }])
+    expect(await take()).toEqual({ ok: false, reason: 'unavailable', code: 'no-frame' })
+    sources.mockRejectedValueOnce(new Error('no capturer'))
+    expect(await take()).toEqual({ ok: false, reason: 'unavailable', code: 'error' })
+    expect(await capture.take(7, 'unknown')).toEqual({ ok: false, reason: 'expired' })
+    expect(failed.mock.calls).toEqual([['no-source'], ['no-frame'], ['error'], ['expired']])
   })
 
   it('captures at Retina scale, bounded by 4096', async () => {
@@ -91,12 +107,12 @@ describe('Command screenshot capture', () => {
     expect(captureWindow).toHaveBeenCalledExactlyOnceWith(42, signal)
 
     captureWindow.mockResolvedValueOnce('no-source')
-    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable', code: 'no-source' })
     captureWindow.mockResolvedValueOnce(new Uint8Array())
-    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable', code: 'no-frame' })
     // A denied display-media grant rejects the frame read.
     captureWindow.mockRejectedValueOnce(new Error('Permission denied'))
-    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable', code: 'error' })
 
     let finish!: (value: Uint8Array | CaptureFailure) => void
     captureWindow.mockImplementationOnce(
@@ -133,16 +149,17 @@ describe('Command screenshot capture', () => {
     expect(captureWindow).not.toHaveBeenCalled()
   })
 
-  it('asks for the reason a capture failed, and drops it when the request went stale meanwhile', async () => {
+  it('asks for the reason a capture failed, drops it when the request went stale meanwhile, and reports each failure once', async () => {
+    const failed = vi.fn()
     const captureWindow = vi.fn<(id: number) => Promise<Uint8Array | CaptureFailure>>(async () => 'no-source')
     let answer!: (value: ScreenshotFailure) => void
     const explain = vi.fn((_target: ScreenshotWindow, _code: CaptureFailure) => new Promise<ScreenshotFailure>(resolve => (answer = resolve)))
-    const capture = createScreenshotCapture({ captureWindow, hasScreenPermission: () => true, explain })
+    const capture = createScreenshotCapture({ captureWindow, explain, failed, hasScreenPermission: () => true })
 
-    const failed = capture.take(7, capture.request(7, window)!)
+    const explained = capture.take(7, capture.request(7, window)!)
     await vi.waitFor(() => expect(explain).toHaveBeenCalledExactlyOnceWith(window, 'no-source'))
     answer({ ok: false, reason: 'protected', app: 'Signal' })
-    expect(await failed).toEqual({ ok: false, reason: 'protected', app: 'Signal' })
+    expect(await explained).toEqual({ ok: false, reason: 'protected', app: 'Signal' })
 
     const stale = capture.take(7, capture.request(7, window)!)
     await vi.waitFor(() => expect(explain).toHaveBeenCalledTimes(2))
@@ -150,5 +167,7 @@ describe('Command screenshot capture', () => {
     answer({ ok: false, reason: 'protected', app: 'Signal' })
     expect(await stale).toEqual({ ok: false, reason: 'expired' })
     expect(captureWindow).toHaveBeenCalledTimes(2)
+    // What failed, then what the person is told instead of it.
+    expect(failed.mock.calls).toEqual([['no-source', 'protected'], ['no-source', 'expired']])
   })
 })

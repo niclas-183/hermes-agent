@@ -15,7 +15,14 @@ interface ThumbnailCapture {
   }): Promise<ScreenshotSource[]>
 }
 
-type CaptureDependencies = { hasScreenPermission(): boolean } & (
+type CaptureDependencies = {
+  hasScreenPermission(): boolean
+  /**
+   * Told once of each capture that failed here, by its fixed code, for desktop.log; `prepare` reports its own.
+   * `told`: the reason `take` answers with when that is not the code itself.
+   */
+  failed?(code: CaptureFailure | 'expired', told?: ScreenshotFailure['reason']): void
+} & (
   | ThumbnailCapture
   | {
       captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<VerifyResult>): Promise<Uint8Array | CaptureFailure>
@@ -30,6 +37,19 @@ type CaptureDependencies = { hasScreenPermission(): boolean } & (
 /** A physical gesture grants one renderer one capture, not an arbitrary capture IPC. */
 export function createScreenshotCapture(deps: CaptureDependencies) {
   const { hasScreenPermission } = deps
+
+  const expired = (): ScreenshotFailure => {
+    deps.failed?.('expired')
+
+    return { ok: false, reason: 'expired' }
+  }
+
+  const unavailable = (code: CaptureFailure): ScreenshotFailure => {
+    deps.failed?.(code)
+
+    return { ok: false, reason: 'unavailable', code }
+  }
+
   let pending: { id: string; owner: number; window: ScreenshotWindow; expires: number } | null = null
   let generation = 0
   let busy = false
@@ -51,13 +71,13 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
     },
     async take(owner: number, id: unknown, signal?: AbortSignal): Promise<ScreenshotResult> {
       if (!pending || pending.id !== id || pending.owner !== owner) {
-        return { ok: false, reason: 'expired' }
+        return expired()
       }
 
       if (pending.expires <= Date.now()) {
         pending = null
 
-        return { ok: false, reason: 'expired' }
+        return expired()
       }
 
       const { window, id: requestId } = pending
@@ -75,7 +95,7 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
           if (deps.prepare) {
             const result = await deps.prepare(window, owner, requestId)
             if (result !== 'ready' && !(result instanceof Uint8Array)) {return result}
-            if (capturedGeneration !== generation || signal?.aborted) {return { ok: false, reason: 'expired' }}
+            if (capturedGeneration !== generation || signal?.aborted) {return expired()}
             if (result instanceof Uint8Array) {return { ok: true, png: result }}
           }
           const verify = deps.verify
@@ -84,17 +104,27 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
             : await deps.captureWindow(window.windowId, signal)
           const stale = () => capturedGeneration !== generation || signal?.aborted
           if (stale()) {
-            return { ok: false, reason: 'expired' }
+            return expired()
           }
 
           if (typeof shot !== 'string' && shot.length) {
             return { ok: true, png: shot }
           }
 
-          const failure: ScreenshotFailure =
-            typeof shot === 'string' && deps.explain ? await deps.explain(window, shot) : { ok: false, reason: 'unavailable' }
+          if (typeof shot !== 'string' || !deps.explain) {
+            return unavailable(typeof shot === 'string' ? shot : 'no-frame')
+          }
 
-          return stale() ? { ok: false, reason: 'expired' } : failure
+          const explained = await deps.explain(window, shot)
+          const failure: ScreenshotFailure = stale() ? { ok: false, reason: 'expired' } : explained
+
+          if (failure.reason === 'unavailable' || failure.reason === shot) {
+            deps.failed?.(shot)
+          } else {
+            deps.failed?.(shot, failure.reason)
+          }
+
+          return failure
         }
 
         // Retina detail, bounded for very large windows. No display fallback:
@@ -108,7 +138,7 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
         })
 
         if (capturedGeneration !== generation) {
-          return { ok: false, reason: 'expired' }
+          return expired()
         }
 
         const source = sources.find(
@@ -116,12 +146,12 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
         )
 
         if (!source || source.thumbnail.isEmpty()) {
-          return { ok: false, reason: 'unavailable' }
+          return unavailable(source ? 'no-frame' : 'no-source')
         }
 
         return { ok: true, png: source.thumbnail.toPNG() }
       } catch {
-        return { ok: false, reason: hasScreenPermission() ? 'unavailable' : 'screen-permission' }
+        return hasScreenPermission() ? unavailable('error') : { ok: false, reason: 'screen-permission' }
       } finally {
         busy = false
       }

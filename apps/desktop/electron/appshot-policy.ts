@@ -445,6 +445,7 @@ export async function approveAppshot(
   const { prompt, entry, scope } = vault ? passwordQuestion(name, options) : sensitiveQuestion(target, name, options, url)
   const answer = prompt ? await confirm(prompt) : null
   const decision = answer?.decision ?? 'once'
+  if (decision === 'unanswered' || decision === 'prompt-failed') {return { decision: 'unavailable', entry, code: decision }}
   if (decision !== 'once' && decision !== 'always') {return { decision: 'cancelled', entry }}
   // Without the choice a stored `minimal` applies, or the level is "Screenshot only", which offered nothing more.
   const approved = !prompt ? scope : offersChoice(prompt) && answer?.scope === 'level' && prompt.level !== 'image' ? prompt.level : 'minimal'

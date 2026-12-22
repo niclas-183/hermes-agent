@@ -766,6 +766,41 @@ describe('appshot chip layouts', () => {
     expect(within(chip()).queryByText(/characters/)).toBeNull()
   })
 
+  it('says in its detail why there is no window text, and no longer once there is some', async () => {
+    const why = 'Could not read this window.'
+    const told: ComposerAttachment = { ...image, appshot: { id: ID, part: 'image', app: 'Helium', textMissing: why } }
+    await renderComposer([told])
+    expect(chip().textContent).not.toContain(why)
+    expect(within(await openDetail()).getByText(why)).toBeDefined()
+    cleanup()
+
+    await renderComposer([told, text])
+    expect(within(await openDetail()).queryByText(why)).toBeNull()
+  })
+
+  it.each([
+    ['cut at the limit', { truncated: true }, 'This window has more text than Hermes attaches: only the first 200,000 characters are included.'],
+    ['read in part', { truncated: false, partial: true }, 'Some of this window’s text couldn’t be read, so parts of it may be missing.']
+  ] as const)('says that its window text is incomplete, and why, when it was %s', async (_case, gap, why) => {
+    await renderComposer(appshot({ ...read, ...gap }))
+    expect(summaryLine(within(chip()).getByText('Text incomplete'))).toBe('Text incomplete · 12,400 characters')
+    expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title · Text incomplete')
+    expect(within(await openDetail()).getByText(why)).toBeDefined()
+    cleanup()
+
+    setPortalDensity('compact')
+    await renderComposer(appshot({ ...read, ...gap }))
+    expect(within(chip()).getByText('Text incomplete · URL')).toBeDefined()
+    cleanup()
+
+    // Without the text there is nothing incomplete.
+    setPortalDensity('comfortable')
+    const [shot, file] = appshot({ ...read, ...gap })
+    await renderComposer([shot!, { ...file!, appshot: { id: ID, stamp: STAMP, part: 'text', read: { ...read, ...gap }, removed: ['text'], owned: true } }])
+    expect(within(chip()).queryByText('Text incomplete')).toBeNull()
+    expect(within(await openDetail()).queryByText(why)).toBeNull()
+  })
+
   it('marks extra parts with a + on the thumbnail in both layouts, never on the picture alone', async () => {
     for (const density of ['comfortable', 'compact'] as const) {
       setPortalDensity(density)

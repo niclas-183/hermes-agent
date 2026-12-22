@@ -35,6 +35,8 @@ export interface AppshotText {
   context: AppshotWindowContext
   text: string
   truncated: boolean
+  /** Fresh from main only, never in a saved file: some of the window could not be read, so `text` may lack parts. */
+  partial?: true
   /** How many credential-like values main replaced with `«redacted:…»` in the title, URL and text. */
   redactions?: number
 }

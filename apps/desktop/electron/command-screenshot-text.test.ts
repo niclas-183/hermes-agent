@@ -513,6 +513,8 @@ describe('renderer result and log', () => {
       truncated: false,
       redactions: 0
     })
+    // Incomplete text says so; with none at all the notice does.
+    expect(toScreenshotTextResult({ ...parsedOk, partial: true })).toMatchObject({ text: ok.text, partial: true })
     expect(toScreenshotTextResult({ ...parsedOk, text: '', partial: true, source: 'none' })).toEqual({
       ok: true,
       context: notepad,

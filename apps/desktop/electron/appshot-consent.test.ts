@@ -239,12 +239,12 @@ describe('appshot consent window', () => {
   })
 
   it.each([{ width: 0, height: 100 }, { width: 420, height: Number.NaN }, 'big', null])(
-    'cancels on a malformed card size (%s)',
+    'says the prompt failed on a malformed card size (%s), which nobody chose',
     async size => {
       const prompt = open()
       prompt.fit(size)
 
-      expect(await prompt.settled()).toBe('cancel')
+      expect(await prompt.settled()).toBe('prompt-failed')
       expect(prompt.window.visible).toBe(false)
       expectTornDown(prompt)
     }
@@ -390,10 +390,12 @@ describe('appshot consent window', () => {
     expect(await prompt.answer()).toEqual({ decision: 'once', scope: 'minimal' })
   })
 
-  const ENDINGS: [string, (prompt: ReturnType<typeof open>) => void][] = [
-    ['abort', prompt => prompt.controller.abort()],
+  // `cancel` is the person's own answer; what the prompt itself ran into has its own name.
+  const ENDINGS: [string, AppshotAnswer['decision'], (prompt: ReturnType<typeof open>) => void][] = [
+    ['abort', 'cancel', prompt => prompt.controller.abort()],
     [
       'Esc',
+      'cancel',
       prompt => {
         const preventDefault = vi.fn()
         prompt.window.webContents.emit('before-input-event', { preventDefault }, { key: 'a' })
@@ -404,6 +406,7 @@ describe('appshot consent window', () => {
     ],
     [
       'blur',
+      'cancel',
       prompt => {
         prompt.window.focused = false
         prompt.window.emit('blur')
@@ -411,18 +414,20 @@ describe('appshot consent window', () => {
     ],
     [
       'navigation',
+      'prompt-failed',
       prompt => {
         const preventDefault = vi.fn()
         prompt.window.webContents.emit('will-navigate', { preventDefault })
         expect(preventDefault).toHaveBeenCalledOnce()
       }
     ],
-    ['the timeout', () => void vi.advanceTimersByTime(30_000)],
-    ['a load failure', prompt => prompt.window.load.reject(new Error('ERR_ABORTED'))],
-    ['an allowed answer', prompt => prompt.send(DECIDE, 'once')]
+    ['the timeout', 'unanswered', () => void vi.advanceTimersByTime(30_000)],
+    ['a crash of its page', 'prompt-failed', prompt => prompt.window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })],
+    ['a load failure', 'prompt-failed', prompt => prompt.window.load.reject(new Error('ERR_ABORTED'))],
+    ['an allowed answer', 'once', prompt => prompt.send(DECIDE, 'once')]
   ]
 
-  it.each(ENDINGS)('%s ends it: hidden, then destroyed, IPC removed and the watch stopped', async (name, end) => {
+  it.each(ENDINGS)('%s ends it as %s: hidden, then destroyed, IPC removed and the watch stopped', async (_name, decision, end) => {
     const { watch, stop } = watcher()
     const prompt = open({ watch })
     prompt.fit()
@@ -432,9 +437,23 @@ describe('appshot consent window', () => {
 
     end(prompt)
 
-    expect(await prompt.settled()).toBe(name === 'an allowed answer' ? 'once' : 'cancel')
+    expect(await prompt.settled()).toBe(decision)
     expectTornDown(prompt)
     expect(stop).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    ['was not up when its time ran out', () => void vi.advanceTimersByTime(30_000)],
+    ['did not load', (prompt: ReturnType<typeof open>) => prompt.window.load.reject(new Error('ERR_FAILED'))],
+    ['was gone before it was up', (prompt: ReturnType<typeof open>) => prompt.window.destroy()]
+  ])('never takes a prompt nobody saw for an answer: it %s', async (_case, end) => {
+    const prompt = open()
+    end(prompt)
+
+    expect(await prompt.settled()).toBe('prompt-failed')
+    expect(prompt.window.visible).toBe(false)
+    expect(prompt.ipc.handlers.size).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 

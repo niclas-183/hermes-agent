@@ -929,6 +929,62 @@ describe('useComposerActions oversized paste rejection', () => {
   })
 })
 
+describe('useComposerActions for a caller with its own notice (an appshot)', () => {
+  afterEach(() => {
+    $notifications.set([])
+    Reflect.deleteProperty(window, 'hermesDesktop')
+    vi.clearAllMocks()
+  })
+
+  const render = (bridge: object) => {
+    $notifications.set([])
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: bridge })
+
+    return renderHook(() =>
+      useComposerActions({ activeSessionId: null, currentCwd: '/test', requestGateway: vi.fn(), scope: createComposerActionsScope() })
+    ).result
+  }
+
+  const createComposerActionsScope = () => ({
+    add: vi.fn<(attachment: ComposerAttachment) => void>(),
+    remove: vi.fn(() => null),
+    target: 'main',
+    update: vi.fn(() => true),
+    updateIfCurrent: vi.fn(() => true)
+  })
+
+  const picture = () => new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })
+
+  it.each([
+    ['the write failed', async () => Promise.reject(new Error('ENOSPC: no space left on device')), new Error('ENOSPC: no space left on device')],
+    ['no path came back', async () => '', undefined]
+  ])('leaves a picture that was not saved to that caller, with the error, when %s, and tells anyone else itself', async (_case, saveImageBuffer, error) => {
+    const result = render({ saveImageBuffer })
+    const onSaveError = vi.fn()
+
+    await expect(result.current.attachImageBlob(picture(), () => true, { onSaveError })).resolves.toBe(false)
+    expect(onSaveError.mock.calls).toEqual([[error]])
+    expect($notifications.get()).toEqual([])
+    await expect(result.current.attachImageBlob(picture())).resolves.toBe(false)
+    expect($notifications.get()).toHaveLength(1)
+  })
+
+  it.each([
+    ['an ordinary write failure', 'EACCES: permission denied', false],
+    ['the size cap', 'savePastedText: text is too large (70000000 bytes; limit 67108864).', true]
+  ])('leaves a text that was not saved to that caller, with the error, on %s, and tells anyone else itself', async (_case, message, consumed) => {
+    const result = render({ savePastedText: async () => Promise.reject(new Error(message)) })
+    const onSaveError = vi.fn()
+
+    // Never "consumed": nothing told the person yet.
+    await expect(result.current.attachPastedText('notes', { onSaveError })).resolves.toBe(false)
+    expect(onSaveError.mock.calls).toEqual([[new Error(message)]])
+    expect($notifications.get()).toEqual([])
+    await expect(result.current.attachPastedText('notes')).resolves.toBe(consumed)
+    expect($notifications.get()).toHaveLength(1)
+  })
+})
+
 describe('attachImagePath thumbnail separation', () => {
   // Full-resolution data URL the local bridge returns for a pasted screenshot.
   // Content is irrelevant — the mock bitmap below reports 4000×3000 so the

@@ -38,6 +38,8 @@ export type ComposerAppshot =
        * text once that is gone. A label only: never part of what the model reads.
        */
       app?: string
+      /** Why it came without its window text, as the person was told: kept for whoever missed the notice. */
+      textMissing?: string
     }
   | {
       id: string

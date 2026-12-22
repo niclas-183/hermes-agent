@@ -15,7 +15,7 @@ const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
 
 /** What the consent window resolves: `minimal` unless the person picked everything. */
-const answer = (decision: AppshotDecision, scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
+const answer = (decision: AppshotAnswer['decision'], scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
 /** `entries` allowed with everything the level says, as a file from before the choice has them. */
 const allowedAtLevel = (options: AppshotOptions, ...entries: string[]) =>
   entries.reduce((next, entry) => alwaysAllow(next, entry, 'full'), options)
@@ -222,6 +222,15 @@ describe('sensitive sites', () => {
       entry: 'mail.google.com'
     })
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'info', choice: true })
+  })
+
+  it.each(['unanswered', 'prompt-failed'] as const)('approves nothing for a question that ended as %s, and says so apart from a cancel', async decision => {
+    const verify = vi.fn().mockResolvedValue('ok')
+    const confirm = vi.fn().mockResolvedValue(answer(decision, 'level'))
+    const signal = { ...browser, process: 'signal.exe' }
+
+    expect(await approveAppshot(signal, readOptions(), confirm, verify)).toEqual({ decision: 'unavailable', entry: 'signal.exe', code: decision })
+    expect(verify).not.toHaveBeenCalled()
   })
 
   it('asks by the process when a readable address is on no sensitive site', async () => {

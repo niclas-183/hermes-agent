@@ -12,7 +12,6 @@ import {
 
 import {
   type AppshotAnswer,
-  type AppshotDecision,
   type AppshotPick,
   type AppshotPrompt,
   type ConsentEvent,
@@ -151,12 +150,14 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       let armTimer: ReturnType<typeof setTimeout> | undefined
       let stopWatch: () => void = () => undefined
       const cancel = () => finish('cancel')
-      const timer = setTimeout(cancel, TIMEOUT_MS)
+      const fail = () => finish('prompt-failed')
+      // Not shown by then, the page never came up: nobody left it unanswered.
+      const timer = setTimeout(() => finish(shown ? 'unanswered' : 'prompt-failed'), TIMEOUT_MS)
 
       const fromPrompt = (event: IpcMainEvent | IpcMainInvokeEvent) =>
         !answered && event.sender === contents && event.senderFrame === contents.mainFrame
 
-      function finish(decision: AppshotDecision, scope: AppshotPick = 'minimal') {
+      function finish(decision: AppshotAnswer['decision'], scope: AppshotPick = 'minimal') {
         if (answered) {
           return
         }
@@ -208,7 +209,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         const { width, height } = (size && typeof size === 'object' ? size : {}) as Record<string, unknown>
 
         if (!positive(width) || !positive(height)) {
-          return cancel()
+          return fail()
         }
 
         window.setBounds(place(Math.min(Math.ceil(width), maxWidth), Math.min(Math.ceil(height), maxHeight)))
@@ -241,8 +242,9 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       signal.addEventListener('abort', cancel, { once: true })
       contents.on('will-navigate', event => {
         event.preventDefault()
-        cancel()
+        fail()
       })
+      contents.on('render-process-gone', fail)
       contents.on('before-input-event', (event, input) => {
         if (input.key === 'Escape') {
           event.preventDefault()
@@ -250,8 +252,8 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         }
       })
       window.once('blur', cancel)
-      window.once('closed', cancel)
-      void window.loadURL(url.href).catch(cancel)
+      window.once('closed', () => finish(shown ? 'cancel' : 'prompt-failed'))
+      void window.loadURL(url.href).catch(fail)
     })
   }
 }

@@ -24,7 +24,8 @@ export type AppshotScope = 'minimal' | 'info' | 'full'
 export type AppshotPick = 'minimal' | 'level'
 /** What the consent window resolves. `scope` counts for an Allow only; `minimal` unless the card offered the choice and the person picked everything. */
 export interface AppshotAnswer {
-  decision: AppshotDecision
+  /** Beside the person's own: `unanswered`: it was shown, but they did not answer in time; `prompt-failed`: they never got to. */
+  decision: AppshotDecision | 'unanswered' | 'prompt-failed'
   scope: AppshotPick
 }
 export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
@@ -132,9 +133,17 @@ export type VerifyResult = 'ok' | 'not-in-front' | 'protected' | 'verify-failed'
 /**
  * Why a selected window's capture came to nothing, for desktop.log: `unidentified`: nobody could say whose window
  * it is, so nothing was tried; `no-source`: Windows did not list the window; `no-frame`: it was listed but gave no
- * picture; the check's own answers; `error`: anything else that threw.
+ * picture; the check's own answers; the question's own ends (`AppshotAnswer`); `error`: anything else that threw.
  */
-export type CaptureFailure = 'unidentified' | 'no-source' | 'no-frame' | 'timeout' | 'cancelled' | 'error' | Exclude<VerifyResult, 'ok'>
+export type CaptureFailure =
+  | 'unidentified'
+  | 'no-source'
+  | 'no-frame'
+  | 'timeout'
+  | 'cancelled'
+  | 'error'
+  | Exclude<VerifyResult, 'ok'>
+  | Exclude<AppshotAnswer['decision'], AppshotDecision>
 
 /** An app whose own setting for screenshots Hermes can name; its text is `protectedHints` in appshot-copy.ts. */
 export type ProtectionHint = 'signal'
@@ -148,13 +157,21 @@ export type ScreenshotResult =
        * path redacts it; absent when unidentified, or when it is a denied name nobody was asked about.
        */
       app?: string
+      /** Beside `text`: the read is for app info alone, so no window text can be missing. */
+      infoOnly?: true
       /**
        * Windows only: main started reading this window's text, which `captureText` hands over once done. Absent
        * for a `minimal` capture: `captureText` still names its app, but nothing is being read.
        */
       text?: true
     }
-  | { ok: false; reason: 'expired' | 'screen-permission' | 'unavailable' | 'cancelled' }
+  /**
+   * `expired`: the request is no longer the pending one, came too late, or was dropped by a settings change or
+   * because its chat takes no appshots any more. `cancelled`: the person's own answer.
+   */
+  | { ok: false; reason: 'expired' | 'screen-permission' | 'cancelled' }
+  /** `code`: the one desktop.log names for it, so what the person is told can be found there. */
+  | { ok: false; reason: 'unavailable'; code?: CaptureFailure }
   /** The person allowed it (`app`: the list entry asked about, or the browser's name), but it was not back in front in time. */
   | { ok: false; reason: 'not-in-front'; app: string }
   /** A Windows sign-in, UAC or security prompt: never captured, not even as a picture. */
@@ -195,6 +212,8 @@ export type ScreenshotTextResult =
       notice?: 'elevated' | 'unavailable'
       text: string
       truncated: boolean
+      /** The read lost some of the window's text or was cut short, so `text` may lack parts of it; never for links alone. */
+      partial?: true
       /** How many values main redacted in the title, URL and text together. */
       redactions: number
     }
@@ -202,7 +221,8 @@ export type ScreenshotTextResult =
   | { ok: false; reason: 'denied'; app: string }
   /** The title, app name or URL host names a password manager or sign-in window: no title, URL or text. */
   | { ok: false; reason: 'denied-name' }
-  | { ok: false; reason: 'disabled' | 'unavailable' }
+  /** `settings-changed`: an appshot setting changed first, so the read was dropped. */
+  | { ok: false; reason: 'disabled' | 'settings-changed' | 'unavailable' }
 
 export interface ScreenshotApi {
   getSettings(): Promise<ScreenshotStatus>

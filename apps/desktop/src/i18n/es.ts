@@ -1784,7 +1784,7 @@ export const esOverrides = {
       saveFailed: 'No se pudo confirmar el cambio del atajo. Reinténtalo para comprobar su ajuste actual.',
       permissionFailed:
         'No se pudieron abrir los Ajustes del Sistema. Abre Privacidad y seguridad manualmente y reinténtalo.',
-      captureFailed: 'No se pudo capturar la ventana frontal. No se adjuntó ni se envió nada.',
+      captureFailed: 'No se pudo capturar la ventana frontal. No se adjuntó ni se envió nada. Inténtalo de nuevo.',
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.',
       includeTextTitle: 'Incluir el texto de la ventana',
       includeTextDesc:

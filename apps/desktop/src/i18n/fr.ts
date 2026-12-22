@@ -1790,7 +1790,7 @@ export const frOverrides = {
       saveFailed: 'Impossible de confirmer la modification du raccourci. Réessayez pour vérifier son réglage actuel.',
       permissionFailed:
         "Impossible d'ouvrir les Réglages Système. Ouvrez manuellement Confidentialité et sécurité, puis réessayez.",
-      captureFailed: "Impossible de capturer la fenêtre au premier plan. Rien n'a été joint ni envoyé.",
+      captureFailed: "Impossible de capturer la fenêtre au premier plan. Rien n'a été joint ni envoyé. Réessayez.",
       contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée.",
       includeTextTitle: 'Inclure le texte de la fenêtre',
       includeTextDesc:

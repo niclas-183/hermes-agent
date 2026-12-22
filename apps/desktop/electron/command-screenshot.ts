@@ -209,16 +209,15 @@ export function installCommandScreenshot({
             // Consent and every check are through, and the grab is asked for first: it takes long enough
             // for the page to load and for the helper's `still` answer.
             if (chordSeen && !chordSeen.warm) {prewarmOverlay(chordSeen)}
-            const shot = await grab
-            if (typeof shot === 'string') {logFailure(shot)}
-            return shot
+            return grab
           },
           explain: explainFailure,
+          failed: logFailure,
           hasScreenPermission,
           prepare,
           verify: checkTarget
         }
-      : { getSources: options => desktopCapturer.getSources(options), hasScreenPermission }
+      : { failed: logFailure, getSources: options => desktopCapturer.getSources(options), hasScreenPermission }
   )
 
   const recipients = new Map<number, () => void>()
@@ -248,7 +247,8 @@ export function installCommandScreenshot({
   // A request on the early grab's path, by requestId: its grab, which `prepare` takes instead of asking.
   const earlyGrabs = new Map<string, Promise<GrabResult>>()
   // Window text runs beside the image capture, keyed by its requestId; nothing on the image path awaits it.
-  const textJobs = new Map<string, { owner: number; scope: AppshotScope; promise: Promise<WindowTextResult> }>()
+  // Without a promise, a settings change dropped the read before anyone came for it.
+  const textJobs = new Map<string, { owner: number; scope: AppshotScope; promise: Promise<WindowTextResult> | null }>()
   let textGeneration = 0
 
   try {
@@ -260,9 +260,12 @@ export function installCommandScreenshot({
     // Missing or malformed device preference must never opt the user in.
   }
 
+  // The text goes at once; the job stays for its TTL, so whoever comes for it learns why it is gone.
   const clearTextJobs = () => {
     textGeneration += 1
-    textJobs.clear()
+    textJobs.forEach(job => {
+      job.promise = null
+    })
   }
 
   const clearCaptures = () => {
@@ -301,9 +304,10 @@ export function installCommandScreenshot({
     return verify(resolveCommandScreenshotMonitorPath(app.getAppPath(), 'win32'), target)
   }
 
-  // One line per failed capture: a fixed code, never the app, title or address.
-  function logFailure(code: CaptureFailure) {
-    log(`[screenshot] appshot capture failed: ${code}`)
+  // One line per failed capture: a fixed code, never the app, title or address. `told`: what the person hears
+  // about instead, when that is not what failed.
+  function logFailure(code: CaptureFailure | 'expired', told?: ScreenshotFailure['reason']) {
+    log(`[screenshot] appshot capture failed: ${code}${told ? ` -> ${told}` : ''}`)
   }
 
   /**
@@ -315,7 +319,7 @@ export function installCommandScreenshot({
     const asked = chordSeen?.asked
     const found = code === 'protected' || code === 'not-in-front' ? code : await checkTarget(target)
     if (found === 'protected') {return protectedFailure(target)}
-    return found === 'not-in-front' && asked && !FRAME_FAILURES.has(code) ? { ok: false, reason: found, app: asked } : { ok: false, reason: 'unavailable' }
+    return found === 'not-in-front' && asked && !FRAME_FAILURES.has(code) ? { ok: false, reason: found, app: asked } : { ok: false, reason: 'unavailable', code }
   }
 
   // The URL goes straight to the site matcher in approveAppshot and no further.
@@ -373,12 +377,21 @@ export function installCommandScreenshot({
     setTimeout(() => earlyGrabs.delete(requestId), TEXT_JOB_TTL_MS).unref?.()
   }
 
+  /** The settings changed or its chat takes no appshots any more: what the request had already started goes with it. */
+  function dropped(request: string) {
+    logFailure('expired')
+    textJobs.delete(request)
+    overlay?.cancel(request)
+    timing?.flightDone(request)
+    return { ok: false, reason: 'expired' } as const
+  }
+
   // The early grab: its PNG, or the fallback capture with today's target check (allowed already, so no prompt).
   // None for a window whose app started to block screenshots since the gate: its text read is dropped too.
-  async function takeEarly(early: Promise<GrabResult>, owner: number, target: ScreenshotWindow) {
+  async function takeEarly(early: Promise<GrabResult>, owner: number, target: ScreenshotWindow, request: string) {
     const { signal } = lifetime
     const grab = await early
-    if (signal.aborted || !recipients.has(owner) || 'cancelled' in grab) {return { ok: false, reason: 'cancelled' } as const}
+    if (signal.aborted || !recipients.has(owner) || 'cancelled' in grab) {return dropped(request)}
     if ('png' in grab) {return grab.png}
     if (grab.code === 'protected') {
       logFailure(grab.code)
@@ -392,7 +405,7 @@ export function installCommandScreenshot({
     const early = earlyGrabs.get(request)
     if (early) {
       earlyGrabs.delete(request)
-      return takeEarly(early, owner, target)
+      return takeEarly(early, owner, target, request)
     }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
@@ -401,13 +414,13 @@ export function installCommandScreenshot({
     const { entry } = approval
     const about = entry ?? targetName(target)
     timing?.mark(request, 'policy')
-    if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
+    if (signal.aborted || !recipients.has(owner)) {return dropped(request)}
     if ('code' in approval) {
       logFailure(approval.code)
       if (approval.decision === 'protected') {return protectedFailure(target)}
       return approval.decision === 'not-in-front'
         ? { ok: false, reason: approval.decision, app: about } as const
-        : { ok: false, reason: approval.decision } as const
+        : { ok: false, reason: approval.decision, code: approval.code } as const
     }
     if (!('scope' in approval)) {return { ok: false, reason: approval.decision } as const}
     if (approval.decision === 'always' && entry) {
@@ -782,7 +795,12 @@ export function installCommandScreenshot({
         const app = seen && chipAppName(seen)
         // The chip names the app and says the text is coming from its first frame, before the read is done.
         // A minimal read is only the app's name, so no text is coming.
-        result = { ...result, ...(app ? { app } : {}), ...(job && job.scope !== 'minimal' ? { text: true as const } : {}) }
+        result = {
+          ...result,
+          ...(app ? { app } : {}),
+          ...(job?.scope === 'info' ? { infoOnly: true as const } : {}),
+          ...(job && job.scope !== 'minimal' ? { text: true as const } : {})
+        }
         timing?.mark(requestId, 'image')
         startPresentation(requestId, owner, win, result.png, motion === true, seen)
       }
@@ -830,8 +848,12 @@ export function installCommandScreenshot({
     // Already bounded: extractWindowText kills the helper at its deadline and never rejects.
     const result = await job.promise
 
+    if (!result || current !== textGeneration) {
+      return { ok: false, reason: 'settings-changed' }
+    }
+
     // A level change drops every job, so a job's scope is never above the level.
-    return current === textGeneration ? toScreenshotTextResult(result, job.scope === 'info' ? 'info' : options.level) : { ok: false, reason: 'disabled' }
+    return toScreenshotTextResult(result, job.scope === 'info' ? 'info' : options.level)
   })
   handle('permission', async (_event, kind) => {
     if (!mac) {

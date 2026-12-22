@@ -1486,7 +1486,7 @@ export const zhOverrides = {
       loadFailed: '无法读取快捷键状态。请重试以检查当前设置。',
       saveFailed: '无法确认快捷键更改。请重试以检查当前设置。',
       permissionFailed: '无法打开系统设置。请手动打开“隐私与安全性”，然后重试。',
-      captureFailed: '无法截取最前面的窗口。未附加或发送任何内容。',
+      captureFailed: '无法截取最前面的窗口。未附加或发送任何内容。请重试。',
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。',
       includeTextTitle: '包含窗口文本',
       includeTextDesc:

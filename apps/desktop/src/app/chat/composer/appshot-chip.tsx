@@ -39,6 +39,8 @@ import { $portalDensity } from '@/store/portal-density'
 import { requestRoute } from '@/store/recovery-requests'
 import { $retiredTips, $tipsEnabled, $tipShownAt, retireTips } from '@/store/tips'
 
+import { SCREENSHOT_TEXT_MAX_CHARS } from '../../../../electron/command-screenshot-types'
+
 import { removeAppshotTextPart } from './appshot-actions'
 import { fadeAppshotSwap, forgetAppshot, playAppshotEntrance } from './appshot-motion'
 import { $appshotEntries, $readingAppshots } from './appshot-presence'
@@ -90,11 +92,18 @@ interface AppshotModel {
   uploadState?: ComposerAttachment['uploadState']
   /** Credential-like values main redacted in the parts still included. */
   redactions: number
+  /** Why the window text still included is not all of it. */
+  textGap?: 'truncated' | 'partial'
+  /** Composer only: why there is no window text, as its notice said. */
+  textMissing?: string
   /** Composer only: main is still reading the window text. */
   reading?: boolean
 }
 
 const NO_PARTS: AppshotIncludedParts = { app: undefined, text: undefined, title: undefined, url: undefined }
+
+const textGapOf = (read: AppshotText, parts: AppshotIncludedParts): AppshotModel['textGap'] =>
+  !parts.text ? undefined : read.truncated ? 'truncated' : read.partial ? 'partial' : undefined
 
 // Worst first: an error on either half outranks an upload still running on either.
 const UPLOAD_STATES_WORST_FIRST = ['error', 'uploading'] as const
@@ -145,6 +154,7 @@ const listFormat = (locale: string, names: Array<string | false | undefined>) =>
  */
 function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string) {
   const { app, parts } = model
+  const gap = model.textGap && c.textIncomplete
   const names = listFormat(locale, [
     parts.text && copy.includesText,
     parts.url && copy.includesUrl,
@@ -153,10 +163,10 @@ function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, l
   ])
 
   if (names && app) {
-    return copy.chipLabel(app, names)
+    return [copy.chipLabel(app, names), gap].filter(Boolean).join(' · ')
   }
 
-  return [appshotNames(copy, c, model).title, app ? undefined : includesTip(c, parts, locale)].filter(Boolean).join(' · ')
+  return [appshotNames(copy, c, model).title, app ? undefined : includesTip(c, parts, locale), gap].filter(Boolean).join(' · ')
 }
 
 /** The chip's tooltip: "Includes window text, link targets and the address"; none for the picture alone. */
@@ -171,7 +181,7 @@ function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): 
   return names ? c.includesTip(names) : undefined
 }
 
-/** The wide chip's second line, most important first: "Window text", "12,150 characters", "3 links";
+/** The wide chip's second line, most important first: "Window text" ("Text incomplete"), "12,150 characters", "3 links";
  *  "App info"; "Reading window text…" while main still reads it; or "Screenshot only" (none when that
  *  is already the chip's name). */
 function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string): string[] {
@@ -182,15 +192,15 @@ function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale
   }
 
   const format = new Intl.NumberFormat(locale).format
-  const read = parts.text ? [copy.windowText, copy.characters(parts.text.length, format(parts.text.length))] : [c.appInfo]
+  const read = parts.text ? [model.textGap ? c.textIncomplete : copy.windowText, copy.characters(parts.text.length, format(parts.text.length))] : [c.appInfo]
   const links = parts.links ? [c.linkCount(parts.links.length, format(parts.links.length))] : []
 
   return [...read, ...links]
 }
 
 /** The flat chip's one badge: "Text · URL", "Info" for a window title or an app name alone, none for the picture alone. */
-function flatMarkers(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts): string | undefined {
-  const markers = [parts.text && copy.markerText, parts.url && copy.markerUrl, parts.links && c.links].filter(Boolean)
+function flatMarkers(copy: AppshotCopy, c: ChipCopy, { parts, textGap }: AppshotModel): string | undefined {
+  const markers = [parts.text && (textGap ? c.textIncomplete : copy.markerText), parts.url && copy.markerUrl, parts.links && c.links].filter(Boolean)
 
   return markers.length ? markers.join(' · ') : parts.title || parts.app ? c.infoBadge : undefined
 }
@@ -364,7 +374,7 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
   const c = appshotCopy(locale)
   const { app, detail } = appshotLabel(appshotNames(copy, c, model).app, model.parts)
   const name = detail ? `${app} · ${detail}` : app
-  const markers = variant === 'flat' && !model.reading ? flatMarkers(copy, c, model.parts) : undefined
+  const markers = variant === 'flat' && !model.reading ? flatMarkers(copy, c, model) : undefined
   const summary = variant === 'wide' ? wideSummary(copy, c, model, locale) : []
   const ref = useSwapFade<HTMLSpanElement>([name, markers, model.reading, ...summary].join('\n'))
 
@@ -641,6 +651,13 @@ function AppshotDetail({
   const characters = parts.text ? copy.characters(parts.text.length, format(parts.text.length)) : ''
   const names = appshotNames(copy, c, model)
 
+  const textNote =
+    model.textGap === 'truncated'
+      ? c.textGaps.truncated(format(SCREENSHOT_TEXT_MAX_CHARS))
+      : model.textGap
+        ? c.textGaps.partial
+        : !parts.text && model.textMissing
+
   return (
     <PopoverContent
       align="start"
@@ -770,6 +787,14 @@ function AppshotDetail({
           />
         )}
       </ul>
+      {textNote && (
+        <p
+          className="border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
+          data-slot="appshot-text-gap"
+        >
+          {textNote}
+        </p>
+      )}
       {model.redactions > 0 && (
         <p
           className="border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
@@ -803,20 +828,24 @@ export function ComposerAppshotChip({
   const lightbox = useAttachmentImageLightbox(image, () => triggerRef.current)
   const id = image.appshot?.id ?? ''
   const textTag = text?.appshot?.part === 'text' ? text.appshot : undefined
-  const app = textTag?.read.context.app ?? (image.appshot?.part === 'image' ? image.appshot.app : undefined) ?? ''
+  const imageTag = image.appshot?.part === 'image' ? image.appshot : undefined
+  const app = textTag?.read.context.app ?? imageTag?.app ?? ''
   const held = useStore($appshotEntries)[id] === 'held'
   const reading = Boolean(useStore($readingAppshots)[id]) && !textTag
+  const parts = textTag ? appshotIncludedParts(textTag.read, textTag.removed) : NO_PARTS
 
   const model: AppshotModel = {
     id,
     app,
-    parts: textTag ? appshotIncludedParts(textTag.read, textTag.removed) : NO_PARTS,
+    parts,
     process: textTag?.read.context.process,
     thumbnail: image.thumbnailUrl || image.previewUrl,
     image: image.previewUrl || image.thumbnailUrl,
     imageIsFull: Boolean(image.previewUrl),
     uploadState: worstUploadState(image, text),
     redactions: textTag ? appshotRedactions(textTag.read, textTag.removed) : 0,
+    textGap: textTag && textGapOf(textTag.read, parts),
+    textMissing: imageTag?.textMissing,
     reading
   }
 
@@ -934,16 +963,18 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const { download, saving } = useImageDownload(zoomSrc ?? undefined)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const parts = read ? appshotIncludedParts(read) : NO_PARTS
 
   const model: AppshotModel = {
     id: group.id,
     app: read?.context.app ?? appshotAppFromSlug(group.slug ?? ''),
-    parts: read ? appshotIncludedParts(read) : NO_PARTS,
+    parts,
     textSent: true,
     thumbnail: src ?? undefined,
     image: zoomSrc ?? src ?? undefined,
     imageIsFull: Boolean(zoomSrc),
-    redactions: read ? appshotRedactions(read) : 0
+    redactions: read ? appshotRedactions(read) : 0,
+    textGap: read && textGapOf(read, parts)
   }
 
   return (

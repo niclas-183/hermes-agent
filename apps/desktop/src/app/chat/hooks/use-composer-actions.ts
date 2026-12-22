@@ -118,6 +118,8 @@ export async function resolveImageAttachmentPreview(filePath: string, previewSou
 export interface PastedTextOptions {
   destination?: { stored: string; attachments: () => ComposerAttachmentScope }
   silent?: boolean
+  /** The caller tells the person itself: text that could not be saved shows no notice here, hands its error over and answers false. */
+  onSaveError?: (error: unknown) => void
   /** App name: with `appshot`, main names the file after it instead of `pasted_content_…`. */
   name?: string
   /** The appshot this text belongs to: tags the chip and puts its capture time and id into the file name. */
@@ -137,6 +139,8 @@ export interface PastedTextOptions {
 export interface ImageBlobOptions {
   destination?: { attachments: () => ComposerAttachmentScope }
   silent?: boolean
+  /** The caller tells the person itself: an image that could not be saved shows no notice here, hands its error over (if there is one) and answers false. */
+  onSaveError?: (error: unknown) => void
   /** The appshot; `app` is what its chip names until its text arrives (main's capture, Windows): a label only. */
   appshot?: { id: string; app?: string }
 }
@@ -754,7 +758,11 @@ export function useComposerActions({
         const savedPath = await window.hermesDesktop?.saveImageBuffer(data, blobExtension(blob), name)
 
         if (!savedPath) {
-          notify({ kind: 'error', title: copy.imageAttach, message: copy.imageWriteFailed })
+          if (options.onSaveError) {
+            options.onSaveError(undefined)
+          } else {
+            notify({ kind: 'error', title: copy.imageAttach, message: copy.imageWriteFailed })
+          }
 
           return false
         }
@@ -764,7 +772,11 @@ export function useComposerActions({
         // not leak the attach: attach only while still current.
         return isCurrent() ? attachImagePath(savedPath, blob, options) : false
       } catch (err) {
-        notifyError(err, copy.imageAttachFailed)
+        if (options.onSaveError) {
+          options.onSaveError(err)
+        } else {
+          notifyError(err, copy.imageAttachFailed)
+        }
 
         return false
       }
@@ -857,7 +869,7 @@ export function useComposerActions({
    * is not a paste (`onMessagingChat`) is not attached there at all.
    */
   const attachPastedText = useCallback(
-    async (text: string, { appshot, destination, silent, isCurrent, label, name, onMessagingChat }: PastedTextOptions = {}) => {
+    async (text: string, { appshot, destination, silent, isCurrent, label, name, onMessagingChat, onSaveError }: PastedTextOptions = {}) => {
       const save = window.hermesDesktop?.savePastedText
 
       if (!text || !save) {
@@ -914,6 +926,12 @@ export function useComposerActions({
 
         return true
       } catch (err) {
+        if (onSaveError) {
+          onSaveError(err)
+
+          return false
+        }
+
         notifyError(err, copy.pasteAttachFailed)
 
         // IPC rejections lose `code`, so match the main-process cap's message. The browser bridge's

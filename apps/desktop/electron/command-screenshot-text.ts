@@ -621,6 +621,7 @@ export function toScreenshotTextResult(result: WindowTextResult, level?: Appshot
   switch (result.status) {
     case 'ok':
       return { ...redactedRead(result.context, result.text, result.truncated, result.links),
+        ...(result.partial && result.text ? { partial: true as const } : {}),
         ...(level && !result.text ? { notice: 'unavailable' as const } : {}) }
     case 'denied':
       // A name match is about the page, not the app: no app name, so a browser is never blamed.

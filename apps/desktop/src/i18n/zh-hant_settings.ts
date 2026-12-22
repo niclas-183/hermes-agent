@@ -975,7 +975,7 @@ export const zhHantSettings = {
       loadFailed: '無法讀取快速鍵狀態。請重試以檢查目前的設定。',
       saveFailed: '無法確認快速鍵變更。請重試以檢查目前的設定。',
       permissionFailed: '無法開啟系統設定。請手動開啟「隱私權與安全性」，然後重試。',
-      captureFailed: '無法擷取最前方的視窗。未附加或傳送任何內容。',
+      captureFailed: '無法擷取最前方的視窗。未附加或傳送任何內容。請重試。',
       contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。',
       includeTextTitle: '包含視窗文字',
       includeTextDesc:

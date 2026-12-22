@@ -76,6 +76,7 @@ internal sealed class WindowTextCollector
     }
     private readonly int maxChars;
     private bool truncated, fromPattern, fromTree, failed;
+    private bool reading = true;
 
     internal WindowTextCollector(int maxChars)
     {
@@ -98,10 +99,18 @@ internal sealed class WindowTextCollector
         get { lock (gate) return text.Length; }
     }
 
-    // Some of the window could not be read: the result is partial.
+    // Whether the walker is reading text. Not while it looks for links, which it does once all text is read, so
+    // what goes wrong there loses none. Nor outside a browser's documents: something lost there may have hidden
+    // another document, but it is nearly always only the browser's own controls.
+    internal bool Reading
+    {
+        set { lock (gate) reading = value; }
+    }
+
+    // Something could not be read, or the walk stopped early: the result is partial if that can have cost text.
     internal void Fail()
     {
-        lock (gate) failed = true;
+        lock (gate) if (reading) failed = true;
     }
 
     // Trimmed, exact duplicates dropped, joined by "\n" in document order.
@@ -138,7 +147,7 @@ internal sealed class WindowTextCollector
                 (links.Count > 0 ? ",\"links\":[" + string.Join(",", links) + "]" : "") +
                 ",\"text\":" + CommandScreenshotText.Quote(text.ToString()) +
                 ",\"truncated\":" + (truncated ? "true" : "false") +
-                ",\"partial\":" + (expired || failed ? "true" : "false") +
+                ",\"partial\":" + (failed || (expired && (reading || text.Length == 0)) ? "true" : "false") +
                 ",\"source\":\"" + source + "\"}";
         }
     }
@@ -146,6 +155,7 @@ internal sealed class WindowTextCollector
 
 internal sealed class WindowTextWalker
 {
+    // For the text and, counted anew, for the links.
     private const int MaxNodes = 5000;
     private const int MaxDepth = 64;
     private static readonly Condition PasswordCondition =
@@ -155,6 +165,8 @@ internal sealed class WindowTextWalker
     private readonly Stopwatch clock;
     private readonly long deadline;
     private readonly TreeWalker walker = TreeWalker.ControlViewWalker;
+    // The elements whose whole text one pattern gave. That covers their descendants' text, but not where links go.
+    private readonly List<AutomationElement> whole = new List<AutomationElement>();
     private int nodes;
 
     internal WindowTextWalker(WindowTextCollector collector, Stopwatch clock, long deadline)
@@ -174,7 +186,18 @@ internal sealed class WindowTextWalker
     internal void Walk(AutomationElement root, bool documentsOnly)
     {
         nodes = 0;
+        whole.Clear();
         Visit(root, 0, !documentsOnly, false);
+    }
+
+    // After the walk and with its own node budget: looking for links takes only the time the text left over.
+    internal void FindLinks()
+    {
+        nodes = 0;
+        foreach (AutomationElement element in whole)
+        {
+            if (!Visit(element, 0, true, true)) return;
+        }
     }
 
     private static bool Collects(ControlType type)
@@ -189,10 +212,16 @@ internal sealed class WindowTextWalker
         return element.FindFirst(TreeScope.Descendants, PasswordCondition) != null;
     }
 
-    // False stops the whole walk: node cap, deadline or max-chars.
+    // False stops the whole walk, or the whole search for links (linksOnly): node cap, deadline or max-chars.
     private bool Visit(AutomationElement element, int depth, bool collect, bool linksOnly)
     {
-        if (nodes++ >= MaxNodes || Expired || collector.Full) return false;
+        if (collector.Full) return false;
+        collector.Reading = collect && !linksOnly;
+        if (nodes++ >= MaxNodes || Expired)
+        {
+            collector.Fail();
+            return false;
+        }
         try
         {
             AutomationElement.AutomationElementInformation current = element.Current;
@@ -202,6 +231,7 @@ internal sealed class WindowTextWalker
             if (type == ControlType.TabItem || (depth > 0 && type == ControlType.Window)) return true;
             if (!collect && type == ControlType.Document && current.IsOffscreen) return true;
             if (type == ControlType.Document) collect = true;
+            collector.Reading = collect && !linksOnly;
             object pattern;
             if (collect && type == ControlType.Hyperlink && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
                 collector.AddLink(current.Name, ((ValuePattern)pattern).Current.Value);
@@ -209,8 +239,8 @@ internal sealed class WindowTextWalker
                 element.TryGetCurrentPattern(TextPattern.Pattern, out pattern) && !HidesPassword(element))
             {
                 collector.Add(((TextPattern)pattern).DocumentRange.GetText(collector.Request), true);
-                // The range covers descendant text, but not hyperlink destinations.
-                linksOnly = true;
+                whole.Add(element);
+                return true;
             }
             if (!linksOnly && collect && Collects(type))
             {
@@ -230,13 +260,18 @@ internal sealed class WindowTextWalker
             collector.Fail();
             return true;
         }
-        if (depth >= MaxDepth) return true;
         try
         {
             AutomationElement child = walker.GetFirstChild(element);
+            if (child != null && depth >= MaxDepth)
+            {
+                collector.Fail();
+                return true;
+            }
             while (child != null)
             {
                 if (!Visit(child, depth + 1, collect, linksOnly)) return false;
+                collector.Reading = collect && !linksOnly;
                 child = walker.GetNextSibling(child);
             }
         }
@@ -331,6 +366,7 @@ internal static class CommandScreenshotText
                 Thread.Sleep(ChromiumSettleMs);
                 if (!walker.Expired) walker.Walk(root, browser);
             }
+            walker.FindLinks();
         }
         catch (Exception)
         {

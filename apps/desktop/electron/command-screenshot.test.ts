@@ -12,7 +12,7 @@ import type { GrabPolicy } from './appshot-policy'
 import type { CommandScreenshotCapture, CommandScreenshotStatus, StillCode } from './command-screenshot-monitor'
 import type * as TextModule from './command-screenshot-text'
 import type { WindowTextResult } from './command-screenshot-text'
-import type { AppshotAnswer, AppshotDecision, AppshotPick } from './command-screenshot-types'
+import type { AppshotAnswer, AppshotPick } from './command-screenshot-types'
 
 const electron = vi.hoisted(() => ({
   userData: '',
@@ -117,7 +117,7 @@ let cleanup: (() => void) | undefined
 let configDir = ''
 const verify = vi.fn().mockResolvedValue('ok')
 /** What the consent window resolves: `minimal` unless the person picked everything. */
-const answered = (decision: AppshotDecision, scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
+const answered = (decision: AppshotAnswer['decision'], scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
 const confirm = vi.fn().mockResolvedValue(answered('cancel'))
 const identity = { process: 'notepad.exe', ownerPid: 8, bounds: { x: 0, y: 0, width: 800, height: 600 } }
 
@@ -380,7 +380,7 @@ describe('Windows screenshot gesture', () => {
     verify.mockResolvedValueOnce('not-in-front')
     expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'signal.exe' })
     verify.mockResolvedValueOnce('not-in-front')
-    expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: false, reason: 'unavailable', code: 'not-in-front' })
     expect(electron.getSources).not.toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
     expect(await invoke('settings:get', event)).toMatchObject({ appshots: { allowed: [] } })
@@ -410,7 +410,7 @@ describe('Windows screenshot gesture', () => {
       confirm.mockResolvedValueOnce(answered('always', 'level'))
 
       // A text read started at info and full: the result says one is coming.
-      const plain = level === 'image' ? { ok: true, png } : { ok: true, png, text: true }
+      const plain = level === 'image' ? { ok: true, png } : { ok: true, png, text: true, ...(level === 'info' ? { infoOnly: true } : {}) }
       // Screenshot only offered no choice, so the site is allowed for the picture and the app's name.
       const captured = level === 'image' ? { ...plain, app: 'chrome' } : plain
       expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
@@ -611,7 +611,7 @@ describe('Windows screenshot gesture', () => {
       electron.extractWindowText.mockResolvedValue(read)
       confirm.mockResolvedValueOnce(answered('once', 'level'))
       const everything = gesture(sender, name, window)
-      expect(await invoke('capture', event, everything)).toEqual({ ok: true, png, app: window.app, text: true })
+      expect(await invoke('capture', event, everything)).toEqual({ ok: true, png, app: window.app, text: true, ...(level === 'info' ? { infoOnly: true } : {}) })
       expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level }))
       expect(await invoke('text', event, everything)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: level === 'full' ? 'see you at 8' : '' })
       // Allow once remembers neither.
@@ -660,7 +660,7 @@ describe('Windows screenshot gesture', () => {
     await invoke('settings:options', event, { level: 'full' })
     electron.extractWindowText.mockClear()
     const requestId = gesture(sender, name, window)
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, text: true })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, text: true, infoOnly: true })
     expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 'info' }))
     // Even a helper that sent more: only the title goes out.
     expect(await invoke('text', event, requestId)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: '', infoOnly: true })
@@ -768,7 +768,7 @@ describe('Windows screenshot window text', () => {
     const { event, sender } = subscribe()
     const requestId = gesture(sender)
 
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, text: true })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, text: true, infoOnly: true })
     expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level: 'info' }))
     expect(electron.extractWindowText.mock.calls[0]![0]).toMatchObject({
       helperPath: expect.stringMatching(/command-screenshot-text\.exe$/)
@@ -917,7 +917,7 @@ describe('Windows screenshot window text', () => {
     primeImageCapture()
     let answer!: (result: WindowTextResult) => void
     electron.extractWindowText.mockImplementation(() => new Promise(resolve => (answer = resolve)))
-    installOnWindows({ enabled: true, chord: 'alt', includeText: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
     const { event, sender } = subscribe()
 
     let requestId = gesture(sender)
@@ -926,14 +926,28 @@ describe('Windows screenshot window text', () => {
     expect(await invoke('settings:options', event, { level: 'image' })).toMatchObject({ appshots: { level: 'image' } })
     answer(notepad)
     // Read already in flight when the setting went off: nothing is handed over.
-    expect(await reading).toEqual({ ok: false, reason: 'disabled' })
+    expect(await reading).toEqual({ ok: false, reason: 'settings-changed' })
 
     await invoke('settings:options', event, { level: 'full' })
     requestId = gesture(sender)
     await invoke('capture', event, requestId)
     await invoke('settings:set', event, false)
     answer(notepad)
+    // Nor one nobody had fetched yet, which says the same, once.
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'settings-changed' })
     expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+  })
+
+  it.each([
+    ['info', { text: true, infoOnly: true }],
+    ['full', { text: true }],
+    ['image', {}]
+  ] as const)('says with the picture whether the read is to carry window text at all (%s)', async (level, reading) => {
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    installOnWindows({ enabled: true, chord: 'alt', level })
+    const { event, sender } = subscribe()
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png, ...reading })
   })
 
   it('persists the choice and validates it', async () => {
@@ -1383,9 +1397,9 @@ describe('Windows appshot presentation', () => {
     })
 
     it.each([
-      ['rejects', (grab: PromiseWithResolvers<{ id: string }[]>) => grab.reject(new Error('no capturer'))],
-      ['finds no window', (grab: PromiseWithResolvers<{ id: string }[]>) => grab.resolve([])]
-    ])('destroys the pre-warmed overlay when the grab %s', async (_case, fail) => {
+      ['rejects', (grab: PromiseWithResolvers<{ id: string }[]>) => grab.reject(new Error('no capturer')), 'error'],
+      ['finds no window', (grab: PromiseWithResolvers<{ id: string }[]>) => grab.resolve([]), 'no-source']
+    ])('destroys the pre-warmed overlay when the grab %s', async (_case, fail, code) => {
       const { event, overlay, grab, requestId, captured } = await grabbing()
       const [layer] = overlay.windows
       // Another window asking for this id gets nothing, and does not take the overlay down.
@@ -1394,7 +1408,7 @@ describe('Windows appshot presentation', () => {
       expect(layer!.isDestroyed()).toBe(false)
 
       fail(grab)
-      expect(await captured).toEqual({ ok: false, reason: 'unavailable' })
+      expect(await captured).toEqual({ ok: false, reason: 'unavailable', code })
       expect(layer!.isDestroyed()).toBe(true)
       expect(layer!.showInactive).not.toHaveBeenCalled()
       expect(await invoke('present', event, requestId)).toBe(false)
@@ -1412,14 +1426,17 @@ describe('Windows appshot presentation', () => {
     })
 
     it.each([
-      ['the person declines', 'cancel' as const, () => undefined],
-      ['the shortcut is turned off before they allow it', 'once' as const, (event: unknown) => invoke('settings:set', event, false)],
+      ['the person declines', 'cancel' as const, 'cancelled', () => undefined],
+      ['the shortcut is turned off before they allow it', 'once' as const, 'expired', (event: unknown) => invoke('settings:set', event, false)],
+      // The abort closes the prompt, which then answers `cancel`: not the person's.
+      ['another setting closes the prompt', 'cancel' as const, 'expired', (event: unknown) => invoke('settings:options', event, { after: 'background' })],
       [
         'its chat stops taking appshots before they allow it',
         'once' as const,
+        'expired',
         (event: unknown) => electron.listeners.get('hermes:screenshot:subscribe')!(event, false)
       ]
-    ])('creates no overlay for a sensitive app when %s', async (_case, decision, act) => {
+    ])('creates no overlay for a sensitive app when %s, and calls only their own answer a cancel', async (_case, decision, reason, act) => {
       const overlay = overlayFake({ animations: true })
       installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
       const { event, sender } = presentable(true)
@@ -1431,7 +1448,8 @@ describe('Windows appshot presentation', () => {
 
       await act(event)
       choice.resolve(answered(decision))
-      expect(await captured).toEqual({ ok: false, reason: 'cancelled' })
+      expect(await captured).toEqual({ ok: false, reason })
+      expect(otherLines()).toEqual(reason === 'expired' ? ['[screenshot] appshot capture failed: expired'] : [])
       expect(overlay.windows).toEqual([])
       expect(electron.getSources).not.toHaveBeenCalled()
     })
@@ -1584,7 +1602,7 @@ describe('Windows early grab', () => {
       // The picture is the early grab either way; `minimal` never starts the text helper.
       const { png: picture, ...rest } = (await captured) as { png: Uint8Array }
       expect(Buffer.from(picture)).toEqual(Buffer.from(GRAB_PNG))
-      expect(rest).toEqual({ ok: true, app: 'Signal', ...(reads ? { text: true } : {}) })
+      expect(rest).toEqual({ ok: true, app: 'Signal', ...(reads ? { text: true, ...(gives === 'info' ? { infoOnly: true } : {}) } : {}) })
       expect(electron.extractWindowText.mock.calls).toEqual(reads ? [[expect.objectContaining({ level: gives })]] : [])
       expect(await invoke('text', event, requestId)).toMatchObject(
         reads
@@ -1760,7 +1778,8 @@ describe('Windows early grab', () => {
     await invoke('settings:options', event, { level: 'info' })
     electron.onGrab!({ type: 'grab', seq: 2, file: writeGrab() })
     await vi.waitFor(() => expect(grabFiles()).toEqual([]))
-    expect(await pending).toEqual({ ok: false, reason: 'cancelled' })
+    // The settings dropped it, not the person.
+    expect(await pending).toEqual({ ok: false, reason: 'expired' })
     expect(decodeImage).toHaveBeenCalledOnce()
 
     // A helper killed mid-write leaves one behind: gone at dispose, with the directory.
@@ -1798,6 +1817,8 @@ describe('Windows window whose app blocks screen capture', () => {
   const signal = { app: 'Signal', protected: true } as const
   const refused = { ok: false, reason: 'protected', app: 'Signal', hint: 'signal' }
   const failedLine = (code: string) => `[screenshot] appshot capture failed: ${code}`
+  // One line even when the person is told something else than the code of what failed: the line names both.
+  const explainedLine = (code: string, { reason }: { reason: string }) => failedLine(reason === 'unavailable' ? code : `${code} -> ${reason}`)
 
   const untouched = () => {
     expect(electron.getSources).not.toHaveBeenCalled()
@@ -1908,8 +1929,8 @@ describe('Windows window whose app blocks screen capture', () => {
   it.each([
     ['protected', refused],
     ['not-in-front', { ok: false, reason: 'not-in-front', app: 'signal.exe' }],
-    ['ok', { ok: false, reason: 'unavailable' }],
-    ['verify-failed', { ok: false, reason: 'unavailable' }]
+    ['ok', { ok: false, reason: 'unavailable', code: 'no-source' }],
+    ['verify-failed', { ok: false, reason: 'unavailable', code: 'no-source' }]
   ])('checks once more why Windows listed no such window: %s', async (check, result) => {
     electron.getSources.mockResolvedValue([{ id: 'window:420:0' }])
     verify.mockResolvedValueOnce('ok').mockResolvedValueOnce(check)
@@ -1918,7 +1939,7 @@ describe('Windows window whose app blocks screen capture', () => {
     // Not a second try, and no other way in.
     expect(electron.getSources).toHaveBeenCalledOnce()
     expect(verify).toHaveBeenCalledTimes(2)
-    expect(otherLines()).toEqual([failedLine('no-source')])
+    expect(otherLines()).toEqual([explainedLine('no-source', result)])
   })
 
   // What makes the capture itself fail after the target passed both checks.
@@ -1950,9 +1971,9 @@ describe('Windows window whose app blocks screen capture', () => {
 
   it.each(
     FRAME_FAILURES.flatMap(([code, arrange]) =>
-      ([['ok', { ok: false, reason: 'unavailable' }], ['protected', refused],
+      ([['ok', { ok: false, reason: 'unavailable', code }], ['protected', refused],
         // The target was in front when the capture began: a person who has moved on since did not cause it.
-        ['not-in-front', { ok: false, reason: 'unavailable' }]] as const).map(([check, result]) => [code, check, result, arrange] as const)
+        ['not-in-front', { ok: false, reason: 'unavailable', code }]] as const).map(([check, result]) => [code, check, result, arrange] as const)
     )
   )('after %s, a last check that says %s decides only whether the app blocks screenshots', async (code, check, result, arrange) => {
     primeImageCapture()
@@ -1962,11 +1983,11 @@ describe('Windows window whose app blocks screen capture', () => {
     expect(await afterConsent('Signal')).toEqual(result)
     expect(electron.getSources).toHaveBeenCalledOnce()
     expect(verify).toHaveBeenCalledTimes(3)
-    expect(otherLines()).toEqual([failedLine(code)])
+    expect(otherLines()).toEqual([explainedLine(code, result)])
   })
 
   it.each([
-    ['ok', { ok: false, reason: 'unavailable' }],
+    ['ok', { ok: false, reason: 'unavailable', code: 'verify-failed' }],
     ['not-in-front', { ok: false, reason: 'not-in-front', app: 'signal.exe' }]
   ])("asks again when the capture's own check gave no answer: %s", async (check, result) => {
     primeImageCapture()
@@ -1974,7 +1995,7 @@ describe('Windows window whose app blocks screen capture', () => {
 
     expect(await afterConsent('Signal')).toEqual(result)
     expect(electron.view.executeJavaScript).not.toHaveBeenCalled()
-    expect(otherLines()).toEqual([failedLine('verify-failed')])
+    expect(otherLines()).toEqual([explainedLine('verify-failed', result)])
   })
 
   it.each([
@@ -1982,7 +2003,7 @@ describe('Windows window whose app blocks screen capture', () => {
     ['nobody was asked and the check gave no answer', 'notepad.exe', 'verify-failed', 'verify-failed'],
     ['the check gave no answer after an allowed prompt', 'signal.exe', 'verify-failed', 'verify-failed'],
     ['no app could be identified', 'applicationframehost.exe', null, 'unidentified']
-  ])('logs why nothing was captured when %s', async (_case, name, check, code) => {
+  ])('logs why nothing was captured, and answers with the same code, when %s', async (_case, name, check, code) => {
     primeImageCapture()
     installOnWindows({ enabled: true, level: 'full' })
     const { event, sender } = subscribe()
@@ -1990,7 +2011,7 @@ describe('Windows window whose app blocks screen capture', () => {
     if (name === 'signal.exe') {confirm.mockResolvedValueOnce(answered('once', 'level'))}
     if (check) {verify.mockResolvedValueOnce(check)}
 
-    expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: false, reason: 'unavailable', code })
     untouched()
     expect(otherLines()).toEqual([failedLine(code)])
   })
@@ -2003,6 +2024,50 @@ describe('Windows window whose app blocks screen capture', () => {
     const { event, sender } = subscribe()
     expect(await invoke('capture', event, gesture(sender, name, extra))).toEqual({ ok: false, reason })
     expect(otherLines()).toEqual([])
+  })
+
+  it.each(['unanswered', 'prompt-failed'] as const)('answers with the code it logs for a question that ended as %s', async code => {
+    installOnWindows()
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce(answered(code))
+
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'unavailable', code })
+    untouched()
+    expect(verify).not.toHaveBeenCalled()
+    expect(otherLines()).toEqual([failedLine(code)])
+  })
+
+  it('drops the text and the overlay of an early grab whose chat stopped taking appshots', async () => {
+    electron.extractWindowText.mockResolvedValue(notepad)
+    const overlay = overlayFake({ animations: true })
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' }, 'win32', overlay.deps)
+    ready()
+    const { event, sender } = subscribe()
+    const requestId = chord(sender, { seq: 9 })
+    const captured = invoke('capture', event, requestId)
+    electron.listeners.get('hermes:screenshot:subscribe')!(event, false)
+    electron.onGrab!({ type: 'grab', seq: 9, file: writeGrab() })
+
+    expect(await captured).toEqual({ ok: false, reason: 'expired' })
+    expect(overlay.windows.every(layer => layer.isDestroyed())).toBe(true)
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+    expect(otherLines()).toEqual([failedLine('expired')])
+  })
+
+  it('names an answer it could not remember, and a request that is not waiting any more, as it logs them', async () => {
+    primeImageCapture()
+    installOnWindows()
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce(answered('always'))
+    const requestId = gesture(sender, 'signal.exe')
+    // The settings file's directory is gone: "Always allow" cannot be saved, so nothing is captured.
+    rmSync(configDir, { recursive: true, force: true })
+    writeFileSync(configDir, '')
+
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'unavailable', code: 'error' })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'expired' })
+    untouched()
+    expect(otherLines()).toEqual([failedLine('error'), failedLine('expired')])
   })
 
   it.each(['blank', 'timeout'] as const)('is refused by the check of the capture that follows an early grab ending with %s', async code => {
@@ -2035,7 +2100,7 @@ describe('Windows window whose app blocks screen capture', () => {
     verify.mockResolvedValueOnce('ok').mockResolvedValueOnce('not-in-front')
 
     // The other notice says "after you allowed it", which nobody did.
-    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: false, reason: 'unavailable', code: 'not-in-front' })
     expect(otherLines()).toEqual([failedLine('not-in-front')])
   })
 })

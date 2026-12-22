@@ -224,6 +224,13 @@ export function isDiskFullError(error: unknown, fallback = ''): boolean {
   return isDiskFullFailure(error, readableError(error, fallback))
 }
 
+/** What notifyError would say about a full disk, and its button, for a caller with its own notice; null for any other error. */
+export function diskFullNotice(error: unknown): Pick<AppNotification, 'action' | 'message'> | null {
+  const { action, category, message } = readableError(error, '')
+
+  return category === 'disk_full' ? { action, message } : null
+}
+
 interface ErrorSummaryRule {
   /** The toast's error category for friction telemetry (a closed code-defined set, never the text). */
   category: ErrorToastCategory

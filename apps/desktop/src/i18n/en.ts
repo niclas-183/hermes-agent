@@ -1355,7 +1355,7 @@ export const en: Translations = {
       loadFailed: 'Could not read the shortcut status. Retry to check its current setting.',
       saveFailed: 'Could not confirm the shortcut change. Retry to check its current setting.',
       permissionFailed: 'Could not open System Settings. Open Privacy & Security manually, then retry.',
-      captureFailed: 'Could not capture the frontmost window. Nothing was attached or sent.',
+      captureFailed: 'Could not capture the frontmost window. Nothing was attached or sent. Try again.',
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.',
       includeTextTitle: 'Include window text',
       includeTextDesc:

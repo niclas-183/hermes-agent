@@ -143,7 +143,25 @@ const en = {
   attached: 'Attached to a draft. Nothing sent.',
   open: 'Open draft',
   elevated: (app: string) => `${app} runs as administrator, so only the picture and app info were attached.`,
-  lost: "Hermes couldn't identify the window, or it changed during capture. Nothing was attached.",
+  // Why nothing was attached. `failureCode` goes under those that leave the cause open; desktop.log has the same code.
+  unidentified: 'Hermes couldn’t identify the window, so nothing was attached. Try again.',
+  noPicture: 'Hermes got no picture of this window, so nothing was attached. Try again.',
+  windowMoved: 'The window changed or was no longer in front when Hermes went to capture it, so nothing was attached. Click into it and try again.',
+  unanswered: 'The question about this window wasn’t answered in time, so nothing was attached. Try again.',
+  tooLong: 'The appshot took too long, so nothing was attached. Try again.',
+  expired: 'This appshot request was no longer valid, so nothing was attached. Try again.',
+  notAttached: 'Hermes took the picture but couldn’t attach it to a draft. Try again.',
+  failureCode: (code: string) => `Code: ${code}`,
+  // Why the picture came without its window text, or with only some of it.
+  textTooLate: 'The window text took too long, so only the picture was attached.',
+  textContextChanged: 'The connection, the agent or the appshot setting changed before the window text was ready, so only the picture was attached.',
+  textNotAttached: 'What Hermes read from the window couldn’t be attached. The picture is attached.',
+  textIncomplete: 'Text incomplete',
+  textGaps: {
+    truncated: (characters: string) =>
+      `This window has more text than Hermes attaches: only the first ${characters} characters are included.`,
+    partial: 'Some of this window’s text couldn’t be read, so parts of it may be missing.'
+  },
   blockedWindow: 'Hermes never captures sign-in, admin (UAC) and security prompts. Nothing was attached.',
   protectedWindow: (app: string) => `${app} blocks screenshots of its own window, so nothing was attached.`,
   /** That notice with how to allow it, in the app's own words for its setting in the same language. */
@@ -293,7 +311,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: 'Am Entwurf angehängt. Nichts gesendet.',
     open: 'Entwurf öffnen',
     elevated: app => `${app} läuft als Administrator, daher wurden nur das Bild und die App-Infos angehängt.`,
-    lost: 'Hermes konnte das Fenster nicht erkennen, oder es hat sich während der Aufnahme geändert. Es wurde nichts angehängt.',
+    unidentified: 'Hermes konnte das Fenster nicht erkennen, daher wurde nichts angehängt. Versuchen Sie es erneut.',
+    noPicture: 'Hermes hat kein Bild von diesem Fenster erhalten, daher wurde nichts angehängt. Versuchen Sie es erneut.',
+    windowMoved: 'Das Fenster hatte sich geändert oder war nicht mehr im Vordergrund, als Hermes es aufnehmen wollte, daher wurde nichts angehängt. Klicken Sie in das Fenster und versuchen Sie es erneut.',
+    unanswered: 'Die Frage zu diesem Fenster wurde nicht rechtzeitig beantwortet, daher wurde nichts angehängt. Versuchen Sie es erneut.',
+    tooLong: 'Der Appshot hat zu lange gedauert, daher wurde nichts angehängt. Versuchen Sie es erneut.',
+    expired: 'Diese Appshot-Anforderung war nicht mehr gültig, daher wurde nichts angehängt. Versuchen Sie es erneut.',
+    notAttached: 'Hermes hat das Bild aufgenommen, konnte es aber an keinen Entwurf anhängen. Versuchen Sie es erneut.',
+    failureCode: code => `Code: ${code}`,
+    textTooLate: 'Der Fenstertext hat zu lange gebraucht, daher wurde nur das Bild angehängt.',
+    textContextChanged: 'Die Verbindung, der Agent oder die Appshot-Einstellung hat sich geändert, bevor der Fenstertext bereit war. Daher wurde nur das Bild angehängt.',
+    textNotAttached: 'Was Hermes aus dem Fenster gelesen hat, konnte nicht angehängt werden. Das Bild ist angehängt.',
+    textIncomplete: 'Text unvollständig',
+    textGaps: {
+      truncated: characters =>
+        `Dieses Fenster enthält mehr Text, als Hermes anhängt: Nur die ersten ${characters} Zeichen sind enthalten.`,
+      partial: 'Ein Teil des Fenstertexts konnte nicht gelesen werden, daher fehlt möglicherweise etwas.'
+    },
     blockedWindow: 'Hermes nimmt Anmelde-, Administrator- (UAC) und Sicherheitsabfragen nie auf. Es wurde nichts angehängt.',
     protectedWindow: app => `${app} blockiert Screenshots des eigenen Fensters, daher wurde nichts angehängt.`,
     protectedHints: {
@@ -438,7 +472,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: 'Adjunto al borrador. No se envió nada.',
     open: 'Abrir borrador',
     elevated: app => `${app} se ejecuta como administrador, así que solo se adjuntaron la imagen y los datos de la app.`,
-    lost: 'Hermes no pudo identificar la ventana o esta cambió durante la captura. No se adjuntó nada.',
+    unidentified: 'Hermes no pudo identificar la ventana, así que no se adjuntó nada. Inténtalo de nuevo.',
+    noPicture: 'Hermes no obtuvo ninguna imagen de esta ventana, así que no se adjuntó nada. Inténtalo de nuevo.',
+    windowMoved: 'La ventana cambió o ya no estaba en primer plano cuando Hermes iba a capturarla, así que no se adjuntó nada. Haz clic en ella e inténtalo de nuevo.',
+    unanswered: 'No se respondió a tiempo a la pregunta sobre esta ventana, así que no se adjuntó nada. Inténtalo de nuevo.',
+    tooLong: 'El Appshot tardó demasiado, así que no se adjuntó nada. Inténtalo de nuevo.',
+    expired: 'Esta solicitud de Appshot ya no era válida, así que no se adjuntó nada. Inténtalo de nuevo.',
+    notAttached: 'Hermes tomó la imagen, pero no pudo adjuntarla a un borrador. Inténtalo de nuevo.',
+    failureCode: code => `Código: ${code}`,
+    textTooLate: 'El texto de la ventana tardó demasiado, así que solo se adjuntó la imagen.',
+    textContextChanged: 'La conexión, el agente o el ajuste de los Appshots cambió antes de que el texto de la ventana estuviera listo, así que solo se adjuntó la imagen.',
+    textNotAttached: 'No se pudo adjuntar lo que Hermes leyó de la ventana. La imagen está adjunta.',
+    textIncomplete: 'Texto incompleto',
+    textGaps: {
+      truncated: characters =>
+        `Esta ventana tiene más texto del que Hermes adjunta: solo se incluyen los primeros ${characters} caracteres.`,
+      partial: 'No se pudo leer parte del texto de esta ventana, así que puede faltar algo.'
+    },
     blockedWindow: 'Hermes nunca captura avisos de inicio de sesión, de administrador (UAC) ni de seguridad. No se adjuntó nada.',
     protectedWindow: app => `${app} bloquea las capturas de su propia ventana, así que no se adjuntó nada.`,
     protectedHints: {
@@ -584,7 +634,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: 'Joint au brouillon. Rien n’a été envoyé.',
     open: 'Ouvrir le brouillon',
     elevated: app => `${app} s’exécute en tant qu’administrateur : seuls l’image et les infos de l’app ont été joints.`,
-    lost: 'Hermes n’a pas pu identifier la fenêtre, ou elle a changé pendant la capture. Rien n’a été joint.',
+    unidentified: 'Hermes n’a pas pu identifier la fenêtre, donc rien n’a été joint. Réessayez.',
+    noPicture: 'Hermes n’a obtenu aucune image de cette fenêtre, donc rien n’a été joint. Réessayez.',
+    windowMoved: 'La fenêtre avait changé ou n’était plus au premier plan au moment de la capture, donc rien n’a été joint. Cliquez dedans et réessayez.',
+    unanswered: 'La question sur cette fenêtre n’a pas reçu de réponse à temps, donc rien n’a été joint. Réessayez.',
+    tooLong: 'L’Appshot a pris trop de temps, donc rien n’a été joint. Réessayez.',
+    expired: 'Cette demande d’Appshot n’était plus valide, donc rien n’a été joint. Réessayez.',
+    notAttached: 'Hermes a pris l’image, mais n’a pas pu la joindre à un brouillon. Réessayez.',
+    failureCode: code => `Code : ${code}`,
+    textTooLate: 'Le texte de la fenêtre a pris trop de temps : seule l’image a été jointe.',
+    textContextChanged: 'La connexion, l’agent ou le réglage des Appshots a changé avant que le texte de la fenêtre soit prêt : seule l’image a été jointe.',
+    textNotAttached: 'Ce que Hermes a lu dans la fenêtre n’a pas pu être joint. L’image est jointe.',
+    textIncomplete: 'Texte incomplet',
+    textGaps: {
+      truncated: characters =>
+        `Cette fenêtre contient plus de texte que Hermes n’en joint : seuls les ${characters} premiers caractères sont inclus.`,
+      partial: 'Une partie du texte de cette fenêtre n’a pas pu être lue : il peut en manquer.'
+    },
     blockedWindow: 'Hermes ne capture jamais les invites de connexion, d’administrateur (UAC) et de sécurité. Rien n’a été joint.',
     protectedWindow: app => `${app} bloque les captures de sa propre fenêtre, donc rien n’a été joint.`,
     protectedHints: {
@@ -729,7 +795,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: 'Вложено в черновик. Ничего не отправлено.',
     open: 'Открыть черновик',
     elevated: app => `${app} запущено от имени администратора, поэтому прикреплены только снимок и данные приложения.`,
-    lost: 'Hermes не удалось определить окно, или оно изменилось во время съёмки. Ничего не прикреплено.',
+    unidentified: 'Hermes не удалось определить окно, поэтому ничего не прикреплено. Повторите попытку.',
+    noPicture: 'Hermes не получил изображение этого окна, поэтому ничего не прикреплено. Повторите попытку.',
+    windowMoved: 'Окно изменилось или уже не было на переднем плане, когда Hermes собирался его снять, поэтому ничего не прикреплено. Щёлкните в нём и повторите попытку.',
+    unanswered: 'На вопрос об этом окне не ответили вовремя, поэтому ничего не прикреплено. Повторите попытку.',
+    tooLong: 'Appshot занял слишком много времени, поэтому ничего не прикреплено. Повторите попытку.',
+    expired: 'Этот запрос Appshot уже недействителен, поэтому ничего не прикреплено. Повторите попытку.',
+    notAttached: 'Hermes сделал снимок, но не смог прикрепить его к черновику. Повторите попытку.',
+    failureCode: code => `Код: ${code}`,
+    textTooLate: 'Чтение текста окна заняло слишком много времени, поэтому прикреплён только снимок.',
+    textContextChanged: 'Подключение, агент или настройка Appshot изменились до того, как текст окна был готов, поэтому прикреплён только снимок.',
+    textNotAttached: 'Не удалось прикрепить то, что Hermes прочитал в окне. Снимок прикреплён.',
+    textIncomplete: 'Текст неполный',
+    textGaps: {
+      truncated: characters =>
+        `В этом окне больше текста, чем прикрепляет Hermes: включены только первые ${characters} символов.`,
+      partial: 'Часть текста этого окна не удалось прочитать, поэтому что-то может отсутствовать.'
+    },
     blockedWindow: 'Hermes никогда не снимает запросы входа, прав администратора (UAC) и безопасности. Ничего не прикреплено.',
     protectedWindow: app => `${app} блокирует снимки своего окна, поэтому ничего не прикреплено.`,
     protectedHints: {
@@ -873,7 +955,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: '下書きに添付しました。送信はしていません。',
     open: '下書きを開く',
     elevated: app => `${app} は管理者として実行されているため、画像とアプリ情報だけを添付しました。`,
-    lost: 'ウィンドウを特定できなかったか、撮影中に変わりました。何も添付されていません。',
+    unidentified: 'ウィンドウを特定できなかったため、何も添付されていません。もう一度お試しください。',
+    noPicture: 'このウィンドウの画像を取得できなかったため、何も添付されていません。もう一度お試しください。',
+    windowMoved: '撮影しようとしたときにウィンドウが変わっていたか、最前面になかったため、何も添付されていません。ウィンドウをクリックしてから、もう一度お試しください。',
+    unanswered: 'このウィンドウについての確認に時間内に回答がなかったため、何も添付されていません。もう一度お試しください。',
+    tooLong: 'Appshot に時間がかかりすぎたため、何も添付されていません。もう一度お試しください。',
+    expired: 'この Appshot の要求は無効になっていたため、何も添付されていません。もう一度お試しください。',
+    notAttached: '画像は撮影しましたが、下書きに添付できませんでした。もう一度お試しください。',
+    failureCode: code => `コード: ${code}`,
+    textTooLate: 'ウィンドウのテキストに時間がかかりすぎたため、画像だけを添付しました。',
+    textContextChanged: 'ウィンドウのテキストの準備ができる前に、接続、エージェント、または Appshot の設定が変わったため、画像だけを添付しました。',
+    textNotAttached: 'ウィンドウから読み取った内容を添付できませんでした。画像は添付されています。',
+    textIncomplete: 'テキストは不完全',
+    textGaps: {
+      truncated: characters =>
+        `このウィンドウのテキストは Hermes が添付できる量を超えているため、最初の ${characters} 文字だけが含まれています。`,
+      partial: 'このウィンドウのテキストの一部を読み取れなかったため、抜けている部分がある可能性があります。'
+    },
     blockedWindow: 'Hermes はサインイン、管理者（UAC）、セキュリティの確認画面を撮影しません。何も添付されていません。',
     protectedWindow: app => `${app} が自身のウィンドウのスクリーンショットをブロックしているため、何も添付されていません。`,
     protectedHints: {
@@ -1013,7 +1111,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: '已附加到草稿，尚未发送。',
     open: '打开草稿',
     elevated: app => `${app} 以管理员身份运行，因此只附加了图片和应用信息。`,
-    lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
+    unidentified: 'Hermes 无法识别该窗口，因此未附加任何内容。请重试。',
+    noPicture: 'Hermes 未能获得该窗口的图片，因此未附加任何内容。请重试。',
+    windowMoved: 'Hermes 准备截取时，窗口已发生变化或已不在最前面，因此未附加任何内容。请点击该窗口，然后重试。',
+    unanswered: '关于此窗口的询问未及时得到回答，因此未附加任何内容。请重试。',
+    tooLong: '此次 Appshot 耗时过长，因此未附加任何内容。请重试。',
+    expired: '此 Appshot 请求已失效，因此未附加任何内容。请重试。',
+    notAttached: 'Hermes 已截取图片，但无法将其附加到草稿。请重试。',
+    failureCode: code => `代码：${code}`,
+    textTooLate: '窗口文本耗时过长，因此只附加了图片。',
+    textContextChanged: '窗口文本准备好之前，连接、智能体或 Appshot 设置发生了变化，因此只附加了图片。',
+    textNotAttached: '无法附加 Hermes 从窗口读取的内容。图片已附加。',
+    textIncomplete: '文本不完整',
+    textGaps: {
+      truncated: characters =>
+        `此窗口的文本超出了 Hermes 可附加的量：仅包含前 ${characters} 个字符。`,
+      partial: '此窗口的部分文本无法读取，因此可能缺少一些内容。'
+    },
     blockedWindow: 'Hermes 从不截取登录、管理员（UAC）和安全提示。未附加任何内容。',
     protectedWindow: app => `${app} 阻止对其窗口截图，因此未附加任何内容。`,
     protectedHints: {
@@ -1152,7 +1266,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: '已附加到草稿，尚未傳送。',
     open: '開啟草稿',
     elevated: app => `${app} 以系統管理員身分執行，因此只附加了圖片和應用程式資訊。`,
-    lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
+    unidentified: 'Hermes 無法識別該視窗，因此未附加任何內容。請重試。',
+    noPicture: 'Hermes 未能取得該視窗的圖片，因此未附加任何內容。請重試。',
+    windowMoved: 'Hermes 準備擷取時，視窗已變更或已不在最前方，因此未附加任何內容。請點一下該視窗，然後重試。',
+    unanswered: '關於此視窗的詢問未及時得到回答，因此未附加任何內容。請重試。',
+    tooLong: '此次 Appshot 耗時過長，因此未附加任何內容。請重試。',
+    expired: '此 Appshot 要求已失效，因此未附加任何內容。請重試。',
+    notAttached: 'Hermes 已擷取圖片，但無法將其附加到草稿。請重試。',
+    failureCode: code => `代碼：${code}`,
+    textTooLate: '視窗文字耗時過長，因此只附加了圖片。',
+    textContextChanged: '視窗文字準備好之前，連線、代理或 Appshot 設定已變更，因此只附加了圖片。',
+    textNotAttached: '無法附加 Hermes 從視窗讀取的內容。圖片已附加。',
+    textIncomplete: '文字不完整',
+    textGaps: {
+      truncated: characters =>
+        `此視窗的文字超出 Hermes 可附加的量：僅包含前 ${characters} 個字元。`,
+      partial: '此視窗的部分文字無法讀取，因此可能缺少一些內容。'
+    },
     blockedWindow: 'Hermes 從不擷取登入、系統管理員（UAC）和安全性提示。未附加任何內容。',
     protectedWindow: app => `${app} 封鎖了對其視窗的截圖，因此未附加任何內容。`,
     protectedHints: {
@@ -1293,7 +1423,23 @@ const COPY: Record<BundledLocale, typeof en> = {
     attached: 'أُرفقت بالمسودة ولم يُرسل شيء.',
     open: 'فتح المسودة',
     elevated: app => `يعمل ${app} بصلاحيات المسؤول، لذا أُرفقت الصورة ومعلومات التطبيق فقط.`,
-    lost: 'تعذّر على Hermes تحديد النافذة، أو تغيّرت أثناء الالتقاط. لم يُرفق أي شيء.',
+    unidentified: 'تعذّر على Hermes تحديد النافذة، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
+    noPicture: 'لم يحصل Hermes على صورة لهذه النافذة، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
+    windowMoved: 'تغيّرت النافذة أو لم تعد في المقدمة عندما أراد Hermes التقاطها، لذا لم يُرفق أي شيء. انقر داخلها ثم حاول مرة أخرى.',
+    unanswered: 'لم تتم الإجابة عن السؤال حول هذه النافذة في الوقت المحدد، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
+    tooLong: 'استغرق Appshot وقتًا طويلًا، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
+    expired: 'لم يعد طلب Appshot هذا صالحًا، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
+    notAttached: 'التقط Hermes الصورة لكن تعذّر إرفاقها بمسودة. حاول مرة أخرى.',
+    failureCode: code => `الرمز: ${code}`,
+    textTooLate: 'استغرق نص النافذة وقتًا طويلًا، لذا أُرفقت الصورة فقط.',
+    textContextChanged: 'تغيّر الاتصال أو الوكيل أو إعداد Appshot قبل أن يصبح نص النافذة جاهزًا، لذا أُرفقت الصورة فقط.',
+    textNotAttached: 'تعذّر إرفاق ما قرأه Hermes من النافذة. الصورة مرفقة.',
+    textIncomplete: 'النص غير مكتمل',
+    textGaps: {
+      truncated: characters =>
+        `تحتوي هذه النافذة على نص أكثر مما يرفقه Hermes: أُدرج أول ${characters} حرف فقط.`,
+      partial: 'تعذّرت قراءة جزء من نص هذه النافذة، لذا قد ينقص بعضه.'
+    },
     blockedWindow: 'لا يلتقط Hermes أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان. لم يُرفق أي شيء.',
     protectedWindow: app => `يمنع ${app} التقاط صور لنافذته، لذا لم يُرفق أي شيء.`,
     protectedHints: {

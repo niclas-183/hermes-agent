@@ -1,5 +1,5 @@
 // Checks command-screenshot-text-win.cs's JSON escaper, window-handle parser,
-// address-bar URL check, result line, deny checks and its refusal of a window that blocks screenshots. Built with /main:CommandScreenshotTextTest and run on
+// address-bar URL check, result line, what makes a read partial, deny checks and its refusal of a window that blocks screenshots. Built with /main:CommandScreenshotTextTest and run on
 // Windows by command-screenshot-text-native.test.ts with the in-box csc, which passes the shared
 // denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAME_RULES as its two arguments.
 using System;
@@ -102,6 +102,29 @@ internal static class CommandScreenshotTextTest
         Expect("one that started to while it was read gives nothing", Guarded(false, true), refused + " read 1");
     }
 
+    // Whether a read of `text` counts as partial once something failed or the deadline passed, by whether the
+    // walker was still reading text then.
+    private static string Partial(string text, bool reading, bool fail, bool expired)
+    {
+        WindowTextCollector collector = new WindowTextCollector(100);
+        collector.Add(text, true);
+        collector.Reading = reading;
+        if (fail) collector.Fail();
+        // The walk goes on elsewhere: what was lost stays lost.
+        if (!expired) collector.Reading = !reading;
+        return collector.Result(new WindowContext("helium.exe", "Helium", "Page"), expired)
+            .Contains("\"partial\":true") ? "partial" : "whole";
+    }
+
+    private static void ExpectPartialChecks()
+    {
+        Expect("a failure while reading text", Partial("page", true, true, false), "partial");
+        Expect("the deadline while reading text", Partial("page", true, false, true), "partial");
+        Expect("a failure while looking for links", Partial("page", false, true, false), "whole");
+        Expect("the deadline while looking for links", Partial("page", false, false, true), "whole");
+        Expect("the deadline before any text", Partial("", false, false, true), "partial");
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length != 2)
@@ -113,6 +136,7 @@ internal static class CommandScreenshotTextTest
         ExpectSharedSamples(args[0], names);
         ExpectDenyChecks(names);
         ExpectProtectedChecks();
+        ExpectPartialChecks();
 
         Expect("plain", CommandScreenshotText.Quote("Notepad"), "\"Notepad\"");
         Expect("quote and backslash", CommandScreenshotText.Quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
