@@ -1057,7 +1057,7 @@ describe('useComposerQueue scope', () => {
   })
 })
 
-describe('editing a queued appshot', () => {
+describe('a queued appshot', () => {
   const ID = '0a1b2c3d'
   const STAMP = '2026-12-22_11-12-28'
   const DIR = '/home/me/.hermes/composer-pastes'
@@ -1083,9 +1083,159 @@ describe('editing a queued appshot', () => {
   afterEach(() => {
     cleanup()
     mainComposerScope.clear()
+    $connection.set(null)
     Reflect.deleteProperty(window, 'hermesDesktop')
     window.localStorage.clear()
     $queuedPromptsBySession.set({})
+  })
+
+  let captures = 0
+
+  /** A captured appshot in a busy chat's composer, in a file of its own; each send is answered by hand. */
+  const renderCaptured = (queue: 'gateway' | 'local') => {
+    const id = String(++captures).padStart(8, '0')
+    const file = `${DIR}/appshot_helium_${STAMP}_${id}.txt`
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    const savePastedText = vi.fn(async () => REWRITTEN)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText, savePastedText } })
+    // A native dial is how the hook knows the gateway owns the queue.
+    $connection.set({ mode: 'local', wsUrl: `ws://localhost/api/ws${queue === 'gateway' ? '?native_dial=x' : ''}` } as HermesConnection)
+    mainComposerScope.add({ ...text, appshot: { id, stamp: STAMP, part: 'text', read, removed: [], owned: true }, id: `file:${file}`, path: file })
+
+    const sends: { answer: ReturnType<typeof Promise.withResolvers<boolean>>; options: Parameters<ChatBarProps['onSubmit']>[1] }[] = []
+
+    const { result } = renderHook(() => {
+      const attachments = useStore(mainComposerScope.$attachments)
+      const actions = useComposerActions({ activeSessionId: null, currentCwd: '', requestGateway: vi.fn() })
+
+      const composerQueue = useComposerQueue({
+        activeQueueSessionKey: SESSION_KEY,
+        attachments,
+        busy: true,
+        clearDraft: vi.fn(),
+        draftRef: { current: 'look' },
+        focusInput: vi.fn(),
+        loadIntoComposer: vi.fn(),
+        onCancel: vi.fn(),
+        onSteer: undefined,
+        onSubmit: (_text, options) => {
+          const answer = Promise.withResolvers<boolean>()
+          sends.push({ answer, options })
+
+          return answer.promise
+        },
+        queueEditRef: { current: null },
+        queueSessionKey: SESSION_KEY,
+        sessionId: 'rt-session-queue-hook'
+      })
+
+      return { actions, queue: composerQueue }
+    })
+
+    return {
+      deletePastedText,
+      file,
+      queueDraft: () => act(() => void result.current.queue.queueCurrentDraft()),
+      removeChip: () => act(() => result.current.actions.removeAttachment(`file:${file}`)),
+      removeUrl: () =>
+        act(() =>
+          removeAppshotTextPart(id, 'url', {
+            cwd: '',
+            onError: vi.fn(),
+            onRemove: id => void result.current.actions.removeAttachment(id),
+            scope: mainComposerScope
+          })
+        ),
+      sends,
+      settle: (index: number, accepted: boolean) =>
+        act(async () => {
+          sends[index]!.answer.resolve(accepted)
+          await sends[index]!.answer.promise
+        })
+    }
+  }
+
+  it('keeps the file when the chip is removed before the gateway acknowledges the message, and after', async () => {
+    const composer = renderCaptured('gateway')
+
+    composer.queueDraft()
+    expect(composer.sends[0]!.options?.attachments?.map(item => item.path)).toEqual([composer.file])
+    await composer.removeChip()
+
+    expect(mainComposerScope.$attachments.get()).toEqual([])
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
+
+    await composer.settle(0, true)
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
+  })
+
+  it('keeps the file when a part of the chip is removed before the acknowledgement, until a refusal', async () => {
+    const composer = renderCaptured('gateway')
+
+    composer.queueDraft()
+    await composer.removeUrl()
+
+    expect(mainComposerScope.$attachments.get().map(item => item.path)).toEqual([REWRITTEN])
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
+
+    // Refused: nothing needs the file with the removed part any more, the chip has its own.
+    await composer.settle(0, false)
+    expect(composer.deletePastedText).toHaveBeenCalledExactlyOnceWith(composer.file)
+    expect(mainComposerScope.$attachments.get().map(item => item.path)).toEqual([REWRITTEN])
+  })
+
+  it('deletes the file once the gateway refused the message, if its chip is gone', async () => {
+    const composer = renderCaptured('gateway')
+
+    composer.queueDraft()
+    await composer.removeChip()
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
+
+    await composer.settle(0, false)
+    expect(composer.deletePastedText).toHaveBeenCalledExactlyOnceWith(composer.file)
+  })
+
+  it('leaves a refused message its chip, whose removal then deletes the file', async () => {
+    const composer = renderCaptured('gateway')
+
+    composer.queueDraft()
+    await composer.settle(0, false)
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
+
+    await composer.removeChip()
+    expect(composer.deletePastedText).toHaveBeenCalledExactlyOnceWith(composer.file)
+  })
+
+  it('keeps the file when the gateway may have the message, or took another one with it', async () => {
+    const lost = renderCaptured('gateway')
+
+    lost.queueDraft()
+    lost.sends[0]!.options?.onDeliveryUnknown?.()
+    await lost.removeChip()
+    await lost.settle(0, false)
+    expect(lost.deletePastedText).not.toHaveBeenCalled()
+    cleanup()
+
+    const twice = renderCaptured('gateway')
+
+    twice.queueDraft()
+    twice.queueDraft()
+    await twice.removeChip()
+    await twice.settle(1, true)
+    await twice.settle(0, false)
+    expect(twice.deletePastedText).not.toHaveBeenCalled()
+  })
+
+  it('leaves the composer at once for the local queue, which keeps the file', async () => {
+    const composer = renderCaptured('local')
+
+    composer.queueDraft()
+    expect(composer.sends).toEqual([])
+    expect(mainComposerScope.$attachments.get()).toEqual([])
+    await composer.removeChip()
+
+    expect(getQueuedPrompts(SESSION_KEY)[0]!.attachments.map(item => item.path)).toEqual([composer.file])
+    expect(composer.deletePastedText).not.toHaveBeenCalled()
   })
 
   it('keeps the queued file when the edit removes a part, then the appshot, and is cancelled', async () => {

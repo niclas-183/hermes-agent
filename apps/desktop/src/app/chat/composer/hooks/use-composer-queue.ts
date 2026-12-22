@@ -8,6 +8,7 @@ import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { rejectsSlashAttachments } from '@/lib/desktop-slash-commands'
 import { triggerHaptic } from '@/lib/haptics'
 import { useSessionSlice } from '@/lib/use-session-slice'
+import { holdAppshotFiles } from '@/store/appshot-files'
 import { type ComposerAttachment, freezeComposerTransportPayload, isFreshDraftScope } from '@/store/composer'
 import { resetBrowseState } from '@/store/composer-input-history'
 import {
@@ -511,6 +512,10 @@ export function useComposerQueue({
         }
       )
 
+      // The chips stay until the gateway answers, so removing one meanwhile must not take the message's file.
+      const giveFilesBack = holdAppshotFiles(attachments)
+      let deliveryUnknown = false
+
       return Promise.resolve(
         onSubmit(sentText, {
           ...(isSlashCommandText(sentText)
@@ -523,6 +528,7 @@ export function useComposerQueue({
           ...(frozen.displayText ? { displayText: frozen.displayText } : {}),
           ...replyParam,
           fromQueue: true,
+          onDeliveryUnknown: () => void (deliveryUnknown = true),
           sessionId: sessionId ?? null,
           storedSessionId: activeQueueSessionKey,
           ...(submissionId ? { submission_id: submissionId } : {})
@@ -556,6 +562,13 @@ export function useComposerQueue({
           return true
         })
         .catch(() => false)
+        .then(accepted => {
+          if (!accepted && !deliveryUnknown) {
+            giveFilesBack()
+          }
+
+          return accepted
+        })
         .finally(() => {
           if (unconsumed) {
             returnFiles(...unconsumed)

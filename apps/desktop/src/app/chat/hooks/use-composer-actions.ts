@@ -13,6 +13,7 @@ import { downscaleDataUrlForPreview } from '@/lib/image-resize'
 import { bufferedClip, droppedMediaKind, isGatewayStagedKind, type MediaAttachmentKind, mediaAttachmentKind } from '@/lib/media-attachments'
 import { isMessagingSource } from '@/lib/session-source'
 import { normalize } from '@/lib/text'
+import { deleteAppshotFile } from '@/store/appshot-files'
 import {
   addComposerAttachment,
   type ComposerAttachment,
@@ -1122,7 +1123,7 @@ export function useComposerActions({
       // An appshot's window text was read from another app, not picked by the person: it goes with its
       // chip, unless a queued or sent message may still hold the file (see `releaseAttachment`).
       if (removed?.appshot?.part === 'text' && removed.appshot.owned && removed.path) {
-        void window.hermesDesktop?.deletePastedText?.(removed.path).catch(() => undefined)
+        deleteAppshotFile(removed.path)
       }
 
       if (

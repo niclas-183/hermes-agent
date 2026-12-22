@@ -8,6 +8,7 @@ import {
   hasAppshotParts
 } from '@/lib/appshot'
 import { contextPath } from '@/lib/chat-runtime'
+import { deleteAppshotFile } from '@/store/appshot-files'
 import type { ComposerAttachment, ComposerAttachmentScope } from '@/store/composer'
 
 type TextTag = Extract<ComposerAppshot, { part: 'text' }>
@@ -27,12 +28,6 @@ const findPart = (attachments: readonly ComposerAttachment[], id: string, part: 
 
 const textTag = (attachment: ComposerAttachment | undefined): TextTag | undefined =>
   attachment?.appshot?.part === 'text' ? attachment.appshot : undefined
-
-const deleteFile = (path: string | undefined) => {
-  if (path) {
-    void window.hermesDesktop?.deletePastedText?.(path).catch(() => undefined)
-  }
-}
 
 // One rewrite at a time per appshot: each runs against the newest removals, so quick
 // successive removals end in a file without all of them.
@@ -134,7 +129,7 @@ async function rewriteAppshotText(appshotId: string, part: AppshotTextPart, { sc
 
   // Removed (or rewritten elsewhere) while saving: nothing points at the new file.
   if (!latest || !latestTag || latest.path !== current.path) {
-    deleteFile(savedPath)
+    deleteAppshotFile(savedPath)
 
     return
   }
@@ -153,7 +148,7 @@ async function rewriteAppshotText(appshotId: string, part: AppshotTextPart, { sc
   })
 
   // A queued or sent message may still send or show the old file.
-  if (latestTag.owned) {
-    deleteFile(current.path)
+  if (latestTag.owned && current.path) {
+    deleteAppshotFile(current.path)
   }
 }
