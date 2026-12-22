@@ -674,13 +674,25 @@ describe('sent appshot chip', () => {
     const share = String.raw`\\files.example\share\appshot_helium_${STAMP}_${ID}`
     const readFileText = vi.fn(async () => ({ path: '', text: '' }))
     const readFileDataUrl = vi.fn(async () => THUMB)
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { readFileDataUrl, readFileText } })
+    const openExternal = vi.fn(async () => undefined)
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { openExternal, readFileDataUrl, readFileText }
+    })
 
     await act(async () => {
       render(wrap(<AppshotRefChip group={{ ...group, imageSource: `${share}.png`, textPath: `${share}.txt` }} />))
     })
 
-    expect(within(await openDetail()).getByRole('button', { name: 'Open window text' })).toBeDefined()
+    const detail = await openDetail()
+    expect(openExternal).not.toHaveBeenCalled()
+
+    // Only the person's click reaches the share, each half through the system's own opener.
+    fireEvent.click(within(detail).getByRole('button', { name: 'Open screenshot' }))
+    expect(openExternal).toHaveBeenLastCalledWith(`${share}.png`)
+    fireEvent.click(within(detail).getByRole('button', { name: 'Open window text' }))
+    expect(openExternal).toHaveBeenLastCalledWith(`${share}.txt`)
+    expect(openExternal).toHaveBeenCalledTimes(2)
     expect(readFileText).not.toHaveBeenCalled()
     expect(readFileDataUrl).not.toHaveBeenCalled()
   })

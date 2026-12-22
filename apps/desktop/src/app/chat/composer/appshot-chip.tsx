@@ -113,6 +113,8 @@ interface AppshotChipProps {
   onRemove?: () => void
   /** Composer only: remove one part of the window read. */
   onRemovePart?: (part: AppshotTextPart) => void
+  /** Stands in for the screenshot row when the picture is not in hand (a sent appshot's, unreadable or on a share). */
+  imageFallback?: ReactNode
   /** Stands in for the window text row when the text is not in hand (a sent appshot that could not be read). */
   textFallback?: ReactNode
   /** The chip's button: where focus returns from the lightbox. */
@@ -410,6 +412,7 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
 
 function AppshotChip({
   held = false,
+  imageFallback,
   lightbox,
   model,
   onOpenImage,
@@ -482,6 +485,7 @@ function AppshotChip({
           </Tip>
           <AppshotDetail
             copy={copy}
+            imageFallback={imageFallback}
             locale={locale}
             model={model}
             onOpenImage={() => {
@@ -602,6 +606,7 @@ function LinkLine({ link }: { link: AppshotLinkTarget }) {
 
 function AppshotDetail({
   copy,
+  imageFallback,
   locale,
   model,
   onOpenImage,
@@ -682,12 +687,14 @@ function AppshotDetail({
             value={<bdi>{parts.app}</bdi>}
           />
         )}
-        <PartRow
-          label={copy.screenshot}
-          onRemove={onRemove}
-          removeLabel={names.remove}
-          value={model.imageIsFull ? size : undefined}
-        />
+        {imageFallback ?? (
+          <PartRow
+            label={copy.screenshot}
+            onRemove={onRemove}
+            removeLabel={names.remove}
+            value={model.imageIsFull ? size : undefined}
+          />
+        )}
         {parts.text ? (
           <PartRow
             action={
@@ -899,14 +906,31 @@ function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText
   return state.path === path ? state : { failed: false }
 }
 
+/** A sent half that is not in hand, one action away: it opens as any sent file does, on click only. */
+function OpenFileRow({ label, openLabel, path }: { label: string; openLabel: string; path: string }) {
+  const { t } = useI18n()
+  const { open, openFailed } = useOpenMediaFile(path)
+
+  return (
+    <PartRow
+      action={
+        <Button aria-label={openLabel} onClick={open} size="icon-xs" variant="ghost">
+          <ExternalLink />
+        </Button>
+      }
+      label={label}
+      value={openFailed ? t.composer.previewUnavailable : undefined}
+    />
+  )
+}
+
 /** A sent appshot (both refs of one capture), read-only. */
 export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
   const { t } = useI18n()
   const copy = t.composer.appshot
   const textPath = useSessionFilePath(group.textPath)
   const { failed, read } = useSentAppshotRead(textPath)
-  const { src, zoomSrc } = useDirectiveImageSource(group.imageSource)
-  const { open: openText, openFailed } = useOpenMediaFile(textPath)
+  const { failed: imageFailed, id: imagePath, src, zoomSrc } = useDirectiveImageSource(group.imageSource)
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const { download, saving } = useImageDownload(zoomSrc ?? undefined)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -922,21 +946,11 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
     redactions: read ? appshotRedactions(read) : 0
   }
 
-  // Without the read, the text is one action away: the file opens as any sent file does.
-  const textFallback = failed ? (
-    <PartRow
-      action={
-        <Button aria-label={copy.openWindowText} onClick={openText} size="icon-xs" variant="ghost">
-          <ExternalLink />
-        </Button>
-      }
-      label={copy.windowText}
-      value={openFailed ? t.composer.previewUnavailable : undefined}
-    />
-  ) : null
-
   return (
     <AppshotChip
+      imageFallback={
+        imageFailed ? <OpenFileRow label={copy.screenshot} openLabel={copy.openScreenshot} path={imagePath} /> : undefined
+      }
       lightbox={
         zoomSrc ? (
           <ImageLightbox
@@ -954,7 +968,9 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
       model={model}
       onOpenImage={() => setLightboxOpen(true)}
       surface="transcript"
-      textFallback={textFallback}
+      textFallback={
+        failed ? <OpenFileRow label={copy.windowText} openLabel={copy.openWindowText} path={textPath} /> : undefined
+      }
       triggerRef={triggerRef}
     />
   )

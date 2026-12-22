@@ -190,7 +190,8 @@ describe('Keyboard Shortcuts search and the folded gesture list', () => {
 
     fireEvent.change(field, { target: { value: 'screenshot' } })
 
-    expect(screen.getByRole('button', { name: /^Appshot shortcut/ })).toBeTruthy()
+    // On the page itself, never folded under Advanced.
+    expect(screen.getByRole('button', { name: /^Appshot shortcut/ }).closest('details')).toBeNull()
     expect(screen.queryByText('No settings match “screenshot”')).toBeNull()
   })
 
