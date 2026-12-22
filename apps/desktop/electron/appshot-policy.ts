@@ -8,13 +8,15 @@ import {
   urlHost,
   WINDOW_GUARD_ARGS
 } from './command-screenshot-text'
-import type {
-  AppshotDecision,
-  AppshotOptions,
-  AppshotPrompt,
-  AppshotScope,
-  ScreenshotWindow,
-  WindowGuard
+import {
+  type AppshotAnswer,
+  type AppshotOptions,
+  type AppshotPrompt,
+  type AppshotScope,
+  entryScope,
+  offersChoice,
+  type ScreenshotWindow,
+  type WindowGuard
 } from './command-screenshot-types'
 
 /**
@@ -174,13 +176,18 @@ export function isPlainAddress(url: string): boolean {
 
 /** Only a fresh install defaults to info. Old text consent did not cover link targets. */
 export function readOptions(saved?: Record<string, unknown>): AppshotOptions {
-  const { level, destination, after, sensitive, allowed, allowedPasswordManagers, includeText, sensitiveVersion } = saved ?? {}
+  const { level, destination, after, sensitive, allowed, minimal, info, allowedPasswordManagers, includeText, sensitiveVersion } = saved ?? {}
   // A password manager asks on its own path, whatever this list says: a file that still lists one must not
   // show it twice in Settings.
   const kept = names(sensitive)?.filter(name => !isPasswordManager(name))
   // Narrows only: a list from before sites existed gains the default sites, and nothing is dropped.
   const old = typeof sensitiveVersion !== 'number' || sensitiveVersion < SENSITIVE_VERSION
   const list = !kept ? [...DEFAULTS] : old ? [...new Set([...kept, ...DEFAULTS.filter(site)])] : kept
+  // A file from before the choice has no scopes: its entries keep what they gave. Damaged ones could hide a
+  // narrower entry, so then every entry asks again.
+  const least = minimal === undefined ? [] : names(minimal)
+  const some = info === undefined ? [] : names(info)
+  const remembered = least && some ? (names(allowed) ?? []).filter(name => list.includes(name)) : []
   const legacy = !saved || (level === undefined && includeText === true) ? 'info' : 'image'
 
   return {
@@ -188,24 +195,33 @@ export function readOptions(saved?: Record<string, unknown>): AppshotOptions {
     after: after === 'background' ? after : 'forward',
     destination: destination === 'current' || destination === 'new' ? destination : 'auto',
     sensitive: list,
-    allowed: (names(allowed) ?? []).filter(name => list.includes(name)),
+    allowed: remembered,
+    minimal: remembered.filter(name => least?.includes(name)),
+    info: remembered.filter(name => some?.includes(name) && !least?.includes(name)),
     allowedPasswordManagers: (names(allowedPasswordManagers) ?? []).filter(isPasswordManager)
   }
 }
 
 /** What the Windows helper's early-grab gate needs to know (GrabGate in command-screenshot-monitor-win.cs). */
 export interface GrabPolicy {
-  /** The sensitive entries that still ask: `sensitive` without `allowed`. */
+  /** What is never grabbed early: the sensitive entries that still ask, and the allowed sites with a stored scope. */
   pending: string[]
   browsers: string[]
 }
 
+const asks = ({ sensitive, allowed }: AppshotOptions) => sensitive.filter(item => !allowed.includes(item))
+/** The allowed sites that may give less than the level says. */
+const limitedSites = ({ minimal, info }: AppshotOptions) => [...minimal, ...info].filter(site)
+
 /**
- * The entries that still ask are all the gate needs: an app or site on `pending` is never grabbed
- * before main's own path (and its prompt) ran. Entries are validated names: no tab, no `|`.
+ * An app or site on `pending` is never grabbed before main's own path (and its prompt) ran. A site allowed
+ * at `minimal` or `info` is on it too, though it no longer asks: the gate only says allowed or not, never which
+ * site it read, so main would start the level's text read for it. Kept off the early grab, main reads the address
+ * itself and holds the rest back. An app needs no such detour: main knows it by its process (`beginAppshot`).
+ * Entries are validated names: no tab, no `|`.
  */
-export function grabPolicy({ sensitive, allowed }: AppshotOptions): GrabPolicy {
-  return { pending: sensitive.filter(item => !allowed.includes(item)), browsers: [...BROWSERS] }
+export function grabPolicy(options: AppshotOptions): GrabPolicy {
+  return { pending: [...asks(options), ...limitedSites(options)], browsers: [...BROWSERS] }
 }
 
 /** What goes to disk: the options and the list version `readOptions` migrates from. */
@@ -213,39 +229,61 @@ export function savedOptions<T extends AppshotOptions>(options: T): T & { sensit
   return { ...options, sensitiveVersion: SENSITIVE_VERSION }
 }
 
+const without = (list: string[], name: string) => list.filter(item => item !== name)
+const including = (list: string[], name: string) => [...new Set([...list, name])]
+
 /**
- * What an answered "Always allow" remembers: `entry` as `approveAppshot` handed it back. A password manager
- * goes on its own list, which only that answer can add to (never `changeOptions`, so never a page): what is
- * done to the sensitive list can neither stop one asking nor give it more than the `minimal` scope.
+ * What an answered "Always allow" remembers: `entry` and `scope` as `approveAppshot` handed them back. A
+ * password manager goes on its own list, which only that answer can add to (never `changeOptions`, so never a
+ * page): what is done to the sensitive list can neither stop one asking nor give it more than the `minimal`
+ * scope, and neither can `scope`.
  */
-export function alwaysAllow(options: AppshotOptions, entry: string): AppshotOptions {
+export function alwaysAllow(options: AppshotOptions, entry: string, scope: AppshotScope): AppshotOptions {
   return isPasswordManager(entry)
-    ? { ...options, allowedPasswordManagers: [...new Set([...options.allowedPasswordManagers, entry])] }
-    : changeOptions(options, { allow: entry })
+    ? { ...options, allowedPasswordManagers: including(options.allowedPasswordManagers, entry) }
+    : {
+        ...options,
+        allowed: including(options.allowed, entry),
+        minimal: scope === 'minimal' ? including(options.minimal, entry) : without(options.minimal, entry),
+        info: scope === 'info' ? including(options.info, entry) : without(options.info, entry)
+      }
+}
+
+/** `{ scope: { entry, scope } }`: the most an always allowed entry gives, whatever the level is now or later. An entry that asks has no scope to change. */
+function changeScope(options: AppshotOptions, value: unknown): AppshotOptions {
+  const change = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const name = entry(change.entry)
+  if (!name || !options.allowed.includes(name)) {throw new Error('Not an allowed app or site')}
+  if (change.scope !== 'minimal' && change.scope !== 'info' && change.scope !== 'full') {throw new Error('Invalid Appshot scope')}
+  return alwaysAllow(options, name, change.scope)
 }
 
 export function changeOptions(options: AppshotOptions, change: unknown): AppshotOptions {
   const entries = change && typeof change === 'object' ? Object.entries(change) : []
   if (entries.length !== 1) {throw new Error('Expected one Appshot setting')}
   const [key, value] = entries[0]!
-  const { sensitive, allowed, allowedPasswordManagers } = options
+  const { sensitive, allowed, minimal, info, allowedPasswordManagers } = options
   if (key === 'level' && ['image', 'info', 'full'].includes(value)) {return { ...options, level: value }}
   if (key === 'after' && ['background', 'forward'].includes(value)) {return { ...options, after: value }}
   if (key === 'destination' && ['current', 'auto', 'new'].includes(value)) {return { ...options, destination: value }}
-  if (key === 'reset' && value === true) {return { ...options, sensitive: [...DEFAULTS], allowed: [], allowedPasswordManagers: [] }}
+  if (key === 'reset' && value === true) {return { ...options, sensitive: [...DEFAULTS], allowed: [], minimal: [], info: [], allowedPasswordManagers: [] }}
+  if (key === 'scope') {return changeScope(options, value)}
   const name = entry(value)
   if (!name) {throw new Error('Expected an executable name or a site')}
   if (key === 'add' && isPasswordManager(name)) {throw new Error('A password manager always asks')}
-  if (key === 'add' && sensitive.length < LIST_MAX) {return { ...options, sensitive: [...new Set([...sensitive, name])] }}
+  if (key === 'add' && sensitive.length < LIST_MAX) {return { ...options, sensitive: including(sensitive, name) }}
   const revokes = key === 'ask' && allowedPasswordManagers.includes(name)
   if (!sensitive.includes(name) && !revokes) {throw new Error('Not a sensitive app')}
-  if (key === 'allow') {return { ...options, allowed: [...new Set([...allowed, name])] }}
+  // The narrow scope, as the prompt preselects it: the page can widen it afterwards.
+  if (key === 'allow') {return alwaysAllow(options, name, 'minimal')}
   if (key !== 'ask' && key !== 'remove') {throw new Error('Invalid Appshot setting')}
   return {
     ...options,
-    sensitive: key === 'remove' ? sensitive.filter(item => item !== name) : sensitive,
-    allowed: allowed.filter(item => item !== name),
-    allowedPasswordManagers: revokes ? allowedPasswordManagers.filter(item => item !== name) : allowedPasswordManagers
+    sensitive: key === 'remove' ? without(sensitive, name) : sensitive,
+    allowed: without(allowed, name),
+    minimal: without(minimal, name),
+    info: without(info, name),
+    allowedPasswordManagers: revokes ? without(allowedPasswordManagers, name) : allowedPasswordManagers
   }
 }
 
@@ -302,54 +340,70 @@ export function windowGuard({ process = '', app = '', guard }: ScreenshotWindow)
 interface AppshotQuestion {
   prompt: AppshotPrompt | null
   entry: string | null
+  /** What the stored entries allow, which stands when nothing is asked. */
+  scope: AppshotScope
 }
 
-const pendingSites = ({ sensitive, allowed }: AppshotOptions) => sensitive.filter(item => site(item) && !allowed.includes(item))
+const pendingSites = (options: AppshotOptions) => asks(options).filter(site)
 
 /**
  * The question the sensitive list calls for. `url` is a known browser's address while a sensitive site
- * still asks, null when it can't be read; undefined for a window that is not probed. The first that
- * applies asks:
+ * still asks or is allowed with a stored scope, null when it can't be read; undefined for a window that is not
+ * probed. The first that applies asks:
  * 1. the sensitive site it is on;
- * 2. `unknown-site`, when the address can't be read: it may be such a site. A website
+ * 2. `unknown-site`, when the address can't be read while a site still asks: it may be that site. A website
  *    installed as an app has no address bar, and its app id can't stand in for one: the process is
  *    plain chrome.exe or msedge.exe, and the window's own id is a hash that names no site;
  * 3. the process. Asked last, because allowing a browser never covers a site shown in it.
+ * The stored scope is the narrowest of the process's and the site's it is on. When the address can't be read and
+ * no site asks, it may be any of the sites with a stored scope, so theirs count too.
+ * Under `minimal` there is nothing to choose; under `info` everything means no more than that, and the card says so.
  * The URL is matched here and dropped: it is never logged, stored or put in the question.
  */
 function sensitiveQuestion(target: ScreenshotWindow, name: string, options: AppshotOptions, url: string | null | undefined): AppshotQuestion {
-  const { sensitive, allowed, level } = options
-  const matched = url ? matchSite(url, pendingSites(options)) : null
-  if (url !== undefined && !matched && !(url && isPlainAddress(url)))
-    {return { prompt: { kind: 'unknown-site', app: targetName(target), level }, entry: null }}
-  const entry = matched ?? (sensitive.includes(name) && !allowed.includes(name) ? name : null)
-  return { prompt: entry ? { kind: 'sensitive', app: entry, level } : null, entry }
+  const pending = pendingSites(options)
+  const matched = url ? matchSite(url, pending) : null
+  const unreadable = url !== undefined && !(url && isPlainAddress(url))
+  const applying = limitedSites(options).filter(item => (unreadable && pending.length === 0) || (!!url && matchSite(url, [item]) !== null))
+  const scopes = [name, ...applying].map(item => entryScope(options, item))
+  const scope = scopes.includes('minimal') ? 'minimal' : scopes.includes('info') ? 'info' : 'full'
+  const level = scope === 'info' && options.level === 'full' ? 'info' : options.level
+  const choice = scope !== 'minimal' && level !== 'image'
+  if (unreadable && !matched && pending.length > 0)
+    {return { prompt: { kind: 'unknown-site', app: targetName(target), level, choice }, entry: null, scope }}
+  const entry = matched ?? (asks(options).includes(name) ? name : null)
+  return { prompt: entry ? { kind: 'sensitive', app: entry, level, choice } : null, entry, scope }
 }
 
 /**
  * The question about a password manager, unless its exe is always allowed. Only its exe can be: a name rule
- * alone (a title, an app name, a vault's host) may be about a browser, which must not be remembered.
+ * alone (a title, an app name, a vault's host) may be about a browser, which must not be remembered. Always
+ * `minimal`, asked or not: its text may hold entries that are not on screen.
  */
 function passwordQuestion(name: string, { allowedPasswordManagers, level }: AppshotOptions): AppshotQuestion {
-  if (!isPasswordManager(name)) {return { prompt: { kind: 'password', level }, entry: null }}
-  if (allowedPasswordManagers.includes(name)) {return { prompt: null, entry: null }}
-  return { prompt: { kind: 'password', app: name, level }, entry: name }
+  if (!isPasswordManager(name)) {return { prompt: { kind: 'password', level }, entry: null, scope: 'minimal' }}
+  if (allowedPasswordManagers.includes(name)) {return { prompt: null, entry: null, scope: 'minimal' }}
+  return { prompt: { kind: 'password', app: name, level }, entry: name, scope: 'minimal' }
 }
 
 /**
- * Decides before a window is captured at all, at every level: the picture is covered too. A Windows
- * sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified, and before
- * anything the person allowed; a password manager asks unless its exe is always allowed, before any probe
- * and whatever the sensitive list says, and its scope is `minimal` either way: its text may hold entries
- * that are not on screen; anything else asks by the sensitive list. While a sensitive site still asks,
- * `probe` reads a known browser's address bar (null when it can't), and a password manager's host there
- * asks as its title would. With no such site there is no probe, so then nothing tells a vault whose tab
- * title does not name it.
+ * Decides before a window is captured at all, at every level: the picture is covered too. In this order:
+ * 1. a Windows sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified,
+ *    and before anything the person allowed;
+ * 2. a password manager asks unless its exe is always allowed, before any probe and whatever the sensitive
+ *    list says, and its scope is `minimal` either way;
+ * 3. while a sensitive site still asks or is allowed with a stored scope, `probe` reads a known browser's address bar
+ *    (null when it can't), and a password manager's host there asks as its title would. With no such site there
+ *    is no probe, so then nothing tells a vault whose tab title does not name it;
+ * 4. anything else asks by the sensitive list (`sensitiveQuestion`).
+ * The scope is the narrowest of what applies: the stored one of the process and of the site, and the answer's
+ * when there was a question. An answer gives everything only when its question offered that, and then only what
+ * the question's level named: an Always at `info` must not turn into the window's text once the level is raised.
  */
 export async function approveAppshot(
   target: ScreenshotWindow,
   options: AppshotOptions,
-  confirm: (question: AppshotPrompt) => Promise<AppshotDecision>,
+  confirm: (question: AppshotPrompt) => Promise<AppshotAnswer>,
   verify: (target: ScreenshotWindow) => Promise<boolean>,
   probe: (target: ScreenshotWindow) => Promise<string | null> = async () => null
 ): Promise<AppshotApproval> {
@@ -358,13 +412,16 @@ export async function approveAppshot(
   const name = target.process
   if (!target.pid || !target.ownerPid || !name || !target.bounds || name === 'applicationframehost.exe')
     {return { decision: 'unavailable', entry: null }}
-  const probed = !guard && BROWSERS.has(name) && pendingSites(options).length > 0
+  const probed = !guard && BROWSERS.has(name) && grabPolicy(options).pending.some(site)
   const url = probed ? await probe(target) : undefined
   const vault = guard === 'password' || (!!url && isPasswordManagerName(urlHost(url)))
-  const { prompt, entry } = vault ? passwordQuestion(name, options) : sensitiveQuestion(target, name, options, url)
-  const choice = prompt ? await confirm(prompt) : 'once'
-  if (choice !== 'once' && choice !== 'always') {return { decision: 'cancelled', entry }}
-  if (await verify(target)) {return { decision: choice, entry, scope: vault ? 'minimal' : 'level' }}
+  const { prompt, entry, scope } = vault ? passwordQuestion(name, options) : sensitiveQuestion(target, name, options, url)
+  const answer = prompt ? await confirm(prompt) : null
+  const decision = answer?.decision ?? 'once'
+  if (decision !== 'once' && decision !== 'always') {return { decision: 'cancelled', entry }}
+  // Without the choice a stored `minimal` applies, or the level is "Screenshot only", which offered nothing more.
+  const approved = !prompt ? scope : offersChoice(prompt) && answer?.scope === 'level' && prompt.level !== 'image' ? prompt.level : 'minimal'
+  if (await verify(target)) {return { decision, entry, scope: approved }}
   // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
   return { decision: prompt ? 'not-in-front' : 'unavailable', entry }
 }

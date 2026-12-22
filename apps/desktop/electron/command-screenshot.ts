@@ -37,14 +37,15 @@ import {
   type WindowTextResult,
   windowTextSkipLog
 } from './command-screenshot-text'
-import type {
-  AppshotOptions,
-  AppshotPresentation,
-  AppshotScope,
-  ScreenshotChord,
-  ScreenshotStatus,
-  ScreenshotTextResult,
-  ScreenshotWindow
+import {
+  type AppshotOptions,
+  type AppshotPresentation,
+  type AppshotScope,
+  entryScope,
+  type ScreenshotChord,
+  type ScreenshotStatus,
+  type ScreenshotTextResult,
+  type ScreenshotWindow
 } from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
 // Shared with the Quick Entry window picker.
@@ -305,7 +306,8 @@ export function installCommandScreenshot({
   /**
    * The chord's capture line reached main with a request for it (Windows). When the helper's gate
    * allowed it under the current policy, the helper is grabbing the window already: the text read
-   * starts now, the overlay warms up hidden, and `prepare` takes the grab instead of asking.
+   * starts now (or is held to the app's name), the overlay warms up hidden, and `prepare` takes the
+   * grab instead of asking.
    */
   const beginAppshot = (requestId: string, window: CommandScreenshotCapture, recipient: BrowserWindow) => {
     timing?.begin(requestId, window)
@@ -329,9 +331,9 @@ export function installCommandScreenshot({
     timing?.mark(requestId, 'policy')
     earlyGrabs.set(requestId, grabs.expect(window.seq))
 
-    if (options.level !== 'image') {
-      startTextJob(requestId, owner, window, options.level)
-    }
+    // The gate grabs an allowed app whatever its scope, which limits the read here. By the options as they are
+    // now, not by what the gate knew. (A site with a stored scope never gets here: `grabPolicy`.)
+    beginText(requestId, owner, window, window.process ? entryScope(options, window.process) : 'full')
 
     if (chordSeen?.id === requestId) {
       prewarmOverlay(chordSeen)
@@ -366,21 +368,27 @@ export function installCommandScreenshot({
     if (approval.decision === 'not-in-front') {return { ok: false, reason: approval.decision, app: entry ?? targetName(target) } as const}
     if (!('scope' in approval)) {return { ok: false, reason: approval.decision } as const}
     if (approval.decision === 'always' && entry) {
-      const next = alwaysAllow(options, entry)
+      const next = alwaysAllow(options, entry, approval.scope)
       save({ enabled, chord, ...next })
       options = next
       changePolicy()
       publish()
     }
-    if (approval.scope === 'minimal') {holdMinimal(request, owner, target)}
-    else if (options.level !== 'image') {startTextJob(request, owner, target, options.level)}
+    beginText(request, owner, target, approval.scope)
     return 'ready' as const
+  }
+
+  /** The window's text, or what stands in for it: never more than `scope`, nor than the level. */
+  const beginText = (requestId: string, owner: number, target: ScreenshotWindow, scope: AppshotScope) => {
+    if (scope === 'minimal') {holdMinimal(requestId, owner, target)}
+    else if (options.level !== 'image') {startTextJob(requestId, owner, target, options.level === 'info' ? 'info' : scope)}
   }
 
   /**
    * The person agreed to the picture and the app's name: main has both, so the text helper is not started.
-   * It would judge the window by its title only when it runs, up to a prompt's 30 s later: by then the
-   * title may no longer name the vault. "Screenshot only" sends no app name either, so there is no read.
+   * For a password manager it would be no guard either: it judges the window by its title only when it runs,
+   * up to a prompt's 30 s later, and by then the title may no longer name the vault. "Screenshot only" sends
+   * no app name, so there is no read.
    */
   const holdMinimal = (requestId: string, owner: number, target: ScreenshotWindow) => {
     if (chordSeen?.id === requestId) {chordSeen.minimalApp = targetName(target)}
@@ -404,7 +412,7 @@ export function installCommandScreenshot({
 
   const startTextJob = (requestId: string, owner: number, target: ScreenshotWindow, level: 'info' | 'full') => {
     const promise = extractWindowText({ windowId: target.windowId, helperPath: textHelperPath, target, level })
-    holdText(requestId, owner, 'level', promise)
+    holdText(requestId, owner, level, promise)
     timing?.text(requestId, promise)
     void promise.then(result => {
       const line = windowTextSkipLog(result)
@@ -730,7 +738,7 @@ export function installCommandScreenshot({
         const app = seen && chipAppName(seen)
         // The chip names the app and says the text is coming from its first frame, before the read is done.
         // A minimal read is only the app's name, so no text is coming.
-        result = { ...result, ...(app ? { app } : {}), ...(job?.scope === 'level' ? { text: true as const } : {}) }
+        result = { ...result, ...(app ? { app } : {}), ...(job && job.scope !== 'minimal' ? { text: true as const } : {}) }
         timing?.mark(requestId, 'image')
         startPresentation(requestId, owner, win, result.png, motion === true, seen)
       }
@@ -778,7 +786,8 @@ export function installCommandScreenshot({
     // Already bounded: extractWindowText kills the helper at its deadline and never rejects.
     const result = await job.promise
 
-    return current === textGeneration ? toScreenshotTextResult(result, options.level) : { ok: false, reason: 'disabled' }
+    // A level change drops every job, so a job's scope is never above the level.
+    return current === textGeneration ? toScreenshotTextResult(result, job.scope === 'info' ? 'info' : options.level) : { ok: false, reason: 'disabled' }
   })
   handle('permission', async (_event, kind) => {
     if (!mac) {

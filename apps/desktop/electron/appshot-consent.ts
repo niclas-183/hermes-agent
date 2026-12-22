@@ -10,7 +10,16 @@ import {
   type Screen
 } from 'electron'
 
-import { type AppshotDecision, type AppshotPrompt, type ConsentEvent, offersAlways, type ScreenshotWindow } from './command-screenshot-types'
+import {
+  type AppshotAnswer,
+  type AppshotDecision,
+  type AppshotPick,
+  type AppshotPrompt,
+  type ConsentEvent,
+  offersAlways,
+  offersChoice,
+  type ScreenshotWindow
+} from './command-screenshot-types'
 
 /** Starts the helper's watch for an unfocused prompt (prompt and target HWNDs); returns the stop. */
 export type ConsentWatch = (prompt: number, target: number, onEvent: (event: ConsentEvent) => void) => () => void
@@ -42,16 +51,19 @@ export type AppshotConfirm = (
   target: ScreenshotWindow,
   prompt: AppshotPrompt,
   signal: AbortSignal
-) => Promise<AppshotDecision>
+) => Promise<AppshotAnswer>
 
 // The window's largest size; the renderer's card is fitted inside it before the first show.
 const MAX_WIDTH = 420
-/** How tall each question's card may get. */
+/**
+ * How tall each question's card may get: its tallest locale with a wide interface font on a work area 320 wide,
+ * and a title line or two more for a long site name. A taller card scrolls.
+ */
 const MAX_HEIGHTS: Record<AppshotPrompt['kind'], number> = {
-  sensitive: 264,
-  // These also say why Hermes asks or what is left out: with a wide interface font that is taller than 264,
-  // and the card would scroll.
-  'unknown-site': 340,
+  sensitive: 320,
+  // Also says why Hermes asks.
+  'unknown-site': 380,
+  // Says what is left out, and offers no choice.
   password: 340
 }
 const TIMEOUT_MS = 30_000
@@ -94,7 +106,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
 
   return (rendererUrl, preload, target, prompt, signal) => {
     if (!target.bounds || signal.aborted) {
-      return Promise.resolve('cancel')
+      return Promise.resolve({ decision: 'cancel', scope: 'minimal' })
     }
 
     const dip = displays.screenToDipRect(null, target.bounds)
@@ -132,7 +144,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
     const contents = window.webContents
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
-    return new Promise<AppshotDecision>(resolve => {
+    return new Promise<AppshotAnswer>(resolve => {
       let answered = false
       let shown = false
       let armed = false
@@ -144,7 +156,7 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
       const fromPrompt = (event: IpcMainEvent | IpcMainInvokeEvent) =>
         !answered && event.sender === contents && event.senderFrame === contents.mainFrame
 
-      function finish(decision: AppshotDecision) {
+      function finish(decision: AppshotDecision, scope: AppshotPick = 'minimal') {
         if (answered) {
           return
         }
@@ -165,10 +177,10 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
           window.destroy()
         }
 
-        resolve(decision)
+        resolve({ decision, scope })
       }
 
-      function decide(event: IpcMainEvent, choice: unknown) {
+      function decide(event: IpcMainEvent, choice: unknown, scope: unknown) {
         if (!fromPrompt(event)) {
           return
         }
@@ -182,7 +194,8 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
           return
         }
 
-        finish(window.isFocused() ? choice : 'cancel')
+        // Everything only when the card offered it and says so; whatever else came with the answer is `minimal`.
+        finish(window.isFocused() ? choice : 'cancel', scope === 'level' && offersChoice(prompt) ? 'level' : 'minimal')
       }
 
       // The renderer's card size: fit the window to it (no transparent padding over the target)

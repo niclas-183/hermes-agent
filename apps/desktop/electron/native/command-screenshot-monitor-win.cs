@@ -191,10 +191,10 @@ internal sealed class RaiseGate
 }
 
 // Main's "policy <gen>\t<chord>\t<hermesPid>\t<pending>\t<browsers>": the chord the person set
-// ("alt" or "ctrl"), Hermes's own process id, the sensitive entries that still ask (exe names
-// and site entries, '|'-joined, lower case) and the browsers whose address bar is checked for a
-// sensitive site. gen > 0 numbers it; capture lines echo it. Never changed once parsed: the input
-// thread hands the same instance to a chord's worker.
+// ("alt" or "ctrl"), Hermes's own process id, the sensitive entries that still ask plus the allowed
+// sites that may give less than the level says (exe names and site entries, '|'-joined, lower case)
+// and the browsers whose address bar is checked for such a site. gen > 0 numbers it; capture lines
+// echo it. Never changed once parsed: the input thread hands the same instance to a chord's worker.
 internal sealed class GrabPolicy
 {
     internal const string Prefix = "policy ";
@@ -400,9 +400,10 @@ internal sealed class GrabGate
     }
 
     // The whole answer. readUrl: the address bar's value, or null when it cannot tell (bounded by
-    // the caller); asked only for a browser while a sensitive site still asks, never on Prefilter's.
-    // vault: whether that address is a password manager's (WindowGuard.Vault). While no site asks,
-    // nothing is read, so there is no such check before the picture.
+    // the caller); asked only for a browser while a site is pending (it still asks, or is allowed with
+    // a limit), never on Prefilter's. vault: whether that address is a password manager's
+    // (WindowGuard.Vault). While no site is pending, nothing is read, so there is no such check before
+    // the picture.
     internal static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
         string guard, Func<string> readUrl, Func<string, bool> vault)
     {

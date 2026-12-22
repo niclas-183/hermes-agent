@@ -648,16 +648,19 @@ describe('screenshot window text', () => {
     expect($notifications.get()).toEqual([])
   })
 
-  it("tells the model a password manager's app name and nothing else, with no notice about missing text", async () => {
+  it.each([
+    ['a password manager', 'KeePassXC', 'keepassxc.exe'],
+    ['a messenger allowed for its picture and name', 'Signal', 'signal.exe']
+  ])('tells the model the app name of %s and nothing else, with no notice about missing text', async (_case, app, process) => {
     bridge()
-    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app: 'KeePassXC' })
-    const context = { app: 'KeePassXC', process: 'keepassxc.exe', title: '' }
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app })
+    const context = { app, process, title: '' }
     captureText.mockResolvedValue({ ok: true, context, text: '', truncated: false, redactions: 0, infoOnly: true })
     mount('main', 'primary')
     fire('gesture')
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
-    expect(onAttachText.mock.calls[0]![0]).toBe('[Appshot]\nApp: KeePassXC\n---\n')
+    expect(onAttachText.mock.calls[0]![0]).toBe(`[Appshot]\nApp: ${app}\n---\n`)
     await act(async () => undefined)
     expect($notifications.get()).toEqual([])
   })

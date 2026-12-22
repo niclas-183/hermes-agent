@@ -6,13 +6,19 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { alwaysAllow, approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
 import { PASSWORD_MANAGER_PROCESSES, WINDOW_GUARD_ARGS } from './command-screenshot-text'
-import type { ScreenshotWindow } from './command-screenshot-types'
+import type { AppshotAnswer, AppshotDecision, AppshotOptions, AppshotPick, ScreenshotWindow } from './command-screenshot-types'
 
 const execFile = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', async importOriginal => ({ ...(await importOriginal<typeof ChildProcess>()), execFile }))
 
 const target = { windowId: 456, pid: 7, ownerPid: 8, process: 'signal.exe', x: 0, y: 0, width: 900, height: 600 }
 const fixture = { ...target, bounds: { x: 0, y: 0, width: 900, height: 600 } }
+
+/** What the consent window resolves: `minimal` unless the person picked everything. */
+const answer = (decision: AppshotDecision, scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
+/** `entries` allowed with everything the level says, as a file from before the choice has them. */
+const allowedAtLevel = (options: AppshotOptions, ...entries: string[]) =>
+  entries.reduce((next, entry) => alwaysAllow(next, entry, 'full'), options)
 
 // native/<name>.samples.tsv: <expected><TAB><address bar value>.
 function sampleRows(name: string): [string, string][] {
@@ -38,9 +44,9 @@ it.each(['image', 'info', 'full'] as const)(
     const options = { ...readOptions(), level }
     const confirm = vi
       .fn()
-      .mockResolvedValueOnce('cancel')
-      .mockResolvedValueOnce('always')
-      .mockResolvedValueOnce('once')
+      .mockResolvedValueOnce(answer('cancel'))
+      .mockResolvedValueOnce(answer('always'))
+      .mockResolvedValueOnce(answer('once'))
     const verify = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     const approve = async () => (await approveAppshot(fixture, options, confirm, verify)).decision
     expect(await approve()).toBe('cancelled')
@@ -50,7 +56,7 @@ it.each(['image', 'info', 'full'] as const)(
     expect(verify).toHaveBeenCalledWith(fixture)
     expect(await approve()).toBe('once')
     expect(confirm).toHaveBeenCalledTimes(3)
-    expect(confirm).toHaveBeenCalledWith({ kind: 'sensitive', app: 'signal.exe', level })
+    expect(confirm).toHaveBeenCalledWith({ kind: 'sensitive', app: 'signal.exe', level, choice: level !== 'image' })
   }
 )
 
@@ -62,14 +68,14 @@ it('keeps the generic unavailable when nothing was asked and the target is not i
     entry: null
   })
   expect(confirm).not.toHaveBeenCalled()
-  expect(await approveAppshot(fixture, readOptions(), confirm.mockResolvedValue('once'), verify)).toEqual({
+  expect(await approveAppshot(fixture, readOptions(), confirm.mockResolvedValue(answer('once')), verify)).toEqual({
     decision: 'not-in-front',
     entry: 'signal.exe'
   })
 })
 
 it('fails closed without a resolved owner; exceptions are per executable, removable and resettable', async () => {
-  const confirm = vi.fn().mockResolvedValue('cancel')
+  const confirm = vi.fn().mockResolvedValue(answer('cancel'))
   const verify = vi.fn().mockResolvedValue(true)
   const defaults = readOptions()
   const decision = async (...args: Parameters<typeof approveAppshot>) => (await approveAppshot(...args)).decision
@@ -160,8 +166,7 @@ it.each(sampleRows('site-plain'))('takes the address as %s: %j', (kind, url) => 
 
 describe('grabPolicy', () => {
   it('sends the entries that still ask, and the browsers whose address bar is checked', () => {
-    const options = changeOptions(readOptions(), { allow: 'web.whatsapp.com' })
-    const { pending, browsers } = grabPolicy(changeOptions(options, { allow: 'slack.exe' }))
+    const { pending, browsers } = grabPolicy(allowedAtLevel(readOptions(), 'web.whatsapp.com', 'slack.exe'))
 
     expect(pending).toContain('signal.exe')
     expect(pending).toContain('mail.google.com')
@@ -171,6 +176,16 @@ describe('grabPolicy', () => {
     // The helper splits on these.
     expect([...pending, ...browsers].some(entry => /[\t|\n]/.test(entry))).toBe(false)
   })
+
+  it('keeps a site allowed for the picture and app name pending, and never an app allowed that way', () => {
+    const options = alwaysAllow(alwaysAllow(allowedAtLevel(readOptions(), 'mail.google.com'), 'web.whatsapp.com', 'minimal'), 'slack.exe', 'minimal')
+    const { pending } = grabPolicy(options)
+
+    // Only main's own path can tell such a site and hold its text back; an app's picture is allowed as it is.
+    expect(pending).toContain('web.whatsapp.com')
+    expect(pending).not.toContain('slack.exe')
+    expect(pending).not.toContain('mail.google.com')
+  })
 })
 
 describe('sensitive sites', () => {
@@ -179,17 +194,17 @@ describe('sensitive sites', () => {
   it('asks by the matched site, never with the URL, and keys allow by the site', async () => {
     const url = 'https://web.whatsapp.com/?chat=secret-thread'
     const probe = vi.fn().mockResolvedValue(url)
-    const confirm = vi.fn().mockResolvedValue('always')
+    const confirm = vi.fn().mockResolvedValue(answer('always'))
     const verify = vi.fn().mockResolvedValue(true)
     const options = readOptions()
 
     expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
       decision: 'always',
       entry: 'web.whatsapp.com',
-      scope: 'level'
+      scope: 'minimal'
     })
     expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'web.whatsapp.com', level: 'info' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'web.whatsapp.com', level: 'info', choice: true })
     expect(JSON.stringify(confirm.mock.calls)).not.toContain('secret-thread')
 
     // Always allow for the site stops the question for it, and only for it.
@@ -198,17 +213,17 @@ describe('sensitive sites', () => {
     expect((await approveAppshot(browser, allowed, confirm, verify, probe)).decision).toBe('once')
     expect(confirm).not.toHaveBeenCalled()
     probe.mockResolvedValueOnce('mail.google.com/mail/u/0/')
-    confirm.mockResolvedValueOnce('cancel')
+    confirm.mockResolvedValueOnce(answer('cancel'))
     expect(await approveAppshot(browser, allowed, confirm, verify, probe)).toEqual({
       decision: 'cancelled',
       entry: 'mail.google.com'
     })
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'info' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'info', choice: true })
   })
 
   it('asks by the process when a readable address is on no sensitive site', async () => {
     const verify = vi.fn().mockResolvedValue(true)
-    const confirm = vi.fn().mockResolvedValue('cancel')
+    const confirm = vi.fn().mockResolvedValue(answer('cancel'))
     // A browser the user marked sensitive by its process still asks by its process.
     const options = changeOptions(readOptions(), { add: 'chrome.exe' })
     for (const address of ['example.com/news', 'chrome://newtab']) {
@@ -219,12 +234,12 @@ describe('sensitive sites', () => {
       })
       expect(probe).toHaveBeenCalledOnce()
     }
-    expect(confirm.mock.calls).toEqual(Array(2).fill([{ kind: 'sensitive', app: 'chrome.exe', level: 'info' }]))
+    expect(confirm.mock.calls).toEqual(Array(2).fill([{ kind: 'sensitive', app: 'chrome.exe', level: 'info', choice: true }]))
   })
 
-  it('probes only a known browser, and only while a site still asks', async () => {
+  it('probes only a known browser, and only while a site asks or gives less than the level', async () => {
     const verify = vi.fn().mockResolvedValue(true)
-    const confirm = vi.fn().mockResolvedValue('once')
+    const confirm = vi.fn().mockResolvedValue(answer('once'))
     const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
     const options = readOptions()
 
@@ -233,12 +248,12 @@ describe('sensitive sites', () => {
     }
     expect(probe).not.toHaveBeenCalled()
     // Signal asks by its process, as before.
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'signal.exe', level: 'info' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'signal.exe', level: 'info', choice: true })
     confirm.mockClear()
 
     const sites = options.sensitive.filter(item => !item.endsWith('.exe'))
-    const allAllowed = sites.reduce((next, site) => changeOptions(next, { allow: site }), options)
-    expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null, scope: 'level' })
+    const allAllowed = allowedAtLevel(options, ...sites)
+    expect(await approveAppshot(browser, allAllowed, confirm, verify, probe)).toEqual({ decision: 'once', entry: null, scope: 'full' })
     const removed = sites.reduce((next, site) => changeOptions(next, { remove: site }), options)
     probe.mockResolvedValue(null)
     await approveAppshot({ ...fixture, process: 'msedge.exe' }, removed, confirm, verify, probe)
@@ -255,7 +270,7 @@ describe('a browser whose site is unknown', () => {
   // readSiteUrl gives null for no address bar, an empty one, a timeout and a failed helper (command-screenshot-text.test.ts).
   it.each((['image', 'info', 'full'] as const).flatMap(level => [null, ...sampleRows('site-plain').filter(([kind]) => kind === 'unsure').map(([, url]) => url)]
     .map(url => [level, url] as const)))('asks before a %s capture when the address is %j; cancel ends it', async (level, url) => {
-    const confirm = vi.fn().mockResolvedValue('cancel')
+    const confirm = vi.fn().mockResolvedValue(answer('cancel'))
     const verify = inFront()
 
     expect(await approveAppshot(browser, { ...readOptions(), level }, confirm, verify, async () => url)).toEqual({
@@ -263,14 +278,14 @@ describe('a browser whose site is unknown', () => {
       entry: null
     })
     // The browser's name only: never the address.
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Microsoft Edge', level })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Microsoft Edge', level, choice: level !== 'image' })
     expect(verify).not.toHaveBeenCalled()
   })
 
   it('asks by the site when an unusual spelling still resolves to a sensitive one', async () => {
-    const confirm = vi.fn().mockResolvedValue('cancel')
+    const confirm = vi.fn().mockResolvedValue(answer('cancel'))
     await approveAppshot(browser, readOptions(), confirm, inFront(), async () => 'discord.com/%61pp')
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'discord.com/app', level: 'info' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'discord.com/app', level: 'info', choice: true })
   })
 
   it.each(['chrome://newtab', 'edge://settings', 'about:blank', 'file:///C:/notes.html', 'example.com/news', 'müller.de/%C3%BCber'])(
@@ -280,7 +295,7 @@ describe('a browser whose site is unknown', () => {
       expect(await approveAppshot(browser, readOptions(), confirm, inFront(), async () => url)).toEqual({
         decision: 'once',
         entry: null,
-        scope: 'level'
+        scope: 'full'
       })
       expect(confirm).not.toHaveBeenCalled()
     }
@@ -288,19 +303,19 @@ describe('a browser whose site is unknown', () => {
 
   it('asks once, about the site, whether the browser itself still asks or is always allowed', async () => {
     const marked = changeOptions(readOptions(), { add: 'msedge.exe' })
-    for (const options of [marked, changeOptions(marked, { allow: 'msedge.exe' })]) {
-      const confirm = vi.fn().mockResolvedValue('once')
+    for (const options of [marked, allowedAtLevel(marked, 'msedge.exe')]) {
+      const confirm = vi.fn().mockResolvedValue(answer('once'))
       expect(await approveAppshot(browser, options, confirm, inFront(), async () => null)).toEqual({
         decision: 'once',
         entry: null,
-        scope: 'level'
+        scope: 'minimal'
       })
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown-site' }))
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown-site', choice: true }))
     }
   })
 
   it('hands back no entry to remember, even for "always" or a browser that left the front', async () => {
-    const confirm = vi.fn().mockResolvedValue('always')
+    const confirm = vi.fn().mockResolvedValue(answer('always'))
     const verify = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     const approve = () => approveAppshot(browser, readOptions(), confirm, verify, async () => null)
 
@@ -309,7 +324,7 @@ describe('a browser whose site is unknown', () => {
   })
 
   it('names a browser without a display name by its file name', async () => {
-    const confirm = vi.fn().mockResolvedValue('cancel')
+    const confirm = vi.fn().mockResolvedValue(answer('cancel'))
     await approveAppshot({ ...browser, app: undefined }, readOptions(), confirm, inFront(), async () => null)
     expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ app: 'msedge' }))
   })
@@ -329,8 +344,9 @@ describe('a window whose text is never read', () => {
   const plain = { ...fixture, process: 'notes.exe', app: 'Notes' }
   const LEVELS = ['image', 'info', 'full'] as const
 
-  function deciding(answer = 'cancel') {
-    const confirm = vi.fn().mockResolvedValue(answer)
+  function deciding(decision: AppshotDecision = 'cancel') {
+    // The widest answer there is: a password manager must stay minimal whatever comes back.
+    const confirm = vi.fn().mockResolvedValue(answer(decision, 'level'))
     const verify = vi.fn().mockResolvedValue(true)
     const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
     const approve = (window: ScreenshotWindow, level: (typeof LEVELS)[number] = 'info', options = readOptions()) =>
@@ -367,10 +383,11 @@ describe('a window whose text is never read', () => {
       const first = await approve(window, level)
       expect(first).toEqual({ decision: 'always', entry: process, scope: 'minimal' })
 
-      const options = alwaysAllow(readOptions(), first.entry!)
+      // Whatever scope came with it, it goes on its own list and stays minimal.
+      const options = alwaysAllow(readOptions(), first.entry!, 'full')
       expect(options.allowedPasswordManagers).toEqual([process])
       // Never on the sensitive list: nothing done there can touch it.
-      expect(options).toMatchObject({ sensitive: readOptions().sensitive, allowed: [] })
+      expect(options).toMatchObject({ sensitive: readOptions().sensitive, allowed: [], minimal: [] })
 
       confirm.mockClear()
       verify.mockClear()
@@ -384,7 +401,7 @@ describe('a window whose text is never read', () => {
 
   it('hands back nothing to remember for a password manager no exe identifies, and one allowed exe covers no other', async () => {
     const { approve, confirm } = deciding('always')
-    const options = alwaysAllow(readOptions(), 'keepassxc.exe')
+    const options = alwaysAllow(readOptions(), 'keepassxc.exe', 'minimal')
 
     for (const [, window, app] of passwordManagers.filter(([, { process }]) => process !== 'keepassxc.exe')) {
       expect(await approve(window, 'full', options)).toEqual({ decision: 'always', entry: app, scope: 'minimal' })
@@ -397,7 +414,7 @@ describe('a window whose text is never read', () => {
     ['its app name', { app: 'Windows Security' }]
   ])('blocks an always allowed password manager whose window is a system one too, by %s', async (_by, system) => {
     const { approve, confirm, verify } = deciding('once')
-    const options = alwaysAllow(readOptions(), 'keepassxc.exe')
+    const options = alwaysAllow(readOptions(), 'keepassxc.exe', 'minimal')
 
     for (const level of LEVELS) {
       expect(await approve({ ...plain, process: 'keepassxc.exe', ...system }, level, options)).toEqual({ decision: 'blocked', entry: null })
@@ -416,7 +433,7 @@ describe('a window whose text is never read', () => {
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', app: '1password.exe', level: 'full' })
 
     // Allowed as one: what is added to or removed from the list neither revokes nor widens that.
-    const added = changeOptions(alwaysAllow(readOptions(), '1password.exe'), { add: 'notes.exe' })
+    const added = changeOptions(alwaysAllow(readOptions(), '1password.exe', 'minimal'), { add: 'notes.exe' })
     confirm.mockClear()
     for (const options of [added, changeOptions(added, { remove: 'notes.exe' })]) {
       expect(await approve(window, 'full', options)).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
@@ -464,7 +481,7 @@ describe('a window whose text is never read', () => {
     const browser = { ...plain, process }
     const options = { ...readOptions(), sensitive: [] }
 
-    expect(await approve({ ...browser, app: 'Windows Security' }, 'full', options)).toEqual({ decision: 'once', entry: null, scope: 'level' })
+    expect(await approve({ ...browser, app: 'Windows Security' }, 'full', options)).toEqual({ decision: 'once', entry: null, scope: 'full' })
     expect(confirm).not.toHaveBeenCalled()
 
     for (const window of [{ app: 'Bitwarden' }, { app: 'KeePass - Windows Security' }, { guard: 'password' as const }]) {
@@ -508,7 +525,7 @@ describe('a window whose text is never read', () => {
 
     for (const address of ['github.com/bitwarden/clients?q=keeper', 'windows-security.example.com']) {
       probe.mockResolvedValue(address)
-      expect(await approve({ ...plain, process: 'chrome.exe', app: 'Google Chrome' })).toEqual({ decision: 'once', entry: null, scope: 'level' })
+      expect(await approve({ ...plain, process: 'chrome.exe', app: 'Google Chrome' })).toEqual({ decision: 'once', entry: null, scope: 'full' })
     }
 
     expect(confirm).not.toHaveBeenCalled()
@@ -516,7 +533,7 @@ describe('a window whose text is never read', () => {
 
   it('leaves an ordinary window alone', async () => {
     const { approve, confirm } = deciding()
-    expect(await approve(plain)).toEqual({ decision: 'once', entry: null, scope: 'level' })
+    expect(await approve(plain)).toEqual({ decision: 'once', entry: null, scope: 'full' })
     expect(confirm).not.toHaveBeenCalled()
   })
 })
@@ -589,7 +606,7 @@ describe('always allowed password managers', () => {
   })
 
   it('survives a restart, is revoked by ask, and is cleared by a reset', () => {
-    const allowed = ['keepass.exe', '1password.exe'].reduce(alwaysAllow, readOptions())
+    const allowed = alwaysAllow(alwaysAllow(readOptions(), 'keepass.exe', 'minimal'), '1password.exe', 'minimal')
     expect(readOptions(JSON.parse(JSON.stringify(savedOptions(allowed))))).toEqual(allowed)
 
     const revoked = changeOptions(allowed, { ask: 'keepass.exe' })
@@ -598,7 +615,7 @@ describe('always allowed password managers', () => {
   })
 
   it('takes no other change: the settings page can only revoke one', () => {
-    const allowed = alwaysAllow(readOptions(), 'keepass.exe')
+    const allowed = alwaysAllow(readOptions(), 'keepass.exe', 'minimal')
     for (const change of [{ add: 'keepass.exe' }, { add: 'KeePassXC.EXE' }, { allow: 'keepass.exe' }, { remove: 'keepass.exe' }, { ask: '1password.exe' }, { ask: 'unknown.exe' }, { allow: '1password.exe' }]) {
       expect(() => changeOptions(allowed, change)).toThrow()
     }
@@ -611,7 +628,246 @@ describe('always allowed password managers', () => {
     expect(readOptions({ ...before, sensitive: ['keepass.exe'] }).sensitive).toEqual([])
   })
 
-  it('remembers any other always on the sensitive list, as before', () => {
-    expect(alwaysAllow(readOptions(), 'signal.exe')).toEqual(changeOptions(readOptions(), { allow: 'signal.exe' }))
+  it.each(['{ scope: { entry, scope } }', '{ allow }'])('gives none more than the picture and app name through %s', kind => {
+    const allowed = alwaysAllow(readOptions(), 'keepass.exe', 'full')
+    expect(() => changeOptions(allowed, kind === '{ allow }' ? { allow: 'keepass.exe' } : { scope: { entry: 'keepass.exe', scope: 'full' } })).toThrow()
+  })
+})
+
+describe('how much an allowed entry gives', () => {
+  const LEVELS = ['image', 'info', 'full'] as const
+  const signal: ScreenshotWindow = { ...fixture, process: 'signal.exe', app: 'Signal' }
+  const browser: ScreenshotWindow = { ...fixture, process: 'chrome.exe', app: 'Google Chrome' }
+  const restart = (options: AppshotOptions) => readOptions(JSON.parse(JSON.stringify(savedOptions(options))))
+
+  function deciding(reply: AppshotAnswer = answer('cancel')) {
+    const confirm = vi.fn().mockResolvedValue(reply)
+    const verify = vi.fn().mockResolvedValue(true)
+    const probe = vi.fn().mockResolvedValue(null)
+    const approve = (window: ScreenshotWindow, options: AppshotOptions) => approveAppshot(window, options, confirm, verify, probe)
+
+    return { approve, confirm, probe, verify }
+  }
+
+  /** Every site gone but `sites`. */
+  const onlySites = (...sites: string[]): AppshotOptions => ({
+    ...readOptions(),
+    level: 'full',
+    sensitive: ['signal.exe', ...sites],
+    allowed: [],
+    minimal: [],
+    info: []
+  })
+
+  it.each(LEVELS.flatMap(level => [
+    ['a pending app', level, signal, null],
+    ['a pending site', level, browser, 'web.whatsapp.com/'],
+    ['an unreadable address', level, browser, null]
+  ] as const))('asks about %s at %s before it checks or captures anything', async (_case, level, window, url) => {
+    const { approve, confirm, probe, verify } = deciding()
+    probe.mockResolvedValue(url)
+
+    expect((await approve(window, { ...readOptions(), level })).decision).toBe('cancelled')
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(verify).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['full', 'minimal', 'minimal'],
+    ['full', 'level', 'full'],
+    ['info', 'minimal', 'minimal'],
+    // The card promised the title and address: raising the level later must not add the window's text.
+    ['info', 'level', 'info'],
+    // Nothing was offered at Screenshot only, so an "everything" there means nothing: raising the level later must not widen it.
+    ['image', 'level', 'minimal']
+  ] as const)('at %s an answer of %s gives %s, once and always, for an app, a site and an unknown site', async (level, picked, given) => {
+    for (const decision of ['once', 'always'] as const) {
+      for (const [window, url] of [[signal, null], [browser, 'web.whatsapp.com/'], [browser, null]] as const) {
+        const { approve, confirm, probe } = deciding(answer(decision, picked))
+        probe.mockResolvedValue(url)
+        expect(await approve(window, { ...readOptions(), level })).toMatchObject({ decision, scope: given })
+        expect(confirm.mock.calls[0]![0].choice).toBe(level !== 'image')
+      }
+    }
+  })
+
+  it.each([['minimal', 'full', 'minimal'], ['level', 'full', 'full'], ['level', 'info', 'info']] as const)('remembers an always of %s at %s as %s across a restart and a raised level, and asks no more', async (picked, level, scope) => {
+    for (const [window, url, entry] of [[signal, null, 'signal.exe'], [browser, 'web.whatsapp.com/', 'web.whatsapp.com']] as const) {
+      const { approve, confirm, probe, verify } = deciding(answer('always', picked))
+      probe.mockResolvedValue(url)
+      const options: AppshotOptions = { ...readOptions(), level }
+      const approval = await approve(window, options)
+      expect(approval).toEqual({ decision: 'always', entry, scope })
+
+      const next = restart(changeOptions(restart(alwaysAllow(options, entry, scope)), { level: 'full' }))
+      expect(next).toMatchObject({ level: 'full', allowed: [entry], minimal: scope === 'minimal' ? [entry] : [], info: scope === 'info' ? [entry] : [] })
+
+      confirm.mockClear()
+      verify.mockClear()
+      expect(await approve(window, next)).toEqual({ decision: 'once', entry: null, scope })
+      expect(confirm).not.toHaveBeenCalled()
+      // Not asked, still checked.
+      expect(verify).toHaveBeenCalledOnce()
+    }
+  })
+
+  it.each([
+    ['minimal', 'full', 'minimal'],
+    ['full', 'minimal', 'minimal'],
+    ['minimal', 'info', 'minimal'],
+    ['info', 'minimal', 'minimal'],
+    ['info', 'full', 'info'],
+    ['full', 'info', 'info'],
+    ['minimal', 'minimal', 'minimal'],
+    ['full', 'full', 'full']
+  ] as const)('takes the narrower of a browser allowed at %s and a site allowed at %s: %s', async (exe, site, given) => {
+    const { approve, confirm, probe } = deciding()
+    const listed = changeOptions(onlySites('web.whatsapp.com', 'mail.google.com'), { add: 'chrome.exe' })
+    const options = alwaysAllow(alwaysAllow(listed, 'chrome.exe', exe), 'web.whatsapp.com', site)
+    probe.mockResolvedValue('web.whatsapp.com/')
+
+    expect(await approve(browser, options)).toEqual({ decision: 'once', entry: null, scope: given })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it.each(['minimal', 'info'] as const)('looks for a site allowed at %s even when no site asks any more', async cap => {
+    const { approve, confirm, probe } = deciding()
+    const options = alwaysAllow(allowedAtLevel(onlySites('web.whatsapp.com', 'mail.google.com'), 'mail.google.com'), 'web.whatsapp.com', cap)
+    // The helper would tell main only that the window is allowed, never which site it is on.
+    expect(grabPolicy(options).pending.filter(item => !item.endsWith('.exe'))).toEqual(['web.whatsapp.com'])
+
+    for (const [url, scope] of [
+      ['web.whatsapp.com/', cap],
+      ['https://WEB.whatsapp.com/%E0%A4%A', cap],
+      ['mail.google.com/mail/u/0', 'full'],
+      ['example.com/news', 'full'],
+      // It may be the one: no question, and nothing more than that one gives.
+      [null, cap],
+      ['example.com/%E0%A4%A', cap]
+    ] as const) {
+      probe.mockClear().mockResolvedValue(url)
+      expect(await approve(browser, options), String(url)).toEqual({ decision: 'once', entry: null, scope })
+      expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
+    }
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('gives an address it cannot read the narrowest scope of the sites it may be', async () => {
+    const { approve, confirm, probe } = deciding()
+    const options = alwaysAllow(alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'mail.google.com', 'info'), 'web.whatsapp.com', 'minimal')
+
+    for (const [url, scope] of [[null, 'minimal'], ['mail.google.com/', 'info'], ['web.whatsapp.com/', 'minimal']] as const) {
+      probe.mockResolvedValue(url)
+      expect(await approve(browser, options), String(url)).toEqual({ decision: 'once', entry: null, scope })
+    }
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('names in the question no more than a stored info scope leaves, and remembers only that', async () => {
+    const { approve, confirm, probe } = deciding(answer('always', 'level'))
+    const listed = changeOptions(onlySites('web.whatsapp.com', 'mail.google.com'), { add: 'chrome.exe' })
+    probe.mockResolvedValue('web.whatsapp.com/')
+
+    for (const [options, app] of [
+      [alwaysAllow(listed, 'chrome.exe', 'info'), 'web.whatsapp.com'],
+      [alwaysAllow(listed, 'web.whatsapp.com', 'info'), 'chrome.exe']
+    ] as const) {
+      expect(await approve(browser, options)).toEqual({ decision: 'always', entry: app, scope: 'info' })
+      expect(confirm).toHaveBeenLastCalledWith({ kind: 'sensitive', app, level: 'info', choice: true })
+      await approve(browser, { ...options, level: 'image' })
+      expect(confirm).toHaveBeenLastCalledWith({ kind: 'sensitive', app, level: 'image', choice: false })
+    }
+  })
+
+  it('still asks about an unreadable address while another site asks', async () => {
+    const { approve, confirm } = deciding(answer('once', 'level'))
+    const options = alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'web.whatsapp.com', 'minimal')
+
+    expect(await approve(browser, options)).toEqual({ decision: 'once', entry: null, scope: 'full' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Google Chrome', level: 'full', choice: true })
+  })
+
+  it.each([
+    ['the browser, on a site allowed at minimal', 'web.whatsapp.com/', { kind: 'sensitive', app: 'chrome.exe' }, []],
+    ['the browser, while its site may be one allowed at minimal', null, { kind: 'sensitive', app: 'chrome.exe' }, []],
+    ['a site, in a browser allowed at minimal', 'mail.google.com/', { kind: 'sensitive', app: 'mail.google.com' }, ['chrome.exe']],
+    ['an unknown site, in a browser allowed at minimal', null, { kind: 'unknown-site', app: 'Google Chrome' }, ['chrome.exe']]
+  ] as const)('offers no choice where a stored minimal decides already: %s', async (_case, url, prompt, minimalExes) => {
+    // An "everything" sent anyway widens nothing.
+    const { approve, confirm, probe } = deciding(answer('always', 'level'))
+    probe.mockResolvedValue(url)
+    const listed = changeOptions(onlySites('web.whatsapp.com', 'mail.google.com'), { add: 'chrome.exe' })
+    const options = minimalExes.length > 0
+      ? alwaysAllow(listed, 'chrome.exe', 'minimal')
+      : alwaysAllow(allowedAtLevel(listed, 'mail.google.com'), 'web.whatsapp.com', 'minimal')
+
+    expect(await approve(browser, options)).toMatchObject({ decision: 'always', scope: 'minimal' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ ...prompt, level: 'full', choice: false })
+  })
+
+  it('reads a file from before the choice as it was: its allowed entries give everything the level says', async () => {
+    const { minimal: _minimal, info: _info, ...before } = savedOptions({ ...allowedAtLevel(readOptions(), 'signal.exe'), level: 'full' })
+    const options = readOptions(before)
+    expect(options).toMatchObject({ allowed: ['signal.exe'], minimal: [], info: [] })
+    // One from before the info scope, too.
+    expect(readOptions({ ...before, minimal: ['signal.exe'] })).toMatchObject({ allowed: ['signal.exe'], minimal: ['signal.exe'], info: [] })
+
+    const { approve, confirm } = deciding()
+    expect(await approve(signal, options)).toEqual({ decision: 'once', entry: null, scope: 'full' })
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it.each([[null], ['signal.exe'], [{ 0: 'signal.exe' }], [[42]], [['signal.exe', 42]], [['../signal']], [Array(300).fill('signal.exe')]])(
+    'asks about everything again when the scopes in the file are damaged (%j)',
+    damaged => {
+      const saved = savedOptions(alwaysAllow(alwaysAllow(readOptions(), 'signal.exe', 'minimal'), 'slack.exe', 'info'))
+      for (const scopes of [{ minimal: damaged }, { info: damaged }]) {
+        expect(readOptions({ ...saved, ...scopes })).toMatchObject({ allowed: [], minimal: [], info: [] })
+      }
+    }
+  )
+
+  it('keeps no scope for an entry that is not allowed, and the narrower of two', () => {
+    const saved = { ...savedOptions(allowedAtLevel(readOptions(), 'signal.exe')), minimal: ['Signal.EXE', 'slack.exe', 'unlisted.exe', 'signal.exe'] }
+    expect(readOptions(saved)).toMatchObject({ allowed: ['signal.exe'], minimal: ['signal.exe'], info: [] })
+    expect(readOptions({ ...saved, info: saved.minimal })).toMatchObject({ allowed: ['signal.exe'], minimal: ['signal.exe'], info: [] })
+    expect(readOptions({ ...saved, minimal: [], info: saved.minimal })).toMatchObject({ allowed: ['signal.exe'], minimal: [], info: ['signal.exe'] })
+  })
+
+  it('allows from Settings with the picture and app name, and changes that only for an allowed entry', () => {
+    const allowed = changeOptions(readOptions(), { allow: 'signal.exe' })
+    expect(allowed).toMatchObject({ allowed: ['signal.exe'], minimal: ['signal.exe'] })
+
+    // `info` survives a raised level, and `full` never gives more than the level does.
+    for (const level of LEVELS) {
+      const info = changeOptions({ ...allowed, level }, { scope: { entry: 'Signal.exe', scope: 'info' } })
+      expect(info).toMatchObject({ allowed: ['signal.exe'], minimal: [], info: ['signal.exe'] })
+    }
+    const wide = changeOptions(changeOptions(allowed, { scope: { entry: 'signal.exe', scope: 'info' } }), { scope: { entry: 'Signal.exe', scope: 'full' } })
+    expect(wide).toMatchObject({ allowed: ['signal.exe'], minimal: [], info: [] })
+    expect(changeOptions(wide, { scope: { entry: 'signal.exe', scope: 'minimal' } })).toEqual(allowed)
+
+    for (const scope of [
+      { entry: 'slack.exe', scope: 'full' },
+      { entry: 'slack.exe', scope: 'info' },
+      { entry: 'slack.exe', scope: 'minimal' },
+      { entry: 'signal.exe', scope: 'level' },
+      { entry: 'signal.exe', scope: 'image' },
+      { entry: 'signal.exe' },
+      { scope: 'info' },
+      'info',
+      null
+    ]) {
+      expect(() => changeOptions(allowed, { scope }), JSON.stringify(scope)).toThrow()
+    }
+  })
+
+  it.each([{ ask: 'signal.exe' }, { remove: 'signal.exe' }, { reset: true }])('forgets the scope with the allowance: %j', change => {
+    for (const scope of ['minimal', 'info'] as const) {
+      const next = changeOptions(alwaysAllow(readOptions(), 'signal.exe', scope), change)
+      expect(next).toMatchObject({ allowed: [], minimal: [], info: [] })
+      // Allowed again, nothing of it is left over.
+      if (!('remove' in change)) {expect(alwaysAllow(next, 'signal.exe', 'full')).toMatchObject({ minimal: [], info: [] })}
+    }
   })
 })

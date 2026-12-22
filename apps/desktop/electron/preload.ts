@@ -221,7 +221,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           setChord: chord => ipcRenderer.invoke('hermes:screenshot:settings:chord', chord),
           changeOptions: change => ipcRenderer.invoke('hermes:screenshot:settings:options', change),
           prompt: () => ipcRenderer.invoke('hermes:screenshot:prompt'),
-          decide: choice => ipcRenderer.send('hermes:screenshot:decide', choice),
+          decide: (choice, scope) => ipcRenderer.send('hermes:screenshot:decide', choice, scope),
           fit: size => ipcRenderer.send('hermes:screenshot:fit', size),
           present: (requestId, motion) => ipcRenderer.invoke('hermes:screenshot:present', requestId, motion),
           land: (requestId, rect) => ipcRenderer.invoke('hermes:screenshot:land', requestId, rect),

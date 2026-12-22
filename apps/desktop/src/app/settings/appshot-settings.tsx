@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useI18n } from '@/i18n'
@@ -35,7 +36,13 @@ import {
 import { $appshotShutterSound, setAppshotShutterSound } from '@/store/appshot-sound'
 import { usePortalShell } from '@/store/shell-variant'
 
-import type { AppshotChange, AppshotOptions, ScreenshotStatus } from '../../../electron/command-screenshot-types'
+import {
+  type AppshotChange,
+  type AppshotOptions,
+  type AppshotScope,
+  entryScope,
+  type ScreenshotStatus
+} from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
 import { ListRow, Pill, SectionHeading, ToggleRow } from './primitives'
@@ -459,22 +466,50 @@ export function ShutterSoundRow() {
   )
 }
 
+/** The most an always allowed entry may give; the level still limits it. All three at every level, so that at "app
+ *  info" an entry without a limit does not pass for a limited one: once the level is raised, it gives its text. */
+function ScopeSelect({ entry, name, options, disabled, change }: OptionsProps & { entry: string; name: string }) {
+  const { locale } = useI18n()
+  const c = appshotCopy(locale)
+
+  return (
+    <Select
+      disabled={disabled}
+      onValueChange={(scope: AppshotScope) => void change({ scope: { entry, scope } })}
+      value={entryScope(options, entry)}
+    >
+      <SelectTrigger aria-label={c.scopeFor(name)} className="w-auto max-w-full" size="xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="minimal">{c.scopeMinimal}</SelectItem>
+        <SelectItem value="info">{c.info}</SelectItem>
+        <SelectItem value="full">{c.full}</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+}
+
 /** One sensitive entry: an app by name over its file name, or a site over its product. */
-function SensitiveAppRow({ exe, options, disabled, change }: OptionsProps & { exe: string }) {
+function SensitiveAppRow({ exe, ...props }: OptionsProps & { exe: string }) {
+  const { options, disabled, change } = props
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const name = appshotAppName(exe)
   const detail = isAppshotSite(exe) ? (appshotSiteProduct(exe) ?? c.website) : exe
+  const allowed = options.allowed.includes(exe)
 
   return (
     <ListRow
       action={
         <>
+          {/* At "Screenshot only" every scope is the picture alone. */}
+          {allowed && options.level !== 'image' && <ScopeSelect {...props} entry={exe} name={name} />}
           <label className={`flex items-center gap-2 ${CAPTION}`}>
             {c.allow}
             <Switch
               aria-label={c.alwaysFor(name)}
-              checked={options.allowed.includes(exe)}
+              checked={allowed}
               disabled={disabled}
               onCheckedChange={allow => void change(allow ? { allow: exe } : { ask: exe })}
               size="xs"

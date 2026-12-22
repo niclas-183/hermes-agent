@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { en } from '@/i18n/en'
 import { $appshotShutterSound } from '@/store/appshot-sound'
@@ -53,6 +53,11 @@ const captureGroup = () => screen.getByRole('heading', { name: appshotCopy('en')
 async function click(element: HTMLElement) {
   await act(async () => fireEvent.click(element))
 }
+
+beforeEach(() => {
+  // Radix' select scrolls its chosen option into view; jsdom has no layout.
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+})
 
 afterEach(() => {
   cleanup()
@@ -222,7 +227,7 @@ describe('ScreenshotSettings', () => {
     try {
       const { api } = installBridge()
       const appshots = { level: 'image', destination: 'auto', after: 'forward', sensitive: ['sample.exe'], allowed: [], allowedPasswordManagers: [] } as const
-      const settings: ScreenshotStatus = { enabled: true, state: 'ready', chord: 'alt', appshots: { ...appshots, sensitive: ['sample.exe'], allowed: [], allowedPasswordManagers: [] } }
+      const settings: ScreenshotStatus = { enabled: true, state: 'ready', chord: 'alt', appshots: { ...appshots, sensitive: ['sample.exe'], allowed: [], minimal: [], info: [], allowedPasswordManagers: [] } }
       api.getSettings.mockResolvedValueOnce(settings)
       render(<ScreenshotSettings />)
       const c = appshotCopy('en')
@@ -292,6 +297,8 @@ const APPSHOTS = {
   after: 'forward',
   sensitive: ['signal.exe', 'mytool.exe'],
   allowed: ['mytool.exe'],
+  minimal: [],
+  info: [],
   allowedPasswordManagers: []
 } satisfies ScreenshotStatus['appshots']
 
@@ -555,6 +562,59 @@ describe('Appshots page', () => {
     await click(screen.getByRole('button', { name: c.reset }))
     expect(api.changeOptions).toHaveBeenLastCalledWith({ reset: true })
     expect(within(screen.getByRole('list', { name: c.blocked })).getByText('Bitwarden')).toBeTruthy()
+  })
+
+  it.each(['info', 'full'] as const)('shows the most each allowed entry may give at %s, and changes it through main', async level => {
+    const appshots = {
+      ...APPSHOTS,
+      level,
+      sensitive: ['signal.exe', 'slack.exe', 'mytool.exe', 'web.whatsapp.com'],
+      allowed: ['slack.exe', 'mytool.exe', 'web.whatsapp.com'],
+      minimal: ['web.whatsapp.com'],
+      info: ['slack.exe'],
+      allowedPasswordManagers: ['keepassxc.exe']
+    }
+
+    const { api } = await renderWindows({ ...WINDOWS, appshots })
+    const scope = (name: string) => screen.getByRole('combobox', { name: c.scopeFor(name) })
+
+    const pick = async (name: string, option: string) => {
+      fireEvent.keyDown(scope(name), { key: 'Enter' })
+      expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual([c.scopeMinimal, c.info, c.full])
+      await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: option }), { key: 'Enter' }))
+    }
+
+    // One per allowed entry: not for one that asks, nor for a password manager, whose scope is fixed.
+    // At "app info" too, the entry without a limit looks unlike the limited one: a raised level gives its text.
+    expect(screen.getAllByRole('combobox').map(item => item.textContent)).toEqual([c.info, c.full, c.scopeMinimal])
+    expect(screen.getAllByRole('combobox')).toEqual([scope('Slack'), scope('mytool'), scope('web.whatsapp.com')])
+
+    // Main confirms the scope; the row follows what it said, not the click.
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...appshots, minimal: ['web.whatsapp.com', 'mytool.exe'] } })
+    await pick('mytool', c.scopeMinimal)
+    expect(api.changeOptions).toHaveBeenCalledExactlyOnceWith({ scope: { entry: 'mytool.exe', scope: 'minimal' } })
+    expect(scope('mytool').textContent).toBe(c.scopeMinimal)
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...appshots, minimal: ['web.whatsapp.com'], info: ['slack.exe', 'mytool.exe'] } })
+    await pick('mytool', c.info)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ scope: { entry: 'mytool.exe', scope: 'info' } })
+    expect(scope('mytool').textContent).toBe(c.info)
+
+    api.changeOptions.mockResolvedValueOnce({ ...WINDOWS, appshots: { ...appshots, info: ['mytool.exe'] } })
+    await pick('Slack', c.full)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ scope: { entry: 'slack.exe', scope: 'full' } })
+    expect(scope('Slack').textContent).toBe(c.full)
+
+    api.changeOptions.mockRejectedValueOnce(new Error('Unconfirmed write'))
+    await pick('web.whatsapp.com', c.full)
+    expect(api.changeOptions).toHaveBeenLastCalledWith({ scope: { entry: 'web.whatsapp.com', scope: 'full' } })
+    expect(scope('web.whatsapp.com').textContent).toBe(c.scopeMinimal)
+  })
+
+  it('hides what an allowed entry gives at Screenshot only, where it is the picture either way', async () => {
+    await renderWindows({ ...WINDOWS, appshots: { ...APPSHOTS, level: 'image', minimal: ['mytool.exe'] } })
+    expect(screen.getByRole('switch', { name: c.alwaysFor('mytool') }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 
   it('lists a password manager only while it is always allowed, and switching it off revokes that', async () => {

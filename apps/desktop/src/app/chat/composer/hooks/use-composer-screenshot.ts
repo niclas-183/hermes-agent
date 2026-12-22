@@ -234,7 +234,7 @@ export function useComposerScreenshot({
             redactions: result.redactions
           }
 
-          // The app's name alone (a password manager): nobody tried to read text, so no notice may say it is missing.
+          // The app's name alone (all the person allowed, or a password manager): nobody tried to read text, so no notice may say it is missing.
           const nameOnly = Boolean(read.infoOnly) && !hasAppshotParts(appshotIncludedParts(read))
           let told = nameOnly
 

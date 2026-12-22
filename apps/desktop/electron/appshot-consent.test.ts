@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { APPSHOT_ARM_MS, type ConsentDependencies, type ConsentWatch, createAppshotConsent } from './appshot-consent'
-import type { AppshotDecision, AppshotPrompt, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
+import type { AppshotAnswer, AppshotPrompt, ConsentEvent, ScreenshotWindow } from './command-screenshot-types'
 
 const PROMPT = 'hermes:screenshot:prompt'
 const DECIDE = 'hermes:screenshot:decide'
@@ -11,7 +11,7 @@ const FIT = 'hermes:screenshot:fit'
 const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 }
 const HWND = 0x1234
 const rendererUrl = 'http://127.0.0.1:5173/index.html'
-const question = { kind: 'sensitive', app: 'signal.exe', level: 'full' } as const
+const question = { kind: 'sensitive', app: 'signal.exe', level: 'full', choice: true } as const
 const target: ScreenshotWindow = {
   windowId: 0x5678,
   width: 1200,
@@ -133,14 +133,14 @@ function open({
     watch
   })
 
-  let settled: AppshotDecision | undefined
+  let settled: AppshotAnswer | undefined
   const decision = confirm(rendererUrl, 'preload.js', { ...target, bounds }, asked, controller.signal)
   void decision.then(value => (settled = value))
   const window = FakeWindow.instances.at(-1)!
   const own = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
 
-  const send = (channel: string, value: unknown, event: object = own) =>
-    [...(ipc.listeners.get(channel) ?? [])].forEach(listener => listener(event, value))
+  const send = (channel: string, value: unknown, event: object = own, ...extra: unknown[]) =>
+    [...(ipc.listeners.get(channel) ?? [])].forEach(listener => listener(event, value, ...extra))
 
   return {
     ipc,
@@ -151,6 +151,12 @@ function open({
     fit: (size: unknown = { width: 420, height: 180 }) => send(FIT, size),
     /** The decision once main has settled, or undefined while the prompt is still open. */
     settled: async () => {
+      await vi.advanceTimersByTimeAsync(0)
+
+      return settled?.decision
+    },
+    /** The whole answer, scope included. */
+    answer: async () => {
       await vi.advanceTimersByTimeAsync(0)
 
       return settled
@@ -201,7 +207,8 @@ describe('appshot consent window', () => {
 
   it('shows only once fitted to the card, never larger than before and kept on the work area', async () => {
     const prompt = open()
-    expect(prompt.window.bounds).toEqual({ x: 490, y: 82, width: 420, height: 264 })
+    const largest = prompt.window.bounds
+    expect(largest).toMatchObject({ x: 490, y: 82, width: 420 })
 
     prompt.send(FIT, { width: 400, height: 150 }, { ...prompt.own, sender: new FakeContents() })
     expect(prompt.window.visible).toBe(false)
@@ -211,18 +218,24 @@ describe('appshot consent window', () => {
     expect(prompt.window.bounds).toEqual({ x: 500, y: 82, width: 400, height: 181 })
 
     // One fit, before the first show: the card cannot grow the window afterwards.
-    prompt.fit({ width: 420, height: 264 })
+    prompt.fit({ width: 420, height: 240 })
     expect(prompt.window.bounds.height).toBe(181)
 
     const tall = open({ bounds: { x: 1800, y: 1000, width: 400, height: 300 } })
     tall.fit({ width: 9000, height: 9000 })
-    expect(tall.window.bounds).toEqual({ x: 1500, y: 776, width: 420, height: 264 })
+    expect(tall.window.bounds).toEqual({ x: 1500, y: WORK_AREA.height - largest.height, width: 420, height: largest.height })
   })
 
   it('gives the longer unknown-site card more room, up to its own limit', () => {
-    const prompt = open({ asked: { kind: 'unknown-site', app: 'Google Chrome', level: 'full' } })
-    prompt.fit({ width: 420, height: 9000 })
-    expect(prompt.window.bounds).toEqual({ x: 490, y: 82, width: 420, height: 340 })
+    const heights = ([question, { kind: 'unknown-site', app: 'Google Chrome', level: 'full', choice: true }] as const).map(asked => {
+      const prompt = open({ asked })
+      prompt.fit({ width: 420, height: 9000 })
+
+      return prompt.window.bounds.height
+    })
+
+    expect(heights[1]).toBeGreaterThan(heights[0]!)
+    expect(heights[1]).toBeLessThan(WORK_AREA.height)
   })
 
   it.each([{ width: 0, height: 100 }, { width: 420, height: Number.NaN }, 'big', null])(
@@ -301,7 +314,7 @@ describe('appshot consent window', () => {
   })
 
   it.each([
-    { kind: 'unknown-site', app: 'Google Chrome', level: 'full' },
+    { kind: 'unknown-site', app: 'Google Chrome', level: 'full', choice: true },
     { kind: 'password', level: 'full' }
   ] as const)('takes "always" as cancel when the question ($kind) never offered it, and still takes "once"', async asked => {
     for (const [choice, decision] of [['always', 'cancel'], ['once', 'once']] as const) {
@@ -328,6 +341,53 @@ describe('appshot consent window', () => {
 
     expect(await prompt.settled()).toBe('always')
     expectTornDown(prompt)
+  })
+
+  // The scope goes with the decision: from the prompt's own frame only, and only where it was offered.
+  const PASSWORD = { kind: 'password', app: 'keepassxc.exe', level: 'full' } as const
+  const UNKNOWN = { kind: 'unknown-site', app: 'Google Chrome', level: 'info', choice: true } as const
+
+  async function answered(asked: AppshotPrompt, choice: string, ...scope: unknown[]) {
+    const prompt = open({ asked })
+    prompt.fit()
+    prompt.window.focused = true
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, choice, prompt.own, ...scope)
+
+    return prompt.answer()
+  }
+
+  it('hands on everything only from a prompt that offered the choice', async () => {
+    for (const choice of ['once', 'always'] as const) {
+      expect(await answered(question, choice, 'level')).toEqual({ decision: choice, scope: 'level' })
+      expect(await answered(question, choice, 'minimal')).toEqual({ decision: choice, scope: 'minimal' })
+      expect(await answered({ ...question, choice: false }, choice, 'level')).toEqual({ decision: choice, scope: 'minimal' })
+      expect(await answered(PASSWORD, choice, 'level')).toEqual({ decision: choice, scope: 'minimal' })
+    }
+
+    expect(await answered(UNKNOWN, 'once', 'level')).toEqual({ decision: 'once', scope: 'level' })
+    expect(await answered({ ...UNKNOWN, choice: false }, 'once', 'level')).toEqual({ decision: 'once', scope: 'minimal' })
+  })
+
+  it.each([[], [undefined], [null], ['full'], ['LEVEL'], [true], [['level']], [{ scope: 'level' }]])(
+    'takes a missing or malformed scope (%j) as the picture and app name',
+    async (...scope) => {
+      expect(await answered(question, 'always', ...scope)).toEqual({ decision: 'always', scope: 'minimal' })
+    }
+  )
+
+  it("ignores another sender's scope, and one sent before the prompt armed", async () => {
+    const prompt = open()
+    prompt.fit()
+    prompt.window.focused = true
+    prompt.send(DECIDE, 'once', prompt.own, 'level')
+    await vi.advanceTimersByTimeAsync(APPSHOT_ARM_MS)
+    prompt.send(DECIDE, 'once', { ...prompt.own, sender: new FakeContents() }, 'level')
+    prompt.send(DECIDE, 'once', { ...prompt.own, senderFrame: { name: 'child' } }, 'level')
+    expect(await prompt.answer()).toBeUndefined()
+
+    prompt.send(DECIDE, 'once', prompt.own, 'minimal')
+    expect(await prompt.answer()).toEqual({ decision: 'once', scope: 'minimal' })
   })
 
   const ENDINGS: [string, (prompt: ReturnType<typeof open>) => void][] = [
@@ -400,7 +460,7 @@ describe('appshot consent window', () => {
       screen: fakeScreen as unknown as ConsentDependencies['screen']
     })
 
-    expect(await confirm(rendererUrl, '', target, question, controller.signal)).toBe('cancel')
+    expect(await confirm(rendererUrl, '', target, question, controller.signal)).toMatchObject({ decision: 'cancel' })
     expect(FakeWindow.instances).toEqual([])
   })
 })

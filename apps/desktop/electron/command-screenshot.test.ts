@@ -12,6 +12,7 @@ import type { GrabPolicy } from './appshot-policy'
 import type { CommandScreenshotCapture, CommandScreenshotStatus, StillCode } from './command-screenshot-monitor'
 import type * as TextModule from './command-screenshot-text'
 import type { WindowTextResult } from './command-screenshot-text'
+import type { AppshotAnswer, AppshotDecision, AppshotPick } from './command-screenshot-types'
 
 const electron = vi.hoisted(() => ({
   userData: '',
@@ -115,7 +116,9 @@ const log = vi.fn<(line: string) => void>()
 let cleanup: (() => void) | undefined
 let configDir = ''
 const verify = vi.fn().mockResolvedValue(true)
-const confirm = vi.fn().mockResolvedValue('cancel')
+/** What the consent window resolves: `minimal` unless the person picked everything. */
+const answered = (decision: AppshotDecision, scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
+const confirm = vi.fn().mockResolvedValue(answered('cancel'))
 const identity = { process: 'notepad.exe', ownerPid: 8, bounds: { x: 0, y: 0, width: 800, height: 600 } }
 
 // A real PNG signature: what the early grab's checks need before the (injected) decoder.
@@ -366,13 +369,13 @@ describe('Windows screenshot gesture', () => {
   it.each(['image', 'info', 'full'])('reads nothing before consent, on cancellation or after a target change (%s)', async level => {
     installOnWindows({ enabled: true, level })
     const { event, sender } = subscribe()
-    const choice = Promise.withResolvers<string>()
-    confirm.mockReturnValueOnce(choice.promise).mockResolvedValueOnce('always')
+    const choice = Promise.withResolvers<AppshotAnswer>()
+    confirm.mockReturnValueOnce(choice.promise).mockResolvedValueOnce(answered('always'))
     const request = invoke('capture', event, gesture(sender, 'signal.exe'))
     expect(confirm).toHaveBeenCalledOnce()
     expect(electron.getSources).not.toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
-    choice.resolve('cancel')
+    choice.resolve(answered('cancel'))
     expect(await request).toEqual({ ok: false, reason: 'cancelled' })
     // Allowed, but Signal was not back in front in time: nothing, with a reason naming the app.
     verify.mockResolvedValueOnce(false)
@@ -388,9 +391,9 @@ describe('Windows screenshot gesture', () => {
     installOnWindows()
     primeImageCapture()
     const { event, sender } = subscribe()
-    confirm.mockResolvedValueOnce('always')
+    confirm.mockResolvedValueOnce(answered('always'))
     for (const name of ['signal.exe', 'signal.exe']) {
-      expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: true, png })
+      expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: true, png, app: 'signal' })
     }
     expect(confirm).toHaveBeenCalledOnce()
     expect(await invoke('capture', event, gesture(sender, 'teams.exe'))).toMatchObject({ reason: 'cancelled' })
@@ -405,24 +408,26 @@ describe('Windows screenshot gesture', () => {
       electron.extractWindowText.mockResolvedValue({ status: 'unavailable', reason: 'timeout' })
       electron.readSiteUrl.mockResolvedValue(url)
       const { event, sender } = subscribe()
-      confirm.mockResolvedValueOnce('always')
+      confirm.mockResolvedValueOnce(answered('always', 'level'))
 
       // A text read started at info and full: the result says one is coming.
-      const captured = level === 'image' ? { ok: true, png } : { ok: true, png, text: true }
+      const plain = level === 'image' ? { ok: true, png } : { ok: true, png, text: true }
+      // Screenshot only offered no choice, so the site is allowed for the picture and the app's name.
+      const captured = level === 'image' ? { ...plain, app: 'chrome' } : plain
       expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
       expect(electron.readSiteUrl).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ target: expect.objectContaining({ windowId: 42, process: 'chrome.exe' }) })
       )
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42, bounds: identity.bounds }), { kind: 'sensitive', app: 'web.whatsapp.com', level }, expect.anything())
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42, bounds: identity.bounds }), { kind: 'sensitive', app: 'web.whatsapp.com', level, choice: level !== 'image' }, expect.anything())
       const saved = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
       // The list saved before sites existed gained them once; the site, not the browser, is allowed.
-      expect(JSON.parse(saved)).toMatchObject({ sensitiveVersion: 2, allowed: ['web.whatsapp.com'] })
+      expect(JSON.parse(saved)).toMatchObject({ sensitiveVersion: 2, allowed: ['web.whatsapp.com'], minimal: level === 'image' ? ['web.whatsapp.com'] : [], info: level === 'info' ? ['web.whatsapp.com'] : [] })
       expect(JSON.parse(saved).sensitive).toEqual(expect.arrayContaining(['signal.exe', 'web.whatsapp.com']))
 
       expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
       expect(confirm).toHaveBeenCalledOnce()
       // Nothing else asks for a plain app, and nothing probes it.
-      expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual(captured)
+      expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual(plain)
       expect(electron.readSiteUrl).toHaveBeenCalledTimes(2)
 
       const status = await invoke('settings:get', event)
@@ -444,18 +449,18 @@ describe('Windows screenshot gesture', () => {
       const settings = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
 
       expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'cancelled' })
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42 }), { kind: 'unknown-site', app: 'msedge', level }, expect.anything())
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(rendererUrl, '', expect.objectContaining({ windowId: 42 }), { kind: 'unknown-site', app: 'msedge', level, choice: level !== 'image' }, expect.anything())
       expect(electron.getSources).not.toHaveBeenCalled()
       expect(electron.extractWindowText).not.toHaveBeenCalled()
 
       // Allowed, but the browser was not back in front: the notice still names it.
-      confirm.mockResolvedValueOnce('once')
+      confirm.mockResolvedValueOnce(answered('once'))
       verify.mockResolvedValueOnce(false)
       expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'msedge' })
       expect(electron.getSources).not.toHaveBeenCalled()
 
       // Even a stray "always" captures this once and remembers nothing: the next one asks again.
-      confirm.mockResolvedValueOnce('always')
+      confirm.mockResolvedValueOnce(answered('always'))
       expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toMatchObject({ ok: true })
       expect(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')).toBe(settings)
       expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'cancelled' })
@@ -492,7 +497,7 @@ describe('Windows screenshot gesture', () => {
       electron.extractWindowText.mockResolvedValue({ ...notepad, context: { app: window.app, process: name, title: 'My bank - vault' } } as WindowTextResult)
       electron.readSiteUrl.mockResolvedValue(url)
       const { event, sender } = subscribe()
-      const choice = Promise.withResolvers<string>()
+      const choice = Promise.withResolvers<AppshotAnswer>()
       confirm.mockReturnValueOnce(choice.promise)
       const settings = readFileSync(path.join(configDir, 'screenshot.json'), 'utf8')
 
@@ -502,7 +507,7 @@ describe('Windows screenshot gesture', () => {
       expect(confirm.mock.calls[0]![3]).toEqual({ kind: 'password', level, ...(name === 'keepassxc.exe' ? { app: name } : {}) })
       expect(electron.getSources).not.toHaveBeenCalled()
 
-      choice.resolve('once')
+      choice.resolve(answered('once'))
       // The chip names the app; nothing is being read, so it does not say so.
       expect(await captured).toEqual({ ok: true, png, app: window.app })
       expect(await invoke('text', event, requestId)).toEqual(level === 'image' ? { ok: false, reason: 'disabled' } : minimalRead(window.app, name))
@@ -534,7 +539,7 @@ describe('Windows screenshot gesture', () => {
       level === 'image' ? { ok: false, reason: 'disabled' } : minimalRead('KeePassXC', 'keepassxc.exe')
     ]
 
-    confirm.mockResolvedValueOnce('always')
+    confirm.mockResolvedValueOnce(answered('always'))
     expect(await take()).toEqual(expected)
     // Remembered apart from the sensitive list, on disk and in what Settings shows.
     expect(savedSettings()).toMatchObject({ allowedPasswordManagers: ['keepassxc.exe'], allowed: [] })
@@ -559,7 +564,7 @@ describe('Windows screenshot gesture', () => {
     primeImageCapture()
     const { event, sender } = subscribe()
     const settings = savedSettings()
-    confirm.mockResolvedValueOnce('always')
+    confirm.mockResolvedValueOnce(answered('always'))
 
     expect(await invoke('capture', event, gesture(sender, 'chrome.exe', { app: 'Google Chrome', guard: 'password' }))).toMatchObject({ ok: true })
     expect(savedSettings()).toEqual(settings)
@@ -579,6 +584,106 @@ describe('Windows screenshot gesture', () => {
       expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app })
       expect(await invoke('text', event, requestId)).toEqual({ ...minimalRead(app, 'keepassxc.exe'), redactions })
     }
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  // Each question that offers the choice: what asks, and the address the probe reads.
+  const CHOICES = [
+    ['an app', 'signal.exe', { app: 'Signal' }, null, 'signal.exe'],
+    ['a site', 'chrome.exe', { app: 'Google Chrome' }, 'web.whatsapp.com/', 'web.whatsapp.com'],
+    ['a site it cannot tell', 'chrome.exe', { app: 'Google Chrome' }, null, null]
+  ] as const
+
+  it.each((['info', 'full'] as const).flatMap(level => CHOICES.map(choice => [level, ...choice] as const)))(
+    'takes at %s what the person picked for %s: the picture and app name, or everything',
+    async (level, _case, name, window, url) => {
+      installOnWindows({ enabled: true, level })
+      primeImageCapture()
+      electron.readSiteUrl.mockResolvedValue(url)
+      const { event, sender } = subscribe()
+
+      confirm.mockResolvedValueOnce(answered('once', 'minimal'))
+      const small = gesture(sender, name, window)
+      expect(await invoke('capture', event, small)).toEqual({ ok: true, png, app: window.app })
+      expect(await invoke('text', event, small)).toEqual(minimalRead(window.app, name))
+      expect(electron.extractWindowText).not.toHaveBeenCalled()
+
+      const read = { ...notepad, context: { app: window.app, process: name, title: 'Anna' }, text: 'see you at 8' } as WindowTextResult
+      electron.extractWindowText.mockResolvedValue(read)
+      confirm.mockResolvedValueOnce(answered('once', 'level'))
+      const everything = gesture(sender, name, window)
+      expect(await invoke('capture', event, everything)).toEqual({ ok: true, png, app: window.app, text: true })
+      expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level }))
+      expect(await invoke('text', event, everything)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: level === 'full' ? 'see you at 8' : '' })
+      // Allow once remembers neither.
+      expect(savedSettings().allowed ?? []).toEqual([])
+    }
+  )
+
+  it.each(CHOICES.slice(0, 2).flatMap(choice => (['minimal', 'level'] as const).map(scope => [scope, ...choice] as const)))(
+    'remembers an always with its %s scope for %s across a restart',
+    async (scope, _case, name, window, url, entry) => {
+      installOnWindows({ enabled: true, level: 'full' })
+      primeImageCapture()
+      electron.readSiteUrl.mockResolvedValue(url)
+      electron.extractWindowText.mockResolvedValue(notepad)
+      const first = subscribe()
+      confirm.mockResolvedValueOnce(answered('always', scope))
+      expect(await invoke('capture', first.event, gesture(first.sender, name, window))).toMatchObject({ ok: true })
+      const saved = savedSettings()
+      expect(saved).toMatchObject({ allowed: [entry], minimal: scope === 'minimal' ? [entry] : [] })
+
+      cleanup?.()
+      electron.extractWindowText.mockClear()
+      installOnWindows(saved)
+      const { event, sender } = subscribe()
+      const requestId = gesture(sender, name, window)
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, ...(scope === 'level' ? { text: true } : {}) })
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(electron.extractWindowText).toHaveBeenCalledTimes(scope === 'level' ? 1 : 0)
+
+      if (scope === 'minimal') {
+        expect(await invoke('text', event, requestId)).toEqual(minimalRead(window.app, name))
+      }
+    }
+  )
+
+  it.each(CHOICES.slice(0, 2))('gives no window text for everything always allowed at info, for %s, once the level is raised', async (_case, name, window, url, entry) => {
+    installOnWindows({ enabled: true, level: 'info' })
+    primeImageCapture()
+    electron.readSiteUrl.mockResolvedValue(url)
+    electron.extractWindowText.mockResolvedValue({ ...notepad, context: { app: window.app, process: name, title: 'Anna' }, text: 'see you at 8' } as WindowTextResult)
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce(answered('always', 'level'))
+    expect(await invoke('capture', event, gesture(sender, name, window))).toMatchObject({ ok: true, text: true })
+    expect(savedSettings()).toMatchObject({ allowed: [entry], minimal: [], info: [entry] })
+
+    await invoke('settings:options', event, { level: 'full' })
+    electron.extractWindowText.mockClear()
+    const requestId = gesture(sender, name, window)
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, text: true })
+    expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 'info' }))
+    // Even a helper that sent more: only the title goes out.
+    expect(await invoke('text', event, requestId)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: '', infoOnly: true })
+    expect(confirm).toHaveBeenCalledOnce()
+
+    // Widened in Settings, it gives the text.
+    await invoke('settings:options', event, { scope: { entry, scope: 'full' } })
+    const wide = gesture(sender, name, window)
+    await invoke('capture', event, wide)
+    expect(await invoke('text', event, wide)).toMatchObject({ ok: true, text: 'see you at 8' })
+  })
+
+  it('gives a browser it cannot read only its name while a site is allowed for no more than that', async () => {
+    installOnWindows({ enabled: true, level: 'full', sensitiveVersion: 2, sensitive: ['web.whatsapp.com'], allowed: ['web.whatsapp.com'], minimal: ['web.whatsapp.com'] })
+    primeImageCapture()
+    electron.readSiteUrl.mockResolvedValue(null)
+    const { event, sender } = subscribe()
+    const requestId = gesture(sender, 'chrome.exe', { app: 'Google Chrome' })
+
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: 'Google Chrome' })
+    expect(await invoke('text', event, requestId)).toEqual(minimalRead('Google Chrome', 'chrome.exe'))
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
   })
 
@@ -689,7 +794,7 @@ describe('Windows screenshot window text', () => {
       app: 'Notes «redacted:github-token»'
     })
     for (const consented of ['1Password', 'Bitwarden']) {
-      confirm.mockResolvedValueOnce('once')
+      confirm.mockResolvedValueOnce(answered('once'))
       expect(await take(consented)).toEqual({ ok: true, png, app: consented })
     }
     // Any other denied name stays withheld, as on the text path: nobody was asked about this window.
@@ -1260,7 +1365,7 @@ describe('Windows appshot presentation', () => {
       ['a sensitive app, once allowed', 'signal.exe']
     ])('without an early grab, pre-warms the overlay before the grab is in and plays that window: %s', async (_case, name) => {
       if (name) {
-        confirm.mockResolvedValueOnce('once')
+        confirm.mockResolvedValueOnce(answered('once'))
       }
 
       const { event, overlay, grab, requestId, captured } = await grabbing(name)
@@ -1308,25 +1413,25 @@ describe('Windows appshot presentation', () => {
     })
 
     it.each([
-      ['the person declines', 'cancel', () => undefined],
-      ['the shortcut is turned off before they allow it', 'once', (event: unknown) => invoke('settings:set', event, false)],
+      ['the person declines', 'cancel' as const, () => undefined],
+      ['the shortcut is turned off before they allow it', 'once' as const, (event: unknown) => invoke('settings:set', event, false)],
       [
         'its chat stops taking appshots before they allow it',
-        'once',
+        'once' as const,
         (event: unknown) => electron.listeners.get('hermes:screenshot:subscribe')!(event, false)
       ]
-    ])('creates no overlay for a sensitive app when %s', async (_case, answer, act) => {
+    ])('creates no overlay for a sensitive app when %s', async (_case, decision, act) => {
       const overlay = overlayFake({ animations: true })
       installOnWindows({ enabled: true, chord: 'alt' }, 'win32', overlay.deps)
       const { event, sender } = presentable(true)
-      const choice = Promise.withResolvers<string>()
+      const choice = Promise.withResolvers<AppshotAnswer>()
       confirm.mockReturnValueOnce(choice.promise)
       const captured = invoke('capture', event, gesture(sender, 'signal.exe'), true)
       await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce())
       expect(overlay.windows).toEqual([])
 
       await act(event)
-      choice.resolve(answer)
+      choice.resolve(answered(decision))
       expect(await captured).toEqual({ ok: false, reason: 'cancelled' })
       expect(overlay.windows).toEqual([])
       expect(electron.getSources).not.toHaveBeenCalled()
@@ -1400,15 +1505,22 @@ describe('Windows early grab', () => {
     expect(pendingOf()).not.toContain('slack.exe')
     await invoke('settings:options', event, { reset: true })
     expect(pendingOf()).toContain('slack.exe')
+    // A site allowed for the picture and app name stays with main's path until it gives everything.
+    await invoke('settings:options', event, { allow: 'web.whatsapp.com' })
+    expect(pendingOf()).toContain('web.whatsapp.com')
+    await invoke('settings:options', event, { scope: { entry: 'web.whatsapp.com', scope: 'full' } })
+    expect(pendingOf()).not.toContain('web.whatsapp.com')
+    await invoke('settings:options', event, { scope: { entry: 'web.whatsapp.com', scope: 'info' } })
+    expect(pendingOf()).toContain('web.whatsapp.com')
     await invoke('settings:chord', event, 'ctrl')
     expect(electron.policies.at(-1)![1].chord).toBe('ctrl')
     await invoke('settings:chord', event, 'alt')
-    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8])
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 
     // "Always allow" in the prompt: the entry stops asking, and the helper learns it at once.
-    confirm.mockResolvedValueOnce('always')
+    confirm.mockResolvedValueOnce(answered('always'))
     expect(await invoke('capture', event, chord(sender, { name: 'signal.exe', gate: 'consent', seq: 1 }))).toMatchObject({ ok: true })
-    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(electron.policies.map(([gen]) => gen)).toEqual([1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     expect(pendingOf()).not.toContain('signal.exe')
     expect(electron.monitorOptions?.grabDir).toBe(grabDir())
   })
@@ -1454,6 +1566,39 @@ describe('Windows early grab', () => {
     expect(await invoke('present', event, requestId, true)).toBe(false)
   })
 
+  it.each((['image', 'info', 'full'] as const).flatMap(level => (['minimal', 'info', 'full'] as const).map(scope => [level, scope] as const)))(
+    'takes an early grab of an app allowed at %s with its %s scope',
+    async (level, scope) => {
+      const allowed = { allowed: ['signal.exe'], minimal: scope === 'minimal' ? ['signal.exe'] : [], info: scope === 'info' ? ['signal.exe'] : [] }
+      installOnWindows({ enabled: true, chord: 'alt', level, ...allowed })
+      ready()
+      electron.extractWindowText.mockResolvedValue({ ...notepad, context: { app: 'Signal', process: 'signal.exe', title: 'Anna' }, text: 'see you at 8' } as WindowTextResult)
+      const { event, sender } = subscribe()
+      // An info scope is no reason to give up the early grab: main knows the app by its process.
+      expect(pendingOf()).not.toContain('signal.exe')
+      const requestId = chord(sender, { name: 'signal.exe', app: 'Signal', seq: 7 })
+      const captured = invoke('capture', event, requestId)
+      electron.onGrab!({ type: 'grab', seq: 7, file: writeGrab() })
+      const reads = scope !== 'minimal' && level !== 'image'
+      const gives = level === 'full' && scope === 'full' ? 'full' : 'info'
+
+      // The picture is the early grab either way; `minimal` never starts the text helper.
+      const { png: picture, ...rest } = (await captured) as { png: Uint8Array }
+      expect(Buffer.from(picture)).toEqual(Buffer.from(GRAB_PNG))
+      expect(rest).toEqual({ ok: true, app: 'Signal', ...(reads ? { text: true } : {}) })
+      expect(electron.extractWindowText.mock.calls).toEqual(reads ? [[expect.objectContaining({ level: gives })]] : [])
+      expect(await invoke('text', event, requestId)).toMatchObject(
+        reads
+          ? { ok: true, context: { title: 'Anna' }, text: gives === 'full' ? 'see you at 8' : '' }
+          : level === 'image'
+            ? { ok: false, reason: 'disabled' }
+            : { ok: true, context: { app: 'Signal', process: 'signal.exe', title: '' }, text: '', infoOnly: true }
+      )
+      expect(confirm).not.toHaveBeenCalled()
+      expect(electron.getSources).not.toHaveBeenCalled()
+    }
+  )
+
   it.each([
     ['the chord the person did not set', { key: 'ctrl' as const }],
     ["Hermes's own window", { pid: process.pid }],
@@ -1485,7 +1630,7 @@ describe('Windows early grab', () => {
     installOnWindows()
     ready()
     const { event, sender } = subscribe()
-    const choice = Promise.withResolvers<string>()
+    const choice = Promise.withResolvers<AppshotAnswer>()
     confirm.mockReturnValueOnce(choice.promise)
 
     const requestId = chord(sender, { name: 'signal.exe', gate: 'consent', seq: 3 })
@@ -1500,7 +1645,7 @@ describe('Windows early grab', () => {
     await vi.waitFor(() => expect(grabFiles()).toEqual([]))
     expect(decodeImage).not.toHaveBeenCalled()
 
-    choice.resolve('cancel')
+    choice.resolve(answered('cancel'))
     expect(await captured).toEqual({ ok: false, reason: 'cancelled' })
     expect(electron.getSources).not.toHaveBeenCalled()
   })

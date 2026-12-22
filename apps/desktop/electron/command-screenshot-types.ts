@@ -7,27 +7,55 @@ export interface AppshotOptions {
   after: 'forward' | 'background'
   sensitive: string[]
   allowed: string[]
+  /** The entries of `allowed` that give at most the `minimal` scope. */
+  minimal: string[]
+  /** Those that give at most the `info` scope; the ones on neither list give what the level says. */
+  info: string[]
   /** Password managers that no longer ask, by exe. Apart from `allowed`: they never give more than the `minimal` scope. */
   allowedPasswordManagers: string[]
 }
-/** What an approved capture may carry: what the `level` says, or at most the picture and the app name. */
-export type AppshotScope = 'level' | 'minimal'
+/**
+ * The most an approved capture, or an always allowed entry, may carry, whatever the level: the picture and the
+ * app name (`minimal`), the title and address too (`info`), or the window's text as well (`full`). The level
+ * still limits it.
+ */
+export type AppshotScope = 'minimal' | 'info' | 'full'
+/** What the person picked in the consent window: the picture and the app name, or everything at the question's level. */
+export type AppshotPick = 'minimal' | 'level'
+/** What the consent window resolves. `scope` counts for an Allow only; `minimal` unless the card offered the choice and the person picked everything. */
+export interface AppshotAnswer {
+  decision: AppshotDecision
+  scope: AppshotPick
+}
 export type AppshotChange = Partial<Pick<AppshotOptions, 'level' | 'destination' | 'after'>> | { reset: true } |
-  { add: string } | { remove: string } | { allow: string } | { ask: string }
-/** What main asks before anything is captured, picture included; `app` is what the card names, if anything. */
+  { add: string } | { remove: string } | { allow: string } | { ask: string } |
+  /** `entry`: one that is always allowed. */
+  { scope: { entry: string; scope: AppshotScope } }
+/**
+ * What main asks before anything is captured, picture included; `app` is what the card names, if anything.
+ * `level`: what everything means here, so the card promises no more than it gives: the level in Settings, or
+ * `info` when a stored `info` entry applies too.
+ * `choice`: whether the card offers the scopes. Not at level `image`, where there is one, nor where a stored
+ * `minimal` entry already decides, so that picking everything would change nothing.
+ */
 export type AppshotPrompt =
   /** `app`: the sensitive-list entry (an exe name or a site), which Always allow stores. */
-  | { kind: 'sensitive'; app: string; level: AppshotOptions['level'] }
+  | { kind: 'sensitive'; app: string; level: AppshotOptions['level']; choice: boolean }
   /** A known browser whose address could not be read. `app`: its display name. There is nothing to always allow. */
-  | { kind: 'unknown-site'; app: string; level: AppshotOptions['level'] }
+  | { kind: 'unknown-site'; app: string; level: AppshotOptions['level']; choice: boolean }
   /**
    * A password manager. `app`: its exe, which Always allow stores; absent when only a name rule matched, because
    * the exe may then be a browser's, so there is no app to remember.
    */
   | { kind: 'password'; app?: string; level: AppshotOptions['level'] }
+/** The most an always allowed `entry` gives. */
+export const entryScope = ({ minimal, info }: AppshotOptions, entry: string): AppshotScope =>
+  minimal.includes(entry) ? 'minimal' : info.includes(entry) ? 'info' : 'full'
 /** Whether the question offers Always allow: only when there is an entry to remember. Main enforces what the card shows. */
 export const offersAlways = (prompt: AppshotPrompt): boolean =>
   prompt.kind === 'sensitive' || (prompt.kind === 'password' && prompt.app !== undefined)
+/** Whether the question offers the scopes: never for a password manager, which is always `minimal`. Main enforces it too. */
+export const offersChoice = (prompt: AppshotPrompt): boolean => prompt.kind !== 'password' && prompt.choice
 export type AppshotRoute = Pick<AppshotOptions, 'destination' | 'after'>
 /** After an appshot: Hermes came to the `front`, or stays in the `background` (chosen, or the raise fell back); false when nothing was presented. */
 export type AppshotPresentation = 'front' | 'background' | false
@@ -162,7 +190,8 @@ export interface ScreenshotApi {
   setChord(chord: ScreenshotChord): Promise<ScreenshotStatus>
   changeOptions(change: AppshotChange): Promise<ScreenshotStatus>
   prompt(): Promise<AppshotPrompt | null>
-  decide(choice: AppshotDecision): void
+  /** `scope`: what an Allow covers; main takes a missing one as `minimal`. */
+  decide(choice: AppshotDecision, scope?: AppshotPick): void
   /** The consent window only: its card's size, sent once before main shows it. */
   fit(size: AppshotPromptSize): void
   /**
