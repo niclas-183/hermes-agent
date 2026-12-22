@@ -13,6 +13,27 @@ import { AppshotShortcutLink, ScreenshotSettings } from './screenshot-settings'
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: en, locale: 'en' }) }))
 
+/** Each observed element's resize handler. jsdom lays nothing out, so the real hook never reports;
+ *  this one does the same unless a test reports a size itself. */
+const resizeHandlers = vi.hoisted(() => new Map<Element, (entries: readonly ResizeObserverEntry[]) => void>())
+
+vi.mock('@/hooks/use-resize-observer', async () => {
+  const { useLayoutEffect } = await import('react')
+
+  return {
+    useResizeObserver: (
+      onResize: (entries: readonly ResizeObserverEntry[]) => void,
+      ...refs: readonly { current: Element | null }[]
+    ) =>
+      useLayoutEffect(() => {
+        const elements = refs.flatMap(ref => (ref.current ? [ref.current] : []))
+        elements.forEach(element => resizeHandlers.set(element, onResize))
+
+        return () => elements.forEach(element => resizeHandlers.delete(element))
+      }, [onResize, refs])
+  }
+})
+
 const copy = en.settings.screenshot
 
 function deferred<T>() {
@@ -489,6 +510,30 @@ describe('Appshots page', () => {
     expect(stage.querySelector('[data-demo-mock="ghost"]')).toBeTruthy()
     await report(true)
     expect(stage.hasAttribute('data-demo-offscreen')).toBe(false)
+  })
+
+  // Chromium keeps a just-started animation's keyframes resolved against the stage's old size, so a
+  // resize must start the scene over on the new one.
+  it('starts the scene over when its stage is resized, not for its first size or sub-pixel noise', async () => {
+    const { view } = await renderWindows()
+    const stage = view.container.querySelector<HTMLElement>('[data-appshot-stage]')!
+    const scene = () => stage.querySelector('[data-appshot-demo]')
+    const report = (width: number, height = 224) =>
+      act(async () => resizeHandlers.get(stage)!([{ contentRect: { width, height } } as ResizeObserverEntry]))
+
+    const mounted = scene()
+    await report(261)
+    await report(261.4, 224.3)
+    expect(scene()).toBe(mounted)
+
+    await report(405)
+    const resized = scene()
+    expect(resized).not.toBe(mounted)
+    expect(resized?.getAttribute('data-appshot-demo')).toBe('playing')
+    expect(resized?.querySelector('[data-demo-mock="ghost"]')).toBeTruthy()
+
+    await report(405.6)
+    expect(scene()).toBe(resized)
   })
 
   it('changes where an appshot goes and whether Hermes comes forward', async () => {

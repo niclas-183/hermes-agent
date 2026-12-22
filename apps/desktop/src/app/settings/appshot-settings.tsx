@@ -1,7 +1,7 @@
 import './appshot.css'
 
 import { useStore } from '@nanostores/react'
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,6 +10,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { useResizeObserver } from '@/hooks/use-resize-observer'
 import { useI18n } from '@/i18n'
 import {
   appshotAppName,
@@ -141,7 +142,7 @@ const CONTEXT_ROWS: Record<Level, readonly Part[]> = { image: [], info: ['info']
 type MockKind = 'window' | 'ghost' | 'thumb'
 
 /** The captured window in a few strokes: the app in front, its copy in flight, and the chip's thumbnail. */
-function WindowMock({ children, kind }: { children?: ReactNode; kind: MockKind }) {
+function WindowMock({ kind }: { kind: MockKind }) {
   return (
     <div className="overflow-hidden rounded-md border bg-background shadow-sm" data-demo-mock={kind}>
       <div className="flex h-4 items-center gap-1 bg-muted px-2">
@@ -154,7 +155,6 @@ function WindowMock({ children, kind }: { children?: ReactNode; kind: MockKind }
           <i className={`h-1.5 rounded-full bg-muted-foreground/30 ${width}`} key={width} />
         ))}
       </div>
-      {children}
     </div>
   )
 }
@@ -240,6 +240,37 @@ function useInView(ref: RefObject<HTMLElement | null>) {
   return inView
 }
 
+/** How often `ref`'s element has been resized. The scene is keyed by it: Chromium loses a resize that
+ *  comes while a new animation is still pending (measured: the stage resized up to two frames after
+ *  mount), and then paints the copy flying to where the slot was, in every loop. A new scene starts
+ *  on the new size. */
+function useResizeCount(ref: RefObject<HTMLElement | null>) {
+  const [count, setCount] = useState(0)
+  const size = useRef<DOMRectReadOnly | null>(null)
+
+  const onResize = useCallback((entries: readonly ResizeObserverEntry[]) => {
+    for (const { contentRect } of entries) {
+      const last = size.current
+
+      // Sub-pixel layout noise is not worth a restart.
+      if (last && Math.abs(contentRect.width - last.width) < 1 && Math.abs(contentRect.height - last.height) < 1) {
+        continue
+      }
+
+      size.current = contentRect
+
+      // The first report is the size the scene was mounted at.
+      if (last) {
+        setCount(resizes => resizes + 1)
+      }
+    }
+  }, [])
+
+  useResizeObserver(onResize, ref)
+
+  return count
+}
+
 /** Which window the scene ends with in front: Hermes comes forward, or the app keeps the front and
  *  Hermes only pulses (the real "Stay in background" flashes, with no flight). */
 const FRONT: Record<After, 'hermes' | 'app'> = { forward: 'hermes', background: 'app' }
@@ -255,6 +286,7 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
   const still = useMediaQuery('(prefers-reduced-motion: reduce)')
   const stageRef = useRef<HTMLDivElement>(null)
   const inView = useInView(stageRef)
+  const resizes = useResizeCount(stageRef)
   const state = still ? 'still' : paused ? 'paused' : 'playing'
 
   return (
@@ -264,14 +296,14 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
       data-demo-offscreen={inView ? undefined : ''}
       ref={stageRef}
     >
-      {/* Keyed by level and ending so a new choice replays from the key press. Isolated so the
-          windows' stacking stays under the pause button. */}
+      {/* Keyed by level and ending so a new choice replays from the key press, and by the stage's
+          resizes. Isolated so the windows' stacking stays under the pause button. */}
       <div
         aria-hidden
         className="absolute inset-0 isolate"
         data-appshot-demo={state}
         data-demo-front={FRONT[after]}
-        key={`${level}-${after}`}
+        key={`${level}-${after}-${resizes}`}
       >
         <HermesMock level={level} />
         <div className="flex justify-center gap-2" data-demo-keys="">
@@ -283,9 +315,10 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
         </div>
         <WindowMock kind="window" />
         {state === 'playing' && after === 'forward' && (
-          <WindowMock kind="ghost">
+          <div data-demo-flight="">
+            <WindowMock kind="ghost" />
             <i data-demo-tint="" />
-          </WindowMock>
+          </div>
         )}
         {state === 'playing' && <i data-demo-flash="" />}
       </div>

@@ -11,12 +11,19 @@
    window in front; no ghost, no flash), so a paused loop or reduced motion shows everything; only
    `data-appshot-demo='playing'` animates, and its 0% frames are the idle layout (app in front).
    The geometry is in container units of the stage, so the flight lands on the chip's slot at any
-   stage width; only transform and opacity animate, plus one z-index step each way.
+   stage width. No keyframe may hold such a length: Chromium paints a running animation's keyframes
+   as resolved against the stage they started on, so after a resize the copy would land where the
+   slot used to be. The flight is a box the size of its journey instead, moved by its own 100%. A
+   resize while the animation is still pending is lost even so: the scene then starts over
+   (appshot-settings.tsx, useResizeCount).
 
+   The capture light and the flight are the real ones (appshot-overlay-page.ts) about 2.3× slower.
    One loop is 4600ms (--appshot-loop); the keyframe percentages below are of that:
-     0–600 idle · 600–900 keys · 760–940 flash · 900–1500 fly · 1450–1600 land (ghost → chip)
-     900 Hermes above the app · 900–1250 Hermes forward, app recedes · 1450–1900 dot pulse ('app')
-     1650 "+" · 1700–2120 rows, 120ms apart · hold to 3900 · 3900–4300 clear
+     0–600 idle · 600–900 keys · 700–950 flash, dim grey to white · 950–1065 white
+     'hermes': 1065–1665 fly, a white card until its white fades 1065–1395 · 1665–1805 ghost → chip
+     'app': 1065–1415 the flash fades · 1665–1805 chip · 1665–2115 dot pulse
+     900 Hermes above the app · 900–1250 Hermes forward, app recedes
+     1855 "+" and card · 1905–2325 rows, 120ms apart · hold to 3900 · 3900–4300 clear
      4000 app above Hermes · 4000–4500 windows back · 4500–4600 idle */
 
 [data-appshot-stage] {
@@ -45,11 +52,14 @@
   /* In front, Hermes grows about the thumbnail's corner, so the slot stays put and the copy lands
      on it at the thumbnail's grown size. */
   --hermes-front: 1.04;
-  --appshot-fly-to: translate(calc(var(--slot-x) - var(--app-x)), calc(var(--slot-y) - var(--app-y)))
-    scale(calc(var(--shot) * var(--hermes-front)));
   /* Behind Hermes the app stays faintly visible as a background window. */
   --app-recede: 0.3;
   --app-recede-scale: 0.92;
+}
+
+/* The windows keep their sides, but the composer reads from the right: the chip starts there. */
+[dir='rtl'] [data-appshot-stage] {
+  --slot-x: calc(var(--hermes-x) + var(--hermes-w) - 12px - var(--thumb-w));
 }
 
 /* Off screen (useInView) or in a hidden window (main.tsx's root flag) the loop sleeps where it is. */
@@ -59,13 +69,33 @@
 }
 
 [data-demo-mock='window'],
-[data-demo-mock='ghost'],
 [data-demo-flash] {
   position: absolute;
   left: var(--app-x);
   top: var(--app-y);
   width: var(--app-w);
   height: var(--app-h);
+}
+
+/* The copy's journey: from the app window's corner to the slot's. */
+[data-demo-flight] {
+  position: absolute;
+  left: var(--app-x);
+  top: var(--app-y);
+  width: calc(var(--slot-x) - var(--app-x));
+  height: calc(var(--slot-y) - var(--app-y));
+}
+
+/* The copy and the white over it, which covers its border too. */
+[data-demo-mock='ghost'],
+[data-demo-tint] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--app-w);
+  height: var(--app-h);
+  transform-origin: 0 0;
+  opacity: 0;
 }
 
 [data-demo-keys] {
@@ -101,7 +131,7 @@
 }
 
 /* The copy in flight and the capture light stay above both windows. */
-[data-demo-mock='ghost'],
+[data-demo-flight],
 [data-demo-flash] {
   z-index: 2;
 }
@@ -148,6 +178,11 @@
   transform-origin: 0 0;
 }
 
+/* Wider than its slot, the mock overflows it to the left here. */
+[dir='rtl'] [data-demo-mock='thumb'] {
+  transform-origin: 100% 0;
+}
+
 /* A small card rising from the chip, over the messages. */
 [data-demo-context] {
   position: absolute;
@@ -155,33 +190,18 @@
   bottom: calc(var(--composer-h) + 10px);
 }
 
-[data-demo-mock='ghost'] {
-  transform-origin: 0 0;
-  opacity: 0;
-}
-
-/* The explainer's capture light (the real capture flashes on the desktop, appshot-overlay-page.ts):
-   the page background in light mode, the foreground ink held below full strength in dark mode. In
-   light mode the window washes out to the page white and the halo lifts it off the tinted stage. */
+/* The capture light, white in both themes: it stands for the real capture's veil on the desktop,
+   which knows no theme. No token is this white in every shell. */
 [data-demo-flash],
 [data-demo-tint] {
-  --appshot-flash: var(--color-background);
+  --appshot-flash: #fff;
   background: var(--appshot-flash);
-  opacity: 0;
-}
-
-.dark :is([data-demo-flash], [data-demo-tint]) {
-  --appshot-flash: color-mix(in srgb, var(--color-foreground) 70%, transparent);
+  border-radius: var(--radius-md);
 }
 
 [data-demo-flash] {
-  border-radius: var(--radius-md);
   box-shadow: 0 0 1rem 0.375rem var(--appshot-flash);
-}
-
-[data-demo-tint] {
-  position: absolute;
-  inset: 0;
+  opacity: 0;
 }
 
 [data-appshot-demo='playing'] {
@@ -193,18 +213,20 @@
     animation: appshot-key var(--appshot-loop) infinite var(--appshot-play);
   }
 
-  & [data-demo-flash] {
-    animation: appshot-flash var(--appshot-loop) infinite var(--appshot-play);
+  & [data-demo-flight] {
+    animation: appshot-fly var(--appshot-loop) infinite var(--appshot-play);
   }
 
   & [data-demo-mock='ghost'] {
     animation:
-      appshot-fly var(--appshot-loop) infinite var(--appshot-play),
+      appshot-shrink var(--appshot-loop) infinite var(--appshot-play),
       appshot-ghost var(--appshot-loop) infinite var(--appshot-play);
   }
 
   & [data-demo-tint] {
-    animation: appshot-tint var(--appshot-loop) infinite var(--appshot-play);
+    animation:
+      appshot-shrink var(--appshot-loop) infinite var(--appshot-play),
+      appshot-tint var(--appshot-loop) infinite var(--appshot-play);
   }
 
   & [data-demo-chip] {
@@ -233,6 +255,10 @@
   }
 
   &[data-demo-front='hermes'] {
+    & [data-demo-flash] {
+      animation: appshot-flash var(--appshot-loop) infinite var(--appshot-play);
+    }
+
     & [data-demo-hermes] {
       animation: appshot-hermes var(--appshot-loop) infinite var(--appshot-play);
     }
@@ -246,14 +272,21 @@
     }
   }
 
-  &[data-demo-front='app'] [data-demo-dot] {
-    animation: appshot-dot var(--appshot-loop) infinite var(--appshot-play);
+  &[data-demo-front='app'] {
+    & [data-demo-flash] {
+      animation: appshot-flash-fade var(--appshot-loop) infinite var(--appshot-play);
+    }
+
+    & [data-demo-dot] {
+      animation: appshot-dot var(--appshot-loop) infinite var(--appshot-play);
+    }
   }
 }
 
 /* Every keyframe names every property its animation moves: one left out is interpolated from the
    0% and 100% frames, which tinted the keys for most of the loop instead of only during the press.
-   The ghost's path and its fade are two animations so the fade cannot bend the path. */
+   The ghost's path and its fade are separate animations so the fade cannot bend the path. Two frames
+   0.01% apart are a step. */
 @keyframes appshot-key {
   0%,
   13.04% /* 600ms */,
@@ -270,49 +303,101 @@
   }
 }
 
+/* A dim grey first, so the flash darkens a light window visibly before it turns white. */
 @keyframes appshot-flash {
   0%,
-  16.52% /* 760ms */ {
+  15.21% {
     opacity: 0;
+    filter: brightness(0.6);
+  }
+
+  15.22% /* 700ms */ {
+    opacity: 0.25;
+    filter: brightness(0.6);
     animation-timing-function: ease-in;
   }
 
-  17.83% /* 820ms */ {
+  20.65% /* 950ms */,
+  23.15% /* 1065ms, the copy leaves as the white card */ {
     opacity: 1;
-    animation-timing-function: ease-out;
+    filter: brightness(1);
   }
 
-  20.43% /* 940ms */,
+  23.16%,
   100% {
     opacity: 0;
+    filter: brightness(1);
   }
 }
 
+/* "Stay in background": nothing leaves, so the same flash fades off the window. */
+@keyframes appshot-flash-fade {
+  0%,
+  15.21% {
+    opacity: 0;
+    filter: brightness(0.6);
+  }
+
+  15.22% /* 700ms */ {
+    opacity: 0.25;
+    filter: brightness(0.6);
+    animation-timing-function: ease-in;
+  }
+
+  20.65% /* 950ms */,
+  23.15% /* 1065ms */ {
+    opacity: 1;
+    filter: brightness(1);
+    animation-timing-function: ease-out;
+  }
+
+  30.76% /* 1415ms */,
+  100% {
+    opacity: 0;
+    filter: brightness(1);
+  }
+}
+
+/* Percentages of the flight's own box, and a plain ratio: a resize re-lays the box, and the path
+   follows. Both run on one curve, so they compose to one straight flight. */
 @keyframes appshot-fly {
   0%,
-  19.57% /* 900ms */ {
-    transform: translate(0, 0) scale(1);
+  23.15% /* 1065ms */ {
+    transform: translate(0, 0);
     animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
   }
 
-  32.61% /* 1500ms */,
+  36.2% /* 1665ms */,
   100% {
-    transform: var(--appshot-fly-to);
+    transform: translate(100%, 100%);
+  }
+}
+
+@keyframes appshot-shrink {
+  0%,
+  23.15% /* 1065ms */ {
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+
+  36.2% /* 1665ms */,
+  100% {
+    transform: scale(calc(var(--shot) * var(--hermes-front)));
   }
 }
 
 @keyframes appshot-ghost {
   0%,
-  17.83% /* 820ms, under the flash's peak */ {
+  20.65% /* 950ms, under the opaque flash */ {
     opacity: 0;
   }
 
-  18.26% /* 840ms */,
-  31.52% /* 1450ms */ {
+  20.66%,
+  36.2% /* 1665ms */ {
     opacity: 1;
   }
 
-  34.78% /* 1600ms */,
+  39.24% /* 1805ms */,
   100% {
     opacity: 0;
   }
@@ -320,11 +405,17 @@
 
 @keyframes appshot-tint {
   0%,
-  19.57% /* 900ms */ {
-    opacity: 0.8;
+  20.65% /* 950ms */ {
+    opacity: 0;
   }
 
-  28.26% /* 1300ms */,
+  20.66%,
+  23.15% /* 1065ms */ {
+    opacity: 1;
+    animation-timing-function: ease-in-out;
+  }
+
+  30.33% /* 1395ms */,
   100% {
     opacity: 0;
   }
@@ -332,11 +423,11 @@
 
 @keyframes appshot-chip {
   0%,
-  31.52% /* 1450ms */ {
+  36.2% /* 1665ms */ {
     opacity: 0;
   }
 
-  34.78% /* 1600ms */,
+  39.24% /* 1805ms */,
   84.78% /* 3900ms */ {
     opacity: 1;
   }
@@ -350,13 +441,13 @@
 /* The "+" and the rows clear with their chip and card, so they need no exit of their own. */
 @keyframes appshot-badge {
   0%,
-  35.87% /* 1650ms */ {
+  40.33% /* 1855ms */ {
     opacity: 0;
     transform: scale(0.4);
     animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
   }
 
-  38.04% /* 1750ms */,
+  42.5% /* 1955ms */,
   100% {
     opacity: 1;
     transform: scale(1);
@@ -365,12 +456,12 @@
 
 @keyframes appshot-context {
   0%,
-  35.87% /* 1650ms */ {
+  40.33% /* 1855ms */ {
     opacity: 0;
     transform: translateY(0.5rem);
   }
 
-  38.04% /* 1750ms */,
+  42.5% /* 1955ms */,
   84.78% /* 3900ms */ {
     opacity: 1;
     transform: none;
@@ -385,20 +476,20 @@
 
 @keyframes appshot-row {
   0%,
-  36.96% /* 1700ms */ {
+  41.41% /* 1905ms */ {
     opacity: 0;
     transform: translateY(0.25rem);
   }
 
-  40.87% /* 1880ms */,
+  45.33% /* 2085ms */,
   100% {
     opacity: 1;
     transform: none;
   }
 }
 
-/* Hermes rises above the app as the copy leaves and drops back under it as the windows go back,
-   while the app is still dim; the z-index pairs 0.01% apart are those two steps. */
+/* Hermes rises above the app while the flash is up and drops back under it as the windows go back,
+   while the app is still dim. */
 @keyframes appshot-hermes {
   0%,
   19.56% {
@@ -473,19 +564,19 @@
 /* "Stay in background": Hermes only signals the new chip. */
 @keyframes appshot-dot {
   0%,
-  31.52% /* 1450ms */ {
+  36.2% /* 1665ms */ {
     opacity: 1;
     transform: scale(1);
     animation-timing-function: ease-out;
   }
 
-  35.87% /* 1650ms */ {
+  40.54% /* 1865ms */ {
     opacity: 0.6;
     transform: scale(2.2);
     animation-timing-function: ease-in-out;
   }
 
-  41.3% /* 1900ms */,
+  45.98% /* 2115ms */,
   100% {
     opacity: 1;
     transform: scale(1);
