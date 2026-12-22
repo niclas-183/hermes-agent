@@ -327,7 +327,39 @@ function parseLinks(input: unknown): AppshotLink[] {
   return links
 }
 
-function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
+// U+FFFC: what a text has where the window shows an icon or a picture. It says nothing.
+const ICON_PLACEHOLDER = '\ufffc'
+
+// Placeholders with something visible right on both sides.
+const PLACEHOLDERS_BETWEEN = /([^\s\ufffc])\ufffc+(?=[^\s\ufffc])/g
+
+/**
+ * The text without its icon placeholders, nor the lines that held nothing else (spaces beside one count
+ * as nothing). Words only an icon kept apart get a space: glued together they would read as one, and a
+ * secret beside an icon would lose the edge redaction finds it by. Everything else stays as it was, lines
+ * that were blank already and line breaks included.
+ */
+function dropIconPlaceholders(text: string): string {
+  if (!text.includes(ICON_PLACEHOLDER)) {
+    return text
+  }
+
+  // Lines at the even places, the break behind each at the odd ones.
+  const parts = text.split(/(\r\n|\r|\n)/)
+  const kept: string[] = []
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i]!.replace(PLACEHOLDERS_BETWEEN, '$1 ').replaceAll(ICON_PLACEHOLDER, '')
+
+    if (line === parts[i] || line.trim()) {
+      kept.push(...(kept.length ? [parts[i - 1]!] : []), line)
+    }
+  }
+
+  return kept.join('')
+}
+
+function parseKnown(message: Record<string, unknown>, maxChars: number): WindowTextResult | null {
   const { status, reason } = message
   const process = shortString(message.process) ? oneLine(message.process).toLowerCase() : null
 
@@ -364,13 +396,16 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
     return null
   }
 
+  const shown = dropIconPlaceholders(text)
+  const kept = clamp(shown, maxChars)
+
   return {
     status,
     context: contextFor(message, process),
     ...(message.links ? { links: parseLinks(message.links) } : {}),
     // Whitespace-only text is no text.
-    text: text.trim() ? text : '',
-    truncated,
+    text: kept.trim() ? kept : '',
+    truncated: truncated || kept.length < shown.length,
     partial,
     source: source as (typeof SOURCES)[number]
   }
@@ -379,9 +414,9 @@ function parseKnown(message: Record<string, unknown>): WindowTextResult | null {
 /**
  * One JSON line from the helper; anything else is unavailable. A denied window (by process or by name)
  * always wins, with no context: only its process, its app name and which list matched remain, never
- * its title.
+ * its title. The text loses its icon placeholders before `maxChars` cuts it.
  */
-export function parseWindowTextResult(stdout: string): WindowTextResult {
+export function parseWindowTextResult(stdout: string, maxChars = SCREENSHOT_TEXT_MAX_CHARS): WindowTextResult {
   let value: unknown
 
   try {
@@ -394,7 +429,7 @@ export function parseWindowTextResult(stdout: string): WindowTextResult {
     return unavailable('helper-error')
   }
 
-  const result = parseKnown(value as Record<string, unknown>)
+  const result = parseKnown(value as Record<string, unknown>, maxChars)
 
   if (!result) {
     return unavailable('helper-error')
@@ -516,6 +551,10 @@ function runHelper(
   })
 }
 
+// The helper counts icon placeholders, which are dropped here only after it stopped: it may read this
+// much more (at the default limit, 5,000 lines with nothing but an icon), so they cost no text.
+const PLACEHOLDER_ROOM = 0.05
+
 /**
  * Run the per-gesture helper once. Never rejects: a spawn failure, oversized
  * or malformed output, or a helper still running at `timeoutMs` (killed)
@@ -531,11 +570,12 @@ export async function extractWindowText({
   timeoutMs = 2000,
   maxChars = SCREENSHOT_TEXT_MAX_CHARS
 }: ExtractWindowTextOptions): Promise<WindowTextResult> {
-  const args = helperArgs(windowId, level, target, timeoutMs, ['--max-chars', String(maxChars)])
+  const readChars = maxChars + Math.floor(maxChars * PLACEHOLDER_ROOM)
+  const args = helperArgs(windowId, level, target, timeoutMs, ['--max-chars', String(readChars)])
   // Every char may be a six-byte \uXXXX escape.
-  const output = await runHelper(spawn, helperPath, args, maxChars * 6 + (level === 'full' ? 512 : 64) * 1024, timeoutMs)
+  const output = await runHelper(spawn, helperPath, args, readChars * 6 + (level === 'full' ? 512 : 64) * 1024, timeoutMs)
 
-  return 'failed' in output ? unavailable(output.failed) : parseWindowTextResult(output.stdout)
+  return 'failed' in output ? unavailable(output.failed) : parseWindowTextResult(output.stdout, maxChars)
 }
 
 /** Long enough for the helper's start and one address-bar read; a hung browser only costs this. */

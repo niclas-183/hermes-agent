@@ -290,6 +290,87 @@ describe('parseWindowTextResult', () => {
   })
 })
 
+// U+FFFC, what UI Automation puts in a text where the page has an icon or a picture.
+const ICON = '\ufffc'
+
+const iconText = (text: string) => {
+  const read = parseWindowTextResult(line({ ...ok, text }))
+
+  return read.status === 'ok' ? read.text : read
+}
+
+describe('icon placeholders in the window text', () => {
+  it('drops all 17 of a streaming page, and only the lines they leave empty', () => {
+    const page = [
+      ICON, `${ICON} Home`, 'Series', ICON, ICON, `  ${ICON}  `, '', 'Continue watching', ICON, `Play${ICON}`,
+      `${ICON}${ICON}${ICON}`, '   ', `More ${ICON} info`, ICON, ICON, '', '', `${ICON} My list ${ICON}`, ICON, ICON
+    ].join('\n')
+
+    expect(page.split(ICON)).toHaveLength(18)
+    expect(iconText(page)).toBe(
+      [' Home', 'Series', '', 'Continue watching', 'Play', '   ', 'More  info', '', '', ' My list '].join('\n')
+    )
+  })
+
+  it('keeps every other line break as it is, and a text without a placeholder untouched', () => {
+    expect(iconText(`a\r\n${ICON}\r\nb\r${ICON}\rc\n\n${ICON}`)).toBe('a\r\nb\rc\n')
+    expect(iconText(`\n${ICON}\na`)).toBe('\na')
+    expect(iconText('\n a \r\n\r\n b\t\n')).toBe('\n a \r\n\r\n b\t\n')
+  })
+
+  it('is no text when a window shows nothing but icons', () => {
+    const read = parseWindowTextResult(line({ ...ok, text: `${ICON}\n ${ICON}\n\n${ICON}` }))
+
+    expect(read).toMatchObject({ status: 'ok', text: '' })
+    expect(windowTextSkipLog(read)).toBe('[screenshot] window text empty')
+  })
+
+  it('keeps the words beside an icon apart, with one space', () => {
+    expect(iconText(`Home${ICON}Series`)).toBe('Home Series')
+    expect(iconText(`a${ICON}${ICON}b${ICON}c${ICON} d ${ICON}e${ICON}`)).toBe('a b c d e')
+  })
+
+  // A copy or a reveal icon stands right beside a key: glued to the next word, the key is no longer seen.
+  it.each([
+    ['before an icon', `AKIA${'Q7X2'.repeat(4)}${ICON}Copy`, 'Q7X2'],
+    ['behind an icon', `Token${ICON}ghp_${'a1B2'.repeat(9)}`, 'a1B2'],
+    ['named behind an icon', `Show${ICON}api_key: Xk3pQ9vLmN2r`, 'Xk3pQ9']
+  ])('masks a secret %s', (_where, text, secret) => {
+    const result = toScreenshotTextResult(parseWindowTextResult(line({ ...ok, text })), 'full')
+
+    expect(result).toMatchObject({ redactions: 1 })
+    expect(JSON.stringify(result)).not.toContain(secret)
+  })
+
+  it('limits the text after they are gone, not before', async () => {
+    const extract = async (text: string, truncated: boolean) => {
+      const { child, spawn } = helper()
+      const pending = extractWindowText({ windowId: 1, helperPath: 'text.exe', spawn, maxChars: 100 })
+      child.stdout.write(line({ ...ok, text, truncated }))
+      child.emit('close', 0)
+
+      return { asked: Number(spawn.mock.calls[0]![1][3]), read: await pending }
+    }
+
+    const icons = `${ICON}\n`.repeat(2)
+
+    // Over the limit only with its icons: it fits, whole.
+    const fits = await extract(`${icons}${'x'.repeat(100)}`, false)
+    expect(fits.asked).toBeGreaterThanOrEqual(104)
+    expect(fits.read).toMatchObject({ text: 'x'.repeat(100), truncated: false })
+
+    // Over it without them too: cut at the limit, never inside a surrogate pair, and said so.
+    expect((await extract(`${icons}${'x'.repeat(101)}`, false)).read).toMatchObject({ text: 'x'.repeat(100), truncated: true })
+    expect((await extract(`${icons}${'x'.repeat(99)}\ud83d\ude00`, false)).read).toMatchObject({
+      text: 'x'.repeat(99),
+      truncated: true
+    })
+
+    // The helper stopped early: text is missing however much the icons took.
+    expect((await extract(`${icons}${'x'.repeat(90)}`, true)).read).toMatchObject({ text: 'x'.repeat(90), truncated: true })
+  })
+})
+
 describe('isWindowNameDenied', () => {
   // The same table the helpers are checked against in command-screenshot-text.test.cs and command-screenshot-gesture.test.cs.
   const samples = readFileSync(resolve(import.meta.dirname, 'native/denied-names.samples.tsv'), 'utf8')
@@ -347,7 +428,8 @@ describe('extractWindowText', () => {
         '--dump-text',
         '6699',
         '--max-chars',
-        '200000',
+        // The 200,000 it returns, and room for the icon placeholders it drops first.
+        '210000',
         '--timeout-ms',
         '1500',
         '--deny',
