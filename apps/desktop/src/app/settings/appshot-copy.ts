@@ -162,6 +162,9 @@ const en = {
       `This window has more text than Hermes attaches: only the first ${characters} characters are included.`,
     partial: 'Some of this window’s text couldn’t be read, so parts of it may be missing.'
   },
+  // A guess about a browser's picture, never a statement: the same black can be the page's own.
+  blackArea:
+    'A large part of this picture is black. If a video was playing, the website may be blocking screenshots of it. The appshot was attached anyway.',
   blockedWindow: 'Hermes never captures sign-in, admin (UAC) and security prompts. Nothing was attached.',
   protectedWindow: (app: string) => `${app} blocks screenshots of its own window, so nothing was attached.`,
   /** That notice with how to allow it, in the app's own words for its setting in the same language. */
@@ -328,6 +331,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `Dieses Fenster enthält mehr Text, als Hermes anhängt: Nur die ersten ${characters} Zeichen sind enthalten.`,
       partial: 'Ein Teil des Fenstertexts konnte nicht gelesen werden, daher fehlt möglicherweise etwas.'
     },
+    blackArea:
+      'Ein großer Teil dieses Bildes ist schwarz. Falls gerade ein Video lief, blockiert die Website möglicherweise Screenshots davon. Der Appshot wurde trotzdem angehängt.',
     blockedWindow: 'Hermes nimmt Anmelde-, Administrator- (UAC) und Sicherheitsabfragen nie auf. Es wurde nichts angehängt.',
     protectedWindow: app => `${app} blockiert Screenshots des eigenen Fensters, daher wurde nichts angehängt.`,
     protectedHints: {
@@ -489,6 +494,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `Esta ventana tiene más texto del que Hermes adjunta: solo se incluyen los primeros ${characters} caracteres.`,
       partial: 'No se pudo leer parte del texto de esta ventana, así que puede faltar algo.'
     },
+    blackArea:
+      'Gran parte de esta imagen está en negro. Si se estaba reproduciendo un vídeo, es posible que el sitio web bloquee sus capturas. El Appshot se adjuntó de todos modos.',
     blockedWindow: 'Hermes nunca captura avisos de inicio de sesión, de administrador (UAC) ni de seguridad. No se adjuntó nada.',
     protectedWindow: app => `${app} bloquea las capturas de su propia ventana, así que no se adjuntó nada.`,
     protectedHints: {
@@ -651,6 +658,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `Cette fenêtre contient plus de texte que Hermes n’en joint : seuls les ${characters} premiers caractères sont inclus.`,
       partial: 'Une partie du texte de cette fenêtre n’a pas pu être lue : il peut en manquer.'
     },
+    blackArea:
+      'Une grande partie de cette image est noire. Si une vidéo était en cours de lecture, le site web en bloque peut-être les captures. L’Appshot a quand même été joint.',
     blockedWindow: 'Hermes ne capture jamais les invites de connexion, d’administrateur (UAC) et de sécurité. Rien n’a été joint.',
     protectedWindow: app => `${app} bloque les captures de sa propre fenêtre, donc rien n’a été joint.`,
     protectedHints: {
@@ -812,6 +821,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `В этом окне больше текста, чем прикрепляет Hermes: включены только первые ${characters} символов.`,
       partial: 'Часть текста этого окна не удалось прочитать, поэтому что-то может отсутствовать.'
     },
+    blackArea:
+      'Большая часть этого изображения чёрная. Если воспроизводилось видео, возможно, сайт блокирует его снимки. Appshot всё равно прикреплён.',
     blockedWindow: 'Hermes никогда не снимает запросы входа, прав администратора (UAC) и безопасности. Ничего не прикреплено.',
     protectedWindow: app => `${app} блокирует снимки своего окна, поэтому ничего не прикреплено.`,
     protectedHints: {
@@ -972,6 +983,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `このウィンドウのテキストは Hermes が添付できる量を超えているため、最初の ${characters} 文字だけが含まれています。`,
       partial: 'このウィンドウのテキストの一部を読み取れなかったため、抜けている部分がある可能性があります。'
     },
+    blackArea:
+      'この画像の大部分が黒くなっています。動画を再生していた場合は、ウェブサイトがそのスクリーンショットをブロックしている可能性があります。Appshot はそのまま添付されています。',
     blockedWindow: 'Hermes はサインイン、管理者（UAC）、セキュリティの確認画面を撮影しません。何も添付されていません。',
     protectedWindow: app => `${app} が自身のウィンドウのスクリーンショットをブロックしているため、何も添付されていません。`,
     protectedHints: {
@@ -1128,6 +1141,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `此窗口的文本超出了 Hermes 可附加的量：仅包含前 ${characters} 个字符。`,
       partial: '此窗口的部分文本无法读取，因此可能缺少一些内容。'
     },
+    blackArea:
+      '这张图片有很大一部分是黑色的。如果当时正在播放视频，网站可能阻止了对该视频截图。Appshot 仍已附加。',
     blockedWindow: 'Hermes 从不截取登录、管理员（UAC）和安全提示。未附加任何内容。',
     protectedWindow: app => `${app} 阻止对其窗口截图，因此未附加任何内容。`,
     protectedHints: {
@@ -1283,6 +1298,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `此視窗的文字超出 Hermes 可附加的量：僅包含前 ${characters} 個字元。`,
       partial: '此視窗的部分文字無法讀取，因此可能缺少一些內容。'
     },
+    blackArea:
+      '這張圖片有很大一部分是黑色的。如果當時正在播放影片，網站可能封鎖了該影片的截圖。Appshot 仍已附加。',
     blockedWindow: 'Hermes 從不擷取登入、系統管理員（UAC）和安全性提示。未附加任何內容。',
     protectedWindow: app => `${app} 封鎖了對其視窗的截圖，因此未附加任何內容。`,
     protectedHints: {
@@ -1440,6 +1457,8 @@ const COPY: Record<BundledLocale, typeof en> = {
         `تحتوي هذه النافذة على نص أكثر مما يرفقه Hermes: أُدرج أول ${characters} حرف فقط.`,
       partial: 'تعذّرت قراءة جزء من نص هذه النافذة، لذا قد ينقص بعضه.'
     },
+    blackArea:
+      'جزء كبير من هذه الصورة أسود. إذا كان هناك فيديو قيد التشغيل، فربما يمنع الموقع التقاط صور له. أُرفق Appshot على أي حال.',
     blockedWindow: 'لا يلتقط Hermes أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان. لم يُرفق أي شيء.',
     protectedWindow: app => `يمنع ${app} التقاط صور لنافذته، لذا لم يُرفق أي شيء.`,
     protectedHints: {

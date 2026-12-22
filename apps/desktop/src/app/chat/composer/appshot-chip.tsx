@@ -96,6 +96,8 @@ interface AppshotModel {
   textGap?: 'truncated' | 'partial'
   /** Composer only: why there is no window text, as its notice said. */
   textMissing?: string
+  /** Composer only: a large part of the picture is black, possibly because the website blocks it. */
+  blackArea?: boolean
   /** Composer only: main is still reading the window text. */
   reading?: boolean
 }
@@ -795,6 +797,14 @@ function AppshotDetail({
           {textNote}
         </p>
       )}
+      {model.blackArea && (
+        <p
+          className="border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
+          data-slot="appshot-black-area"
+        >
+          {c.blackArea}
+        </p>
+      )}
       {model.redactions > 0 && (
         <p
           className="border-t border-(--ui-stroke-tertiary) pt-2 text-xs text-muted-foreground"
@@ -846,6 +856,7 @@ export function ComposerAppshotChip({
     redactions: textTag ? appshotRedactions(textTag.read, textTag.removed) : 0,
     textGap: textTag && textGapOf(textTag.read, parts),
     textMissing: imageTag?.textMissing,
+    blackArea: imageTag?.blackArea,
     reading
   }
 

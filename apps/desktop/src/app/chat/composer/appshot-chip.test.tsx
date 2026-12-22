@@ -778,6 +778,25 @@ describe('appshot chip layouts', () => {
     expect(within(await openDetail()).queryByText(why)).toBeNull()
   })
 
+  it('says in its detail that a black area may be a blocked video, with its window text or without', async () => {
+    const hint = 'A large part of this picture is black. If a video was playing, the website may be blocking screenshots of it. The appshot was attached anyway.'
+    const why = 'Could not read this window.'
+    const black: ComposerAttachment = { ...image, appshot: { id: ID, part: 'image', app: 'Helium', blackArea: true, textMissing: why } }
+    await renderComposer([black])
+    expect(chip().textContent).not.toContain(hint)
+    const detail = within(await openDetail())
+    expect(detail.getByText(hint)).toBeDefined()
+    expect(detail.getByText(why)).toBeDefined()
+    cleanup()
+
+    await renderComposer([black, text])
+    expect(within(await openDetail()).getByText(hint)).toBeDefined()
+    cleanup()
+
+    await renderComposer([image, text])
+    expect(within(await openDetail()).queryByText(hint)).toBeNull()
+  })
+
   it.each([
     ['cut at the limit', { truncated: true }, 'This window has more text than Hermes attaches: only the first 200,000 characters are included.'],
     ['read in part', { truncated: false, partial: true }, 'Some of this window’s text couldn’t be read, so parts of it may be missing.']

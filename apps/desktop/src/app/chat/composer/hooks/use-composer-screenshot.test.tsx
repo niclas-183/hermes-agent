@@ -8,9 +8,10 @@ import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { I18nProvider } from '@/i18n'
 import { en } from '@/i18n/en'
 import { parseAppshotText } from '@/lib/appshot-context'
+import type * as PictureSampleModule from '@/lib/picture-sample'
 import { type ComposerAttachmentScope, createComposerAttachmentScope, takeSessionDraft } from '@/store/composer'
 import { $activeGatewayRoute } from '@/store/gateway'
-import { $notifications } from '@/store/notifications'
+import { $notifications, notify } from '@/store/notifications'
 import type * as SessionStatesModule from '@/store/session-states'
 import { $sessionTiles } from '@/store/session-states'
 
@@ -55,6 +56,11 @@ vi.mock('../appshot-motion', async importOriginal => {
 const shutter = vi.hoisted(() => ({ play: vi.fn<() => void>() }))
 
 vi.mock('@/lib/shutter-sound', () => ({ playShutterSound: shutter.play }))
+
+// jsdom decodes no pictures: a test hands over the grid (picture-sample.test.ts has the decoding).
+const sampler = vi.hoisted(() => ({ sample: vi.fn<typeof PictureSampleModule.samplePicture>() }))
+
+vi.mock('@/lib/picture-sample', () => ({ samplePicture: sampler.sample }))
 
 // Revealing a draft is the seam where the app hides (or unmounts) the composer a gesture began in.
 const reveal = vi.hoisted(() => ({ focusOpenSession: vi.fn<typeof SessionStatesModule.focusOpenSession>() }))
@@ -209,6 +215,7 @@ afterEach(() => {
   $sessionTiles.set([])
   $notifications.set([])
   captureText.mockReset()
+  sampler.sample.mockReset()
   // Back to its own implementation: one test's stand-in must not decide the next one's outcome.
   onAttachText.mockReset()
   motion.allowed = true
@@ -1277,6 +1284,114 @@ async function appshotWithPendingText(route: Parameters<Parameters<ScreenshotApi
 
   return { id: onAttach.mock.calls[0]![2]!.appshot!.id, answer: (result: TextResult) => act(async () => read.resolve(result)) }
 }
+
+describe('a browser picture with a large black area', () => {
+  const grid = (value: number) => ({ data: new Uint8ClampedArray([value, value, value, 255]), height: 1, width: 1 })
+  const request = (route: Parameters<Parameters<ScreenshotApi['onRequest']>[0]>[1] = forward) =>
+    act(async () => listeners.forEach(listener => listener('request', route)))
+  const imageChips = (hook: Mounted) => parts(hook.scope.attachments).map(([, part]) => part)
+
+  it.each([
+    ['en', 'A large part of this picture is black. If a video was playing, the website may be blocking screenshots of it. The appshot was attached anyway.'],
+    ['de', 'Ein großer Teil dieses Bildes ist schwarz. Falls gerade ein Video lief, blockiert die Website möglicherweise Screenshots davon. Der Appshot wurde trotzdem angehängt.']
+  ] as const)('keeps the picture and hints once that the website may be blocking it (%s)', async (locale, message) => {
+    bridge()
+    const hook = mount('main', 'primary', 'draft-a', { locale })
+    sampler.sample.mockResolvedValue(grid(0))
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', browser: true })
+    await request()
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]).toMatchObject({ kind: 'info', message })
+    expect($notifications.get()[0]!.detail).toBeUndefined()
+    expect(sampler.sample).toHaveBeenCalledExactlyOnceWith(png)
+    expect(imageChips(hook)).toEqual(['image'])
+    // Kept on the chip, for a person who comes back after the notice is gone.
+    expect(hook.scope.attachments.$attachments.get()[0]!.appshot).toMatchObject({ part: 'image', app: 'Helium', blackArea: true })
+    expect(logLine).not.toHaveBeenCalled()
+  })
+
+  it('leaves the hint up longer than an ordinary notice: it is longer to read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      bridge()
+      mount('main', 'primary')
+      sampler.sample.mockResolvedValue(grid(0))
+      capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', browser: true })
+      await request({ destination: 'current', after: 'background' })
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      act(() => void notify({ kind: 'info', message: 'ordinary' }))
+      expect($notifications.get().map(({ message }) => message)).toContain(appshotCopy('en').blackArea)
+
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect($notifications.get().map(({ message }) => message)).toEqual([appshotCopy('en').blackArea])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['the window is no browser, however black it is', {}, () => sampler.sample.mockResolvedValue(grid(0)), 0],
+    ['its picture is not black', { browser: true as const }, () => sampler.sample.mockResolvedValue(grid(30)), 1],
+    ['its picture cannot be decoded', { browser: true as const }, () => sampler.sample.mockRejectedValue(new Error('no picture')), 1]
+  ])('says nothing when %s, and keeps the picture', async (_case, flag, arrange, samples) => {
+    bridge()
+    arrange()
+    const hook = mount('main', 'primary')
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', ...flag })
+    await request()
+    await waitFor(() => expect(heldRoots()).toEqual([]))
+    await waitFor(() => expect(statusListeners.size).toBe(0))
+
+    expect(sampler.sample).toHaveBeenCalledTimes(samples)
+    expect($notifications.get()).toEqual([])
+    expect(imageChips(hook)).toEqual(['image'])
+    expect(hook.scope.attachments.$attachments.get()[0]!.appshot).not.toHaveProperty('blackArea')
+  })
+
+  it('looks at the picture only once its chip has landed, and holds nothing up when that never ends', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    const landing = Promise.withResolvers<Awaited<ReturnType<ScreenshotApi['land']>>>()
+    sampler.sample.mockReturnValue(new Promise(() => undefined))
+    capture.mockResolvedValue({ ok: true, png, app: 'Helium', browser: true })
+    land.mockReturnValueOnce(landing.promise)
+    await request()
+    await waitFor(() => expect(land).toHaveBeenCalledOnce())
+    expect(sampler.sample).not.toHaveBeenCalled()
+
+    // Accepted, but the copy is still on its way.
+    await act(async () => landing.resolve({ landsInMs: 40 }))
+    expect(motion.settleAppshot).toHaveBeenCalledOnce()
+    expect(heldRoots()).toHaveLength(1)
+    expect(sampler.sample).not.toHaveBeenCalled()
+    await waitFor(() => expect(sampler.sample).toHaveBeenCalledOnce())
+    expect(heldRoots()).toEqual([])
+
+    // The check never answers: the next appshot attaches and lands all the same.
+    await request()
+    await waitFor(() => expect(land).toHaveBeenCalledTimes(2))
+    expect(imageChips(hook)).toEqual(['image', 'image'])
+  })
+
+  it.each([
+    ['its picture was removed', (hook: Mounted) => hook.scope.attachments.clear()],
+    ['the draft changed', (hook: Mounted) => hook.rerender({ sessionKey: 'draft-b' })]
+  ])('says nothing when %s before the check was done', async (_case, change) => {
+    bridge()
+    const hook = mount('main', 'primary')
+    const sampled = Promise.withResolvers<ReturnType<typeof grid>>()
+    sampler.sample.mockReturnValueOnce(sampled.promise)
+    capture.mockResolvedValueOnce({ ok: true, png, browser: true })
+    await request()
+    await waitFor(() => expect(sampler.sample).toHaveBeenCalledOnce())
+
+    act(() => change(hook))
+    await act(async () => sampled.resolve(grid(0)))
+    expect($notifications.get()).toEqual([])
+  })
+})
 
 describe('an appshot after the composer it began in is hidden or gone', () => {
   it('says a picture that comes after the bound took too long, never that the draft changed', async () => {
