@@ -12,7 +12,7 @@ import { ZoomableImage } from '@/components/chat/zoomable-image'
 import { isReadFileErrorResult } from '@/lib/desktop-fs'
 import { extractEmbeddedImages } from '@/lib/embedded-images'
 import { downscaleDataUrlForPreview, FALLBACK_PLACEHOLDER } from '@/lib/image-resize'
-import { gatewayMediaDataUrl, isBlockedRemoteFileMediaPath, isRemoteGateway, mediaKind, mediaName } from '@/lib/media'
+import { deferNetworkPreview, gatewayMediaDataUrl, isBlockedRemoteFileMediaPath, isRemoteGateway, mediaKind, mediaName } from '@/lib/media'
 
 import { DirectiveChip, hermesDirectiveFormatter, SessionRefChip, SlashChip } from './directive-text'
 import { unwrapReferenceValue } from './reference-kinds'
@@ -170,6 +170,7 @@ export const DirectiveText: TextMessagePartComponent = ({ text }: TextMessagePar
  *  when the file is unreadable (moved, pruned, out of reach). */
 export function useDirectiveImageSource(refId: string): { failed: boolean; id: string; src: string | null; zoomSrc: string | null } {
   const id = useSessionFilePath(refId)
+  const deferRead = !isRemoteGateway() && deferNetworkPreview(id)
   // `blob:` joins the direct-URL set: the object URL is already renderer-local
   // (the whole point of the OS-drop preview path), so painting it is free of
   // the IPC read the path branch would issue.
@@ -179,7 +180,7 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    if (isUrl || !id) {
+    if (isUrl || !id || deferRead) {
       return
     }
 
@@ -188,7 +189,9 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
     // Remote gateway: the image lives on the gateway's disk, not ours — fetch
     // it over the authenticated API. Local: read it straight off this disk.
     const load =
-      window.hermesDesktop && isRemoteGateway() ? gatewayMediaDataUrl(id) : window.hermesDesktop?.readFileDataUrl(id)
+      window.hermesDesktop && isRemoteGateway()
+        ? gatewayMediaDataUrl(id)
+        : window.hermesDesktop?.readFileDataUrl(id, 'automatic')
 
     void Promise.resolve(load)
       .then(async url => {
@@ -221,9 +224,9 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
     return () => {
       alive = false
     }
-  }, [id, isUrl])
+  }, [deferRead, id, isUrl])
 
-  return { failed, id, src, zoomSrc }
+  return { failed: failed || deferRead, id, src, zoomSrc }
 }
 
 /** Image refs render as a thumbnail rather than a chip — matches how persisted

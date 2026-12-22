@@ -150,17 +150,17 @@ describe('the Appshot shortcut row', () => {
   })
 })
 
-describe('Keyboard Shortcuts search and the folded disclosures', () => {
+describe('Keyboard Shortcuts search and the folded gesture list', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('opens the folded All shortcuts list when a binding inside it matches', () => {
+  it('keeps the full shortcut list on the page instead of behind a fold', () => {
     const { container } = renderPage()
     const field = screen.getByPlaceholderText('Search shortcuts…')
 
     fireEvent.change(field, { target: { value: 'settings' } })
 
     expect(screen.getByText('Open settings')).toBeTruthy()
-    expect(detailsWithSummary(container, 'All shortcuts')?.open).toBe(true)
+    expect(detailsWithSummary(container, 'All shortcuts')).toBeUndefined()
   })
 
   it('finds the HUD gesture inside the folded Advanced list and opens it', () => {
@@ -205,7 +205,6 @@ describe('Keyboard Shortcuts search and the folded disclosures', () => {
     fireEvent.change(field, { target: { value: '' } })
 
     expect(detailsWithSummary(container, 'Advanced')?.open).toBe(false)
-    expect(detailsWithSummary(container, 'All shortcuts')?.open).toBe(false)
   })
 })
 
