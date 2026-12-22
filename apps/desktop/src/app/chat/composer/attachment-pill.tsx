@@ -34,6 +34,7 @@ export function PillThumb({
   box = 'size-8',
   icon: Icon,
   image,
+  onImageError,
   uploadState
 }: {
   alt: string
@@ -41,6 +42,8 @@ export function PillThumb({
   box?: string
   icon: ComponentType<{ className?: string }>
   image?: string
+  /** The image could not be shown: the caller drops it for the icon. */
+  onImageError?: () => void
   uploadState?: ComposerAttachment['uploadState']
 }) {
   return (
@@ -52,7 +55,7 @@ export function PillThumb({
       data-slot="attachment-thumb"
     >
       {image ? (
-        <img alt={alt} className="size-full object-cover" draggable={false} src={image} />
+        <img alt={alt} className="size-full object-cover" draggable={false} onError={onImageError} src={image} />
       ) : (
         <Icon className="size-3.5" />
       )}

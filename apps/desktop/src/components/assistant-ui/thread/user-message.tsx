@@ -295,7 +295,9 @@ function isChipOnlyTurn(hasBody: boolean, attachmentRefs: readonly string[]): bo
   return (
     !hasBody &&
     attachmentRefs.length > 0 &&
-    attachmentRefs.every(ref => isAttachmentRef(ref) && !isMediaAttachmentRef(ref))
+    attachmentRefs.every(ref => isAttachmentRef(ref) && !isMediaAttachmentRef(ref)) &&
+    // An appshot without its picture is still an appshot: it belongs in the row that knows one.
+    !groupAppshotRefs(attachmentRefs).appshots.length
   )
 }
 

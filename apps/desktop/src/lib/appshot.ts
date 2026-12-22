@@ -13,9 +13,10 @@
  *   HTTP image upload of a server-owned (canonical) queue, local or remote, puts
  *   `dashboard_<date>_<time>_<hex8>_` before the picture's. The legacy
  *   `image.attach_bytes` stores `upload_<random>` instead: that name is lost, so
- *   such an appshot stays two chips;
+ *   such a picture is paired only when no other could be meant;
  * - grouping a composer's attachments (by their in-memory tag) and a sent
- *   message's refs (by those names); anything unmatched stays its own chip;
+ *   message's refs (by those names); a sent text without its picture is still an
+ *   appshot, any other unmatched file stays its own chip;
  * - the chip label and the list of parts a read still includes.
  */
 import { unwrapReferenceValue } from '@/components/assistant-ui/reference-kinds'
@@ -65,6 +66,9 @@ const APPSHOT_ID_RE = /^[0-9a-f]{8}$/
 const IMAGE_NAME_RE =
   /^(?:dashboard_\d{8}_\d{6}_[0-9a-f]{8}_)*appshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([0-9a-f]{8})_[0-9a-f]{6}(?:-\d+)*\.png$/
 const TEXT_NAME_RE = /^appshot_(?:([a-z0-9-]+)_)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([0-9a-f]{8})(?:-\d+)*\.txt$/
+
+// The whole name the legacy `image.attach_bytes` gives a picture (tui_gateway/prompt_attachments.py, `mkstemp`).
+const LEGACY_UPLOAD_NAME_RE = /^upload_[a-z0-9_]{8}\.png$/
 
 export const isAppshotId = (value: unknown): value is string => typeof value === 'string' && APPSHOT_ID_RE.test(value)
 
@@ -266,9 +270,11 @@ export function groupComposerAttachments(attachments: readonly ComposerAttachmen
 
 export interface AppshotRefGroup {
   id: string
-  /** Where the screenshot loads from: its path, or the optimistic bubble's object URL. */
-  imageSource: string
-  imageRef: string
+  /** Where the screenshot loads from: its path, or the optimistic bubble's object URL. None when the message names no picture. */
+  imageSource?: string
+  imageRef?: string
+  /** No picture is known to be its own, but one beside it may be: a legacy gateway renamed them. */
+  pictureUnidentified?: true
   textPath: string
   textRef: string
   /** The app as its file name spells it (`microsoft-word`); none when the file was saved without one. */
@@ -307,17 +313,22 @@ function refFile(ref: string): { kind: 'file' | 'image'; name: string; source: s
 }
 
 /**
- * A sent message's refs: each appshot whose screenshot and text file are both
- * there (matched by the id in their names) becomes one group; every other ref,
- * an appshot's lone half included, stays as it was, in order.
+ * A sent message's refs: each appshot's text file becomes one group, with its
+ * screenshot when that is there (matched by the id in their names); every other
+ * ref, a lone screenshot included, stays as it was, in order.
  */
 export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRefGroup[]; rest: string[] } {
   const images = new Map<string, { ref: string; source: string }>()
   const texts = new Map<string, { ref: string; path: string; slug?: string }>()
+  const renamed: Array<{ ref: string; source: string }> = []
 
   for (const ref of refs) {
     const file = refFile(ref)
     const owner = file && appshotIdFromPath(file.name)
+
+    if (file?.kind === 'image' && LEGACY_UPLOAD_NAME_RE.test(file.name)) {
+      renamed.push({ ref, source: file.source })
+    }
 
     if (!file || !owner) {
       continue
@@ -330,22 +341,36 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
     }
   }
 
+  const lone = [...texts.keys()].filter(id => !images.has(id))
+
+  if (lone.length === 1 && renamed.length === 1) {
+    images.set(lone[0]!, renamed[0]!)
+  }
+
   const appshots: AppshotRefGroup[] = []
   const used = new Set<string>()
 
-  for (const [id, image] of images) {
+  // In the pictures' order, then the texts without one.
+  for (const id of new Set([...images.keys(), ...texts.keys()])) {
+    const image = images.get(id)
     const text = texts.get(id)
 
-    if (text) {
-      appshots.push({
-        id,
-        imageRef: image.ref,
-        imageSource: image.source,
-        slug: text.slug,
-        textPath: text.path,
-        textRef: text.ref
-      })
-      used.add(image.ref).add(text.ref)
+    if (!text) {
+      continue
+    }
+
+    appshots.push({
+      id,
+      ...(image && { imageRef: image.ref, imageSource: image.source }),
+      ...(!image && renamed.length > 0 && { pictureUnidentified: true as const }),
+      slug: text.slug,
+      textPath: text.path,
+      textRef: text.ref
+    })
+    used.add(text.ref)
+
+    if (image) {
+      used.add(image.ref)
     }
   }
 

@@ -695,6 +695,104 @@ describe('sent appshot chip', () => {
     expect(openExternal).toHaveBeenCalledTimes(2)
     expect(readFileText).not.toHaveBeenCalled()
     expect(readFileDataUrl).not.toHaveBeenCalled()
+    // Unasked is not unavailable: the picture may well be there.
+    expect(screen.queryByText(/Picture not available/)).toBeNull()
+  })
+
+  describe('without its picture', () => {
+    const textOnly = { id: ID, slug: 'helium', textPath: `${OLD_PATH.slice(0, -4)}-7.txt`, textRef: `@file:${OLD_PATH}` }
+
+    const stubFiles = (readFileDataUrl: (path: string) => Promise<string>) =>
+      Object.defineProperty(window, 'hermesDesktop', {
+        configurable: true,
+        value: {
+          readFileDataUrl: vi.fn(readFileDataUrl),
+          readFileText: vi.fn(async (path: string) => ({ path, text: formatAppshotWithout(read, []) }))
+        }
+      })
+
+    const LABEL = 'Appshot from Helium, includes text, URL, and window title · Picture not available'
+
+    it('is still the appshot, and says so quietly', async () => {
+      stubFiles(async () => THUMB)
+      const { container } = await act(async () => render(wrap(<AppshotRefChip group={textOnly} />)))
+
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
+      expect(within(chip()).getByText('Helium · youtube.com')).toBeDefined()
+      expect(summaryLine(within(chip()).getByText('Window text'))).toBe('Window text · 12,400 characters')
+      expect(container.querySelector('img')).toBeNull()
+
+      const detail = await openDetail()
+      expect(within(detail).getAllByRole('listitem').map(row => row.textContent)).toContain('Screenshot · Picture not available')
+      // Nothing to open: no path is known.
+      expect(within(detail).queryByRole('button', { name: 'Open screenshot' })).toBeNull()
+      expect(detail.querySelector('img')).toBeNull()
+    })
+
+    it('takes a picture that cannot be read, or shown, the same way', async () => {
+      stubFiles(async () => {
+        throw new Error('gone')
+      })
+      await act(async () => render(wrap(<AppshotRefChip group={{ ...group, textPath: textOnly.textPath }} />)))
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
+      expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+      cleanup()
+
+      stubFiles(async () => THUMB)
+      const { container } = await act(async () =>
+        render(wrap(<AppshotRefChip group={{ ...group, textPath: textOnly.textPath }} />))
+      )
+      await waitFor(() => expect(container.querySelector('img')).not.toBeNull())
+      expect(chip().getAttribute('aria-label')).not.toContain('Picture not available')
+      fireEvent.error(container.querySelector('img')!)
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
+      expect(container.querySelector('img')).toBeNull()
+    })
+
+    it('shows the picture once the message names one that loads', async () => {
+      stubFiles(async path => {
+        if (path.startsWith('/pc/')) {
+          throw new Error('not on this disk')
+        }
+
+        return THUMB
+      })
+      const sent = { ...group, imageSource: `/pc/appshot_${STAMP}_${ID}_abcdef.png`, textPath: textOnly.textPath }
+      const { container, rerender } = await act(async () => render(wrap(<AppshotRefChip group={sent} />)))
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
+
+      await act(async () => rerender(wrap(<AppshotRefChip group={{ ...sent, imageSource: group.imageSource }} />)))
+      await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(THUMB))
+      expect(chip().getAttribute('aria-label')).not.toContain('Picture not available')
+    })
+
+    it('says so once its text settled, in the reader’s language, not in a flash before', async () => {
+      let fail!: (error: Error) => void
+      Object.defineProperty(window, 'hermesDesktop', {
+        configurable: true,
+        value: {
+          readFileDataUrl: vi.fn(async () => THUMB),
+          readFileText: vi.fn(() => new Promise((_resolve, reject) => (fail = reject)))
+        }
+      })
+      const pending = { ...textOnly, textPath: `${OLD_PATH.slice(0, -4)}-8.txt` }
+      await act(async () => render(wrap(<AppshotRefChip group={pending} />, undefined, 'de')))
+      expect(screen.getByRole('button').textContent).toBe('Helium')
+
+      await act(async () => fail(new Error('gone')))
+      expect(within(screen.getByRole('button')).getByText('Bild nicht verfügbar')).toBeDefined()
+    })
+
+    it('claims nothing about a picture that may be one of those beside it', async () => {
+      stubFiles(async () => THUMB)
+      const { container } = await act(async () => render(wrap(<AppshotRefChip group={{ ...textOnly, pictureUnidentified: true }} />)))
+
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title'))
+      expect(container.querySelector('img')).toBeNull()
+      const detail = await openDetail()
+      expect(within(detail).getAllByRole('listitem').map(row => row.textContent)).toContain('Screenshot')
+      expect(screen.queryByText(/Picture not available/)).toBeNull()
+    })
   })
 
   it('reads the redaction count back from the sent file', async () => {

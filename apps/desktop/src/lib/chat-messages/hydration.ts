@@ -2,6 +2,7 @@ import { skillInvocationText } from '@hermes/shared'
 
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import {
+  isAttachmentRef,
   splitLeadingAttachmentRefs,
   unquoteReferenceValue,
   unwrapReferenceValue
@@ -45,20 +46,69 @@ const ATTACHED_CONTEXT_MARKER_RE = /(?:^|\n)--- Attached Context ---\s*\n/
 // not something the user wrote, so it never paints as a bubble.
 const LEGACY_HEARTBEAT_ROW_RE = /^\[Background process \S+ heartbeat #\d+ /
 const CONTEXT_WARNINGS_MARKER_RE = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
-const CONTEXT_REF_RE = /@(file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)/g
+// A block's header, `📄 @file:notes.txt (12 tokens)` or `📎 @file:big.log (text file, …) — …`
+// (agent/context_references.py). A ref anywhere else in the block is the attached content's own.
+const CONTEXT_HEADER_RE =
+  /^(?:📄|📎|📁|🌐|📌) (@(?:file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+))(?::\d+(?:-\d+)?)? \(/gm
+
+// What stands in for a picture's bytes behind its hint: `[screenshot]` as stored, `[image]` and
+// `[image preview withheld: …]` as a live session resumes, and compaction's own note, which a live
+// session carries on the hint's line (agent/context_compressor.py, session_rules/turns.py).
+const COMPACTED_IMAGE = '\\[Attached image — stripped after compression\\]'
+const IMAGE_PLACEHOLDER = `(?:\\[screenshot(?: detail=(?:low|high|auto))?\\]|\\[image\\]|\\[image preview withheld: [^\\]\\n]+\\]|${COMPACTED_IMAGE})`
+const IMAGE_HINT = `\\[Image attached(?: at)?: ([^\\n]+?)\\](?=\\n|${COMPACTED_IMAGE})`
+const IMAGE_HINT_RE = new RegExp(IMAGE_HINT, 'g')
+const IMAGE_PLACEHOLDER_RE = new RegExp(IMAGE_PLACEHOLDER, 'g')
+const IMAGE_SUFFIX_RE = new RegExp(`\\n\\n(?<hints>(?:${IMAGE_HINT}\\n?)+)(?<placeholders>(?:${IMAGE_PLACEHOLDER}(?:\\n|$|(?=\\[)))+)$`)
 
 // Native ingress persists the image-routing hints followed by one placeholder
 // per flattened image part. Recognize that suffix only, not quoted caption prose.
 function persistedImageRefs(text: string) {
-  const suffix = /\n\n((?:\[Image attached(?: at)?: [^\n]+\]\n)+)((?:\[screenshot\](?:\n|$))+)$/.exec(text)
+  const suffix = IMAGE_SUFFIX_RE.exec(text)
 
-  if (!suffix) { return extractImageRefs(text) }
-  const paths = [...suffix[1].matchAll(/^\[Image attached(?: at)?: (.+)\]$/gm)].map(match => match[1])
+  if (!suffix?.groups) {
+    return extractImageRefs(text)
+  }
 
-  if (paths.length !== suffix[2].split('[screenshot]').length - 1) { return extractImageRefs(text) }
+  // The lookahead sees the first placeholder, which may sit on the last hint's line.
+  const { hints, placeholders } = suffix.groups
+  const paths = [...`${hints}${placeholders}`.matchAll(IMAGE_HINT_RE)].map(match => match[1]!)
+
+  if (paths.length !== placeholders!.match(IMAGE_PLACEHOLDER_RE)?.length) {
+    return extractImageRefs(text)
+  }
+
   const extracted = extractImageRefs(text.slice(0, suffix.index))
 
   return { cleanedText: extracted.cleanedText, refs: [...extracted.refs, ...paths.map(path => `@image:${formatRefValue(path)}`)] }
+}
+
+const GATEWAY_MEDIA_LINE_RE =
+  /^(?:@image:|data:image\/|\[(?:(?:Image|Audio|Video) attached(?: at)?: |screenshot[\] ]|image\]|image preview withheld: |Attached image — |Video frames from |audio omitted: ))/
+
+/**
+ * The media lines the gateway appends behind everything else, an expanded file included. Only that
+ * last block: the same words inside an attached file end at its closing fence, so they never count.
+ * A fetched `@url:` page has no fence, so its last lines are the one body text that still can.
+ */
+function trailingMediaRefs(text: string): string[] {
+  const lines = text.trimEnd().split('\n')
+  let start = lines.length
+
+  while (start > 0 && GATEWAY_MEDIA_LINE_RE.test(lines[start - 1]!)) {
+    start -= 1
+  }
+
+  // Hints follow a blank line; `@image:` refs may follow the block directly.
+  if (start === lines.length || (lines[start - 1] !== '' && !lines[start]!.startsWith('@image:'))) {
+    return []
+  }
+
+  // A resumed session inlines a picture whose file no longer matches: its hint names it all the same.
+  const media = lines.slice(start).map(line => (line.startsWith('data:image/') ? '[image]' : line))
+  const clips = liftMediaHints(media.join('\n'), formatRefValue)
+
+  return [...clips.refs, ...persistedImageRefs(`\n\n${clips.text}`).refs]
 }
 
 const MEDIA_LINE_RE = /^MEDIA:\s*(\S(?:.*\S)?)$/
@@ -220,22 +270,28 @@ function displayContentForMessage(role: SessionMessage['role'], content: unknown
     return invocation
   }
 
-  const marker = textContent.match(ATTACHED_CONTEXT_MARKER_RE)
+  const marker = ATTACHED_CONTEXT_MARKER_RE.exec(textContent)
+  const authored = marker ? textContent.slice(0, marker.index) : textContent
+  const visibleText = authored.replace(CONTEXT_WARNINGS_MARKER_RE, '').trim()
 
-  if (!marker || marker.index === undefined) {
-    return textContent.replace(CONTEXT_WARNINGS_MARKER_RE, '').trim()
+  if (!marker && visibleText === textContent.trim()) {
+    return visibleText
   }
 
-  const visibleText = textContent.slice(0, marker.index).replace(CONTEXT_WARNINGS_MARKER_RE, '').trim()
-  const attachedContext = textContent.slice(marker.index + marker[0].length)
-  const refs = [...new Set(Array.from(attachedContext.matchAll(CONTEXT_REF_RE)).map(match => match[0]))]
+  const attachedContext = marker ? textContent.slice(marker.index + marker[0].length) : ''
+  const headerRefs = Array.from(attachedContext.matchAll(CONTEXT_HEADER_RE), match => match[1]!)
 
-  // The prose keeps the `@file:` token the user typed, so it already chips in
-  // place. Only hoist a ref the prose is missing — a turn persisted by an older
-  // backend that stripped the tokens. Re-listing an inline ref would chip twice.
-  const missing = refs.filter(ref => !visibleText.includes(ref))
+  // The prose keeps the `@file:` tokens the user typed, so they already chip in
+  // place. Only hoist them for a turn persisted by an older backend, which
+  // stripped them all: with one still there, a header the prose lacks is a line
+  // of the attached content. Re-listing an inline ref would chip twice.
+  const stripped = headerRefs.some(ref => visibleText.includes(ref)) ? [] : headerRefs
 
-  return [missing.join('\n'), visibleText].filter(Boolean).join('\n\n') || visibleText
+  // The gateway puts a picture's line behind the file it expanded, so it went with the block.
+  const missing = [...new Set([...stripped, ...trailingMediaRefs(textContent).filter(ref => !visibleText.includes(ref))])]
+
+  // One leading block with the refs typed there: a blank line between would leave those in the prose.
+  return [missing.join('\n'), visibleText].filter(Boolean).join(isAttachmentRef(visibleText) ? '\n' : '\n\n')
 }
 
 function transcriptContent(

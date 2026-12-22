@@ -109,8 +109,8 @@ describe('sent user image attachment alignment (HADESK-842)', () => {
 })
 
 describe('sent appshot attachments', () => {
-  const withRefs = (id: string, attachmentRefs: string[]): ThreadMessage => {
-    const base = userMessage(id, 'what is on this page?')
+  const withRefs = (id: string, attachmentRefs: string[], caption = 'what is on this page?'): ThreadMessage => {
+    const base = userMessage(id, caption)
     assert(base.role === 'user')
 
     return { ...base, metadata: { ...base.metadata, custom: { ...base.metadata.custom, attachmentRefs } } }
@@ -129,14 +129,28 @@ describe('sent appshot attachments', () => {
     expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).toBeNull()
   })
 
-  it('keeps unmatched halves as the ordinary file chip and image', async () => {
+  it('shows a text without its picture as an appshot, never a file, beside a picture that is not its own', async () => {
     const lone = '@file:attachments/appshot_helium_2026-12-22_11-12-28_ffffffff.txt'
     const { container } = render(<Harness messages={[withRefs('halves', [lone, imageRef]), assistantMessage()]} />)
 
     await waitFor(() => expect(container.querySelector('[data-slot="aui_user-message-attachments"]')).not.toBeNull())
     const attachments = container.querySelector<HTMLElement>('[data-slot="aui_user-message-attachments"]')!
-    expect(attachments.querySelector('[data-appshot-id]')).toBeNull()
-    expect(attachments.querySelector('[data-slot="aui_directive-chip"]')).not.toBeNull()
+    expect([...attachments.querySelectorAll('[data-appshot-id]')].map(node => node.getAttribute('data-appshot-id'))).toEqual([
+      'ffffffff'
+    ])
+    expect(attachments.textContent).not.toContain('.txt')
     expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).not.toBeNull()
+  })
+
+  it('keeps the appshot chip without a caption, and an ordinary file an ordinary chip', async () => {
+    const { container, unmount } = render(<Harness messages={[withRefs('text-only', [textRef], ''), assistantMessage()]} />)
+
+    await waitFor(() => expect(container.querySelector('[data-appshot-id="0a1b2c3d"]')).not.toBeNull())
+    expect(container.querySelector('[data-slot="aui_directive-chip"]')).toBeNull()
+    unmount()
+
+    const file = render(<Harness messages={[withRefs('file', ['@file:notes.txt'], ''), assistantMessage()]} />)
+    await waitFor(() => expect(file.container.querySelector('[data-slot="aui_directive-chip"]')).not.toBeNull())
+    expect(file.container.querySelector('[data-appshot-id]')).toBeNull()
   })
 })

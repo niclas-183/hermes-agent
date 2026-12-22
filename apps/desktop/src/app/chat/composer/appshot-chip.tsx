@@ -86,6 +86,8 @@ interface AppshotModel {
   thumbnail?: string
   /** The detail's picture: the full source when one is in hand. */
   image?: string
+  /** Transcript only, once its text settled: the picture sent with it is gone, unreadable or was never named by the message. */
+  pictureMissing?: boolean
   /** `image` is the screenshot at full size, so its pixel size is the screenshot's. */
   imageIsFull: boolean
   /** The worst of its attachments' upload states, shown as an image chip shows its own. */
@@ -120,6 +122,8 @@ interface AppshotChipProps {
   surface: 'composer' | 'transcript'
   lightbox: ReactNode
   onOpenImage: () => void
+  /** Transcript only: the picture in hand could not be shown. */
+  onImageError?: () => void
   /** Composer only: remove the whole appshot (both attachments, and the text's file). */
   onRemove?: () => void
   /** Composer only: remove one part of the window read. */
@@ -156,7 +160,7 @@ const listFormat = (locale: string, names: Array<string | false | undefined>) =>
  */
 function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string) {
   const { app, parts } = model
-  const gap = model.textGap && c.textIncomplete
+  const gaps = [model.textGap && c.textIncomplete, model.pictureMissing && c.pictureUnavailable]
   const names = listFormat(locale, [
     parts.text && copy.includesText,
     parts.url && copy.includesUrl,
@@ -165,10 +169,10 @@ function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, l
   ])
 
   if (names && app) {
-    return [copy.chipLabel(app, names), gap].filter(Boolean).join(' · ')
+    return [copy.chipLabel(app, names), ...gaps].filter(Boolean).join(' · ')
   }
 
-  return [appshotNames(copy, c, model).title, app ? undefined : includesTip(c, parts, locale), gap].filter(Boolean).join(' · ')
+  return [appshotNames(copy, c, model).title, app ? undefined : includesTip(c, parts, locale), ...gaps].filter(Boolean).join(' · ')
 }
 
 /** The chip's tooltip: "Includes window text, link targets and the address"; none for the picture alone. */
@@ -184,12 +188,17 @@ function includesTip(c: ChipCopy, parts: AppshotIncludedParts, locale: string): 
 }
 
 /** The wide chip's second line, most important first: "Window text" ("Text incomplete"), "12,150 characters", "3 links";
- *  "App info"; "Reading window text…" while main still reads it; or "Screenshot only" (none when that
- *  is already the chip's name). */
+ *  "App info"; "Reading window text…" while main still reads it; "Picture not available"; or "Screenshot
+ *  only" (none when that is already the chip's name). */
 function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string): string[] {
   const { parts } = model
 
   if (!carriesAppshotRead(parts)) {
+    // Sent, and no picture in hand (yet): never "Screenshot only".
+    if (model.textSent && !model.image) {
+      return model.pictureMissing ? [c.pictureUnavailable] : []
+    }
+
     return model.reading ? [c.readingText] : model.app ? [c.image] : []
   }
 
@@ -339,13 +348,30 @@ function useSwapFade<T extends Element>(signature: string) {
   return ref
 }
 
-function ChipThumb({ extras, model, variant }: { extras: boolean; model: AppshotModel; variant: ChipVariant }) {
+function ChipThumb({
+  extras,
+  model,
+  onImageError,
+  variant
+}: {
+  extras: boolean
+  model: AppshotModel
+  onImageError?: () => void
+  variant: ChipVariant
+}) {
   const extrasRef = useSwapFade<HTMLSpanElement>(String(extras))
 
   return (
     // The landing settles this slot with a slight scale-up (appshot-motion.ts).
     <span className="relative shrink-0" data-slot="appshot-thumb">
-      <PillThumb alt="" box={THUMB_BOX[variant]} icon={ImageIcon} image={model.thumbnail} uploadState={model.uploadState} />
+      <PillThumb
+        alt=""
+        box={THUMB_BOX[variant]}
+        icon={ImageIcon}
+        image={model.thumbnail}
+        onImageError={onImageError}
+        uploadState={model.uploadState}
+      />
       {/* Bottom corner: the chip's remove sits at its top end. The name and the tooltip say what it means. */}
       {extras && (
         <span
@@ -427,6 +453,7 @@ function AppshotChip({
   imageFallback,
   lightbox,
   model,
+  onImageError,
   onOpenImage,
   onRemove,
   onRemovePart,
@@ -445,7 +472,7 @@ function AppshotChip({
   const hint = useAppshotHint(model.id, surface === 'composer' && hasAppshotParts(model.parts) && visible && !held)
   const hasUploadError = model.uploadState === 'error'
   const names = appshotNames(copy, c, model)
-  const tip = includesTip(c, model.parts, locale)
+  const tip = [includesTip(c, model.parts, locale), model.pictureMissing && c.pictureUnavailable].filter(Boolean).join(' · ')
   const rootRef = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -471,7 +498,7 @@ function AppshotChip({
               disabled without a label, so the window text arriving never remounts the chip's button. */}
           <Tip
             disabled={!tip || hint}
-            label={tip ?? names.title}
+            label={tip || names.title}
             onOpenChange={setTipOpen}
             open={tipOpen}
           >
@@ -490,7 +517,12 @@ function AppshotChip({
                 ref={triggerRef}
                 type="button"
               >
-                <ChipThumb extras={carriesAppshotRead(model.parts)} model={model} variant={variant} />
+                <ChipThumb
+                  extras={carriesAppshotRead(model.parts)}
+                  model={model}
+                  onImageError={onImageError}
+                  variant={variant}
+                />
                 <ChipText model={model} variant={variant} />
               </button>
             </PopoverTrigger>
@@ -500,6 +532,7 @@ function AppshotChip({
             imageFallback={imageFallback}
             locale={locale}
             model={model}
+            onImageError={onImageError}
             onOpenImage={() => {
               setOpen(false)
               onOpenImage()
@@ -621,6 +654,7 @@ function AppshotDetail({
   imageFallback,
   locale,
   model,
+  onImageError,
   onOpenImage,
   onRemove,
   onRemovePart,
@@ -681,6 +715,7 @@ function AppshotDetail({
             alt=""
             className="max-h-40 w-full object-contain"
             draggable={false}
+            onError={onImageError}
             onLoad={event => {
               const { naturalHeight, naturalWidth } = event.currentTarget
               setSize(naturalWidth && naturalHeight ? `${naturalWidth}×${naturalHeight}` : undefined)
@@ -947,7 +982,7 @@ function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText
 }
 
 /** A sent half that is not in hand, one action away: it opens as any sent file does, on click only. */
-function OpenFileRow({ label, openLabel, path }: { label: string; openLabel: string; path: string }) {
+function OpenFileRow({ label, note, openLabel, path }: { label: string; note?: string; openLabel: string; path: string }) {
   const { t } = useI18n()
   const { open, openFailed } = useOpenMediaFile(path)
 
@@ -959,42 +994,68 @@ function OpenFileRow({ label, openLabel, path }: { label: string; openLabel: str
         </Button>
       }
       label={label}
-      value={openFailed ? t.composer.previewUnavailable : undefined}
+      value={openFailed ? t.composer.previewUnavailable : note}
     />
   )
 }
 
-/** A sent appshot (both refs of one capture), read-only. */
+/** A sent picture the chip can show, or why it has none: `missing` unless it only waits to be asked for. */
+function useSentAppshotPicture(source = '') {
+  const { deferred, failed, id: path, src, zoomSrc } = useDirectiveImageSource(source)
+  // The one that would not paint: another source gets its own chance.
+  const [broken, setBroken] = useState<string | null>(null)
+  const shown = src !== null && src !== broken
+
+  return {
+    missing: !shown && !deferred && (!source || failed || src !== null),
+    onError: () => setBroken(src),
+    // A picture whose bytes were in the message is nowhere else to be opened from.
+    openPath: !shown && (failed || src !== null) && !/^(?:blob|data):/i.test(path) ? path : undefined,
+    src: shown ? src : undefined,
+    zoomSrc: shown ? (zoomSrc ?? undefined) : undefined
+  }
+}
+
+/** A sent appshot (its text's ref, and its picture's unless that is gone), read-only. */
 export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const c = appshotCopy(locale)
   const copy = t.composer.appshot
   const textPath = useSessionFilePath(group.textPath)
   const { failed, read } = useSentAppshotRead(textPath)
-  const { failed: imageFailed, id: imagePath, src, zoomSrc } = useDirectiveImageSource(group.imageSource)
+  const picture = useSentAppshotPicture(group.imageSource)
   const [lightboxOpen, setLightboxOpen] = useState(false)
-  const { download, saving } = useImageDownload(zoomSrc ?? undefined)
+  const { download, saving } = useImageDownload(picture.zoomSrc)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const parts = read ? appshotIncludedParts(read) : NO_PARTS
+  const pictureMissing = picture.missing && !group.pictureUnidentified
 
   const model: AppshotModel = {
     id: group.id,
     app: read?.context.app ?? appshotAppFromSlug(group.slug ?? ''),
     parts,
     textSent: true,
-    thumbnail: src ?? undefined,
-    image: zoomSrc ?? src ?? undefined,
-    imageIsFull: Boolean(zoomSrc),
+    thumbnail: picture.src,
+    image: picture.zoomSrc ?? picture.src,
+    imageIsFull: Boolean(picture.zoomSrc),
+    pictureMissing: pictureMissing && (failed || Boolean(read)),
     redactions: read ? appshotRedactions(read) : 0,
     textGap: read && textGapOf(read, parts)
   }
 
+  const missingNote = pictureMissing ? c.pictureUnavailable : undefined
+
   return (
     <AppshotChip
       imageFallback={
-        imageFailed ? <OpenFileRow label={copy.screenshot} openLabel={copy.openScreenshot} path={imagePath} /> : undefined
+        picture.openPath ? (
+          <OpenFileRow label={copy.screenshot} note={missingNote} openLabel={copy.openScreenshot} path={picture.openPath} />
+        ) : missingNote ? (
+          <PartRow label={copy.screenshot} value={missingNote} />
+        ) : undefined
       }
       lightbox={
-        zoomSrc ? (
+        picture.zoomSrc ? (
           <ImageLightbox
             alt={model.app || copy.screenshot}
             copy={t.desktop}
@@ -1003,11 +1064,12 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
             open={lightboxOpen}
             returnFocus={() => triggerRef.current}
             saving={saving}
-            src={zoomSrc}
+            src={picture.zoomSrc}
           />
         ) : null
       }
       model={model}
+      onImageError={picture.onError}
       onOpenImage={() => setLightboxOpen(true)}
       surface="transcript"
       textFallback={

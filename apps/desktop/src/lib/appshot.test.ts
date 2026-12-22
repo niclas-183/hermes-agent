@@ -399,18 +399,48 @@ describe('groupAppshotRefs', () => {
       'appshot_0a1b2c3d_efc5fc.png'
     ]) {
       const refs = [`@image:${GATEWAY_IMAGE_DIR}/${name}`, read]
-      expect(groupAppshotRefs(refs), name).toEqual({ appshots: [], rest: refs })
+      const { appshots, rest } = groupAppshotRefs(refs)
+      expect(rest, name).toEqual([refs[0]])
+      expect(appshots, name).toEqual([{ id: '0a1b2c3d', slug: 'helium', textPath: read.slice('@file:'.length), textRef: read }])
     }
   })
 
-  it('leaves every ref as it was when its other half is missing, renamed or another appshot', () => {
-    const refs = [
-      imageRef,
-      '@file:attachments/appshot_helium_2026-12-22_11-12-28_ffffffff.txt',
-      '@image:/tmp/upload_1_shot.png',
-      '@file:upload_2_helium-window-text.txt'
-    ]
+  it('leaves a lone screenshot and renamed files as they were', () => {
+    const refs = [imageRef, '@image:/tmp/upload_1_shot.png', '@file:upload_2_helium-window-text.txt', '@file:notes.txt']
 
     expect(groupAppshotRefs(refs)).toEqual({ appshots: [], rest: refs })
+  })
+
+  it('keeps an appshot whose picture is gone, without one, beside another appshot’s lone picture', () => {
+    const lone = '@file:attachments/appshot_helium_2026-12-22_11-12-28_ffffffff.txt'
+    const { appshots, rest } = groupAppshotRefs([imageRef, lone])
+
+    expect(rest).toEqual([imageRef])
+    expect(appshots).toEqual([{ id: 'ffffffff', slug: 'helium', textPath: lone.slice('@file:'.length), textRef: lone }])
+  })
+
+  it('takes the picture a legacy upload renamed only when no other could be meant', () => {
+    const upload = '@image:/home/me/.hermes/images/upload_k3x_9a0b.png'
+    const other = '@image:/home/me/.hermes/images/upload_zzzz9a0b.png'
+    const second = '@file:attachments/appshot_code_2026-12-22_11-12-28_9e8d7c6b.txt'
+
+    expect(groupAppshotRefs([upload, textRef])).toMatchObject({ appshots: [{ id: '0a1b2c3d', imageRef: upload }], rest: [] })
+
+    // A pasted picture too, or two appshots: any pairing would be a guess, and none is called missing.
+    for (const [refs, count] of [
+      [[upload, other, textRef], 1],
+      [[upload, other, textRef, second], 2],
+      [[upload, textRef, second], 2]
+    ] as const) {
+      const { appshots, rest } = groupAppshotRefs(refs)
+      expect(rest).toEqual(refs.filter(ref => ref.startsWith('@image:')))
+      expect(appshots).toHaveLength(count)
+      expect(appshots.every(group => group.pictureUnidentified && !group.imageSource)).toBe(true)
+    }
+
+    // The appshot already has its own.
+    expect(groupAppshotRefs([imageRef, upload, textRef])).toMatchObject({ appshots: [{ imageRef }], rest: [upload] })
+    // No appshot text: an ordinary picture and file.
+    expect(groupAppshotRefs([upload, '@file:notes.txt'])).toEqual({ appshots: [], rest: [upload, '@file:notes.txt'] })
   })
 })

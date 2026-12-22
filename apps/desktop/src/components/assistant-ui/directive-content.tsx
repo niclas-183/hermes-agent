@@ -167,8 +167,14 @@ export const DirectiveText: TextMessagePartComponent = ({ text }: TextMessagePar
  *  `zoomSrc`, the full resolution the lightbox and download use. Keeping inline
  *  bounded is what lets the in-flight bubble render an `@image:<path>` ref without
  *  the multi-image paint freeze the 512px cap exists to prevent (#93204). `failed`
- *  when the file is unreadable (moved, pruned, out of reach). */
-export function useDirectiveImageSource(refId: string): { failed: boolean; id: string; src: string | null; zoomSrc: string | null } {
+ *  when the file is unreadable (moved, pruned, out of reach) or, `deferred`, not read unasked. */
+export function useDirectiveImageSource(refId: string): {
+  deferred: boolean
+  failed: boolean
+  id: string
+  src: string | null
+  zoomSrc: string | null
+} {
   const id = useSessionFilePath(refId)
   const deferRead = !isRemoteGateway() && deferNetworkPreview(id)
   // `blob:` joins the direct-URL set: the object URL is already renderer-local
@@ -177,7 +183,8 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
   const isUrl = /^(?:https?|data|blob):/i.test(id)
   const [src, setSrc] = useState<string | null>(isUrl ? id : null)
   const [zoomSrc, setZoomSrc] = useState<string | null>(isUrl ? id : null)
-  const [failed, setFailed] = useState(false)
+  // Which id failed: the ref of a message just sent is replaced by the gateway's own path for it.
+  const [failedId, setFailedId] = useState<string | null>(null)
 
   useEffect(() => {
     if (isUrl || !id || deferRead) {
@@ -202,7 +209,7 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
         // An unreadable file falls back to the chip rather than leaving the
         // placeholder pulsing forever.
         if (isReadFileErrorResult(url) || !url) {
-          setFailed(true)
+          setFailedId(id)
 
           return
         }
@@ -219,14 +226,14 @@ export function useDirectiveImageSource(refId: string): { failed: boolean; id: s
 
         setSrc(thumbnail && thumbnail !== FALLBACK_PLACEHOLDER ? thumbnail : url)
       })
-      .catch(() => alive && setFailed(true))
+      .catch(() => alive && setFailedId(id))
 
     return () => {
       alive = false
     }
   }, [deferRead, id, isUrl])
 
-  return { failed: failed || deferRead, id, src, zoomSrc }
+  return { deferred: deferRead, failed: failedId === id || deferRead, id, src, zoomSrc }
 }
 
 /** Image refs render as a thumbnail rather than a chip — matches how persisted
