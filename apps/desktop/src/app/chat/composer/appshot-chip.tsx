@@ -28,9 +28,10 @@ import {
   hasAppshotParts
 } from '@/lib/appshot'
 import { type AppshotText, parseAppshotText } from '@/lib/appshot-context'
-import { isReadFileErrorResult, readDesktopFileText } from '@/lib/desktop-fs'
+import { isDesktopFsRemoteMode, isReadFileErrorResult, readDesktopFileText } from '@/lib/desktop-fs'
 import { ExternalLink, iconSize, ImageIcon, Plus, X } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
+import { deferNetworkPreview } from '@/lib/media'
 import { cn } from '@/lib/utils'
 import type { ComposerAttachment } from '@/store/composer'
 import { notifyError } from '@/store/notifications'
@@ -857,8 +858,11 @@ export function ComposerAppshotChip({
 // A sent appshot's text file, parsed; null when it is not an appshot read. Re-readable, so a cache.
 const sentReads = new LruCache<string, AppshotText | null>(64)
 
-/** A sent appshot's window read, read off disk once the chip mounts; never blocks the chip. */
+/** A sent appshot's window read, read off disk once the chip mounts; never blocks the chip. A network
+ *  share is not read unasked (silent SMB auth): its text waits behind the detail's open button. */
 function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText } {
+  const deferRead = !isDesktopFsRemoteMode() && deferNetworkPreview(path)
+
   const [state, setState] = useState<{ failed: boolean; path: string; read?: AppshotText }>(() => {
     const cached = sentReads.get(path)
 
@@ -866,13 +870,13 @@ function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText
   })
 
   useEffect(() => {
-    if (sentReads.has(path)) {
+    if (deferRead || sentReads.has(path)) {
       return
     }
 
     let alive = true
 
-    void readDesktopFileText(path)
+    void readDesktopFileText(path, undefined, { automatic: true })
       .then(result => (isReadFileErrorResult(result) ? null : parseAppshotText(result.text)))
       .catch(() => null)
       .then(read => {
@@ -886,7 +890,11 @@ function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText
     return () => {
       alive = false
     }
-  }, [path])
+  }, [deferRead, path])
+
+  if (deferRead) {
+    return { failed: true }
+  }
 
   return state.path === path ? state : { failed: false }
 }

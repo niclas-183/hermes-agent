@@ -586,7 +586,7 @@ describe('sent appshot chip', () => {
     })
 
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium')
-    expect(readFileText).toHaveBeenCalledWith(OLD_PATH)
+    expect(readFileText).toHaveBeenCalledWith(OLD_PATH, { automatic: true })
 
     const { formatAppshotText } = await import('@/lib/appshot-context')
     await act(async () => answer({ path: OLD_PATH, text: formatAppshotText(read) }))
@@ -668,6 +668,21 @@ describe('sent appshot chip', () => {
     fireEvent.click(within(detail).getByRole('button', { name: 'Open screenshot' }))
     expect(await screen.findByRole('img', { name: 'Screenshot' })).toBeDefined()
     expect(screen.queryByText('Screenshot only')).toBeNull()
+  })
+
+  it('never reads a network share on render: its text and picture stay one action away', async () => {
+    const share = String.raw`\\files.example\share\appshot_helium_${STAMP}_${ID}`
+    const readFileText = vi.fn(async () => ({ path: '', text: '' }))
+    const readFileDataUrl = vi.fn(async () => THUMB)
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { readFileDataUrl, readFileText } })
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={{ ...group, imageSource: `${share}.png`, textPath: `${share}.txt` }} />))
+    })
+
+    expect(within(await openDetail()).getByRole('button', { name: 'Open window text' })).toBeDefined()
+    expect(readFileText).not.toHaveBeenCalled()
+    expect(readFileDataUrl).not.toHaveBeenCalled()
   })
 
   it('reads the redaction count back from the sent file', async () => {
