@@ -131,7 +131,7 @@ describe('parseWindowTextResult', () => {
       by: 'process'
     })
 
-    for (const reason of ['no-window', 'elevated', 'frame-host']) {
+    for (const reason of ['no-window', 'elevated', 'frame-host', 'protected']) {
       expect(parseWindowTextResult(line({ status: 'unavailable', reason }))).toEqual({ status: 'unavailable', reason })
     }
 
@@ -466,6 +466,7 @@ describe('readSiteUrl', () => {
     ['an empty address', line({ status: 'site', url: '' })],
     ['a denied window', line({ status: 'denied', by: 'name', process: 'chrome.exe', app: 'Google Chrome' })],
     ['an unavailable window', line({ status: 'unavailable', reason: 'elevated' })],
+    ['a window whose app blocks screenshots', line({ status: 'unavailable', reason: 'protected' })],
     ['a text read instead', line(ok)],
     ['a typed search', line({ status: 'site', url: 'what is web.whatsapp.com' })],
     ['malformed output', '{"status":"site","url":'],
@@ -533,7 +534,7 @@ describe('renderer result and log', () => {
       app: 'KeePassXC'
     })
 
-    for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'helper-error'] as const) {
+    for (const reason of ['timeout', 'elevated', 'frame-host', 'no-window', 'protected', 'helper-error'] as const) {
       expect(toScreenshotTextResult({ status: 'unavailable', reason })).toEqual({ ok: false, reason: 'unavailable' })
     }
   })

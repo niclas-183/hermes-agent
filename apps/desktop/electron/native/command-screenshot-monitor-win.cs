@@ -2,7 +2,8 @@
 // raw-input-win.cs (the passive Raw Input plumbing), window-identity-win.cs,
 // denied-names-win.cs, address-bar-win.cs and command-screenshot-gesture.cs. It
 // reports which window is in front when the chord fires, and whether it is a password
-// manager or a Windows sign-in or security window (WindowGuard). When main's policy
+// manager or a Windows sign-in or security window (WindowGuard), or one whose app blocks
+// screenshots of it (WindowIdentity.Protected), which is never grabbed. When main's policy
 // says the window needs no consent (GrabGate), it grabs that one window at once into
 // main's private grab directory (WindowGrabber); everything else is left to main, which
 // asks first and captures with Electron's desktopCapturer. While main shows the sensitive-app
@@ -357,11 +358,13 @@ internal sealed class WindowGuard
 // or site is ever taken before it is known not to be one.
 // "skip": a chord that is not the one the person set, or Hermes's own window. Main ignores it as
 // it always has: no read, no grab, no request, no prompt.
+// "protected": the window's app blocks screenshots of it, which PrintWindow may not honour. No read and
+// no grab; main's own path refuses it by name, before any prompt.
 // The input thread keeps the current policy and answers Prefilter (no waiting); a chord's worker
 // answers Decide on the snapshot it was handed.
 internal sealed class GrabGate
 {
-    internal const string Allowed = "allowed", Consent = "consent", Skip = "skip";
+    internal const string Allowed = "allowed", Consent = "consent", Protected = "protected", Skip = "skip";
     // How long a chord's worker waits for a browser's address bar.
     internal const int ReadMs = 150;
     private GrabPolicy policy;
@@ -385,15 +388,17 @@ internal sealed class GrabGate
         policy = null;
     }
 
-    // What can be told without reading anything: Skip, Consent, or null when a worker must decide.
+    // What can be told without reading anything: Skip, Protected, Consent, or null when a worker must decide.
     // process: the owner's lower-case exe as the capture line reports it, null when unidentified;
     // pid and ownerPid: the window's and its resolved owner's (0 when unidentified);
-    // guard: the window's WindowGuard class, null for an ordinary window.
+    // guard: the window's WindowGuard class, null for an ordinary window;
+    // isProtected: whether its app blocks screenshots of it (WindowIdentity.Protected).
     internal static string Prefilter(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
-        string guard)
+        string guard, bool isProtected)
     {
         if (policy == null) return Consent;
         if (chord != policy.Chord || pid == policy.HermesPid || ownerPid == policy.HermesPid) return Skip;
+        if (isProtected) return Protected;
         if (guard != null || process == null || process == WindowIdentity.FrameHostProcess || policy.Asks(process))
             return Consent;
         return null;
@@ -405,9 +410,9 @@ internal sealed class GrabGate
     // (WindowGuard.Vault). While no site is pending, nothing is read, so there is no such check before
     // the picture.
     internal static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
-        string guard, Func<string> readUrl, Func<string, bool> vault)
+        string guard, bool isProtected, Func<string> readUrl, Func<string, bool> vault)
     {
-        string known = Prefilter(policy, chord, pid, ownerPid, process, guard);
+        string known = Prefilter(policy, chord, pid, ownerPid, process, guard, isProtected);
         if (known != null) return known;
         if (policy.Browser(process) && policy.Sites.Count > 0 && !OffSite(readUrl, policy.Sites, vault))
             return Consent;
@@ -451,12 +456,13 @@ internal sealed class WorkerSlot
 internal sealed class ChordTarget
 {
     internal readonly string Chord, Process, Guard, IdentityLine;
+    internal readonly bool Protected;
     internal readonly IntPtr Window;
     internal readonly uint Pid, OwnerPid;
     internal readonly long Seq, InputNs;
 
     internal ChordTarget(string chord, IntPtr window, uint pid, uint ownerPid, string process, string guard,
-        string identityLine, long seq, long inputNs)
+        bool isProtected, string identityLine, long seq, long inputNs)
     {
         Chord = chord;
         Window = window;
@@ -464,6 +470,7 @@ internal sealed class ChordTarget
         OwnerPid = ownerPid;
         Process = process;
         Guard = guard;
+        Protected = isProtected;
         IdentityLine = identityLine;
         Seq = seq;
         InputNs = inputNs;
@@ -642,8 +649,8 @@ internal static class ChordClock
 // failure from a fixed set. Never a title, a path or text.
 internal static class GrabLine
 {
-    internal const string Moved = "moved", PrintFailed = "printwindow", Blank = "blank", EncodeFailed = "encode",
-        WriteFailed = "write";
+    internal const string Moved = "moved", Protected = "protected", PrintFailed = "printwindow", Blank = "blank",
+        EncodeFailed = "encode", WriteFailed = "write";
 
     internal static string Saved(long seq, string name, long grabNs)
     {
@@ -710,7 +717,8 @@ internal sealed class AddressBarReader
 // grab directory under a random name: exactly one grab line. It first checks that the exact
 // window is still the one in front, as --verify does, and never captures another. The window's class
 // is judged again just before and just after its pixels: since the chord, the address bar's read alone
-// can take ReadMs, long enough for the person to switch to a vault's tab.
+// can take ReadMs, long enough for the person to switch to a vault's tab. So is whether its app blocks
+// screenshots, which it can turn on at any time.
 internal sealed class WindowGrabber
 {
     // The longer edge, as Electron's capture path bounds it (quick-entry-capture-win32.ts).
@@ -821,9 +829,11 @@ internal sealed class WindowGrabber
             dib = CreateDIBSection(dc, ref header, RgbColors, out bits, IntPtr.Zero, 0);
             if (dib == IntPtr.Zero) return GrabLine.PrintFailed;
             previous = SelectObject(dc, dib);
+            if (WindowIdentity.Protected(window)) return GrabLine.Protected;
             if (!PrintWindow(window, dc, RenderFullContent)) return GrabLine.PrintFailed;
             // Never encoded or written; the bitmap goes in finally.
             if (guard.Of(window) != null) return GrabLine.Moved;
+            if (WindowIdentity.Protected(window)) return GrabLine.Protected;
             if (BlankCheck.Blank(crop.Width, crop.Height, delegate(int x, int y)
                 {
                     return Marshal.ReadInt32(bits, ((crop.Top + y) * width + crop.Left + x) * 4);
@@ -947,6 +957,27 @@ internal static class ForegroundWait
     }
 }
 
+// --verify's answer, as its exit code: verifyForeground (appshot-policy.ts) reads it. 2 is the usage error's.
+internal static class TargetCheck
+{
+    internal const int Ok = 0, NotInFront = 1, Protected = 3;
+
+    // inFront: the exact target, as it was judged, is in front. isProtected: its app blocks screenshots of
+    // it, which counts wherever it is by now and ends the wait. Read last in each poll, so an Ok is about
+    // the window as it is now.
+    internal static int Run(Func<bool> inFront, Func<bool> isProtected, Func<long> elapsedMs, Action<int> sleep)
+    {
+        bool blocked = false;
+        bool found = ForegroundWait.Until(delegate()
+            {
+                bool front = inFront();
+                blocked = isProtected();
+                return front || blocked;
+            }, elapsedMs, sleep);
+        return blocked ? Protected : found ? Ok : NotInFront;
+    }
+}
+
 // One background thread per chord the input thread cannot answer at once: the gate (with its
 // bounded address-bar read), then the capture line, then, when allowed, the grab and its line.
 // Both lines come from this one thread, so a chord's capture line always comes before its grab
@@ -990,7 +1021,8 @@ internal sealed class ChordWorker
     private void Run(GrabPolicy policy, ChordTarget target)
     {
         string decision = GrabGate.Decide(policy, target.Chord, target.Pid, target.OwnerPid, target.Process,
-            target.Guard, delegate() { return addressBar.Read(target.Window, GrabGate.ReadMs); }, guard.Vault);
+            target.Guard, target.Protected, delegate() { return addressBar.Read(target.Window, GrabGate.ReadMs); },
+            guard.Vault);
         RawInputMonitor.Emit(CommandScreenshotInput.GatedLine(target.IdentityLine, decision, policy.Generation, target.Seq,
             target.InputNs, ChordClock.Now()));
         if (decision == GrabGate.Allowed)
@@ -1315,18 +1347,19 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // GetWindowText never sends a message to another process's window, so a hung app cannot hang
         // this thread. The title serves only this check: the line carries the class, never the title.
         string guarded = guard.Class(owner, WindowDenial.Title(window), WindowIdentity.ClassName(window));
+        bool isProtected = WindowIdentity.Protected(window);
         string line = CaptureLine(chord, id, bounds.Left, bounds.Top, width, height, pid, process, ownerPid,
-            found ? owner.App : null, guarded);
+            found ? owner.App : null, guarded, isProtected);
         long chordSeq = ++seq;
         long inputNs = ChordClock.InputNs(detected, unchecked(Environment.TickCount - inputTick));
         // The worker decides on this snapshot, whatever policy line arrives meanwhile.
         GrabPolicy policy = gate.Policy;
-        string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process, guarded);
+        string known = GrabGate.Prefilter(policy, chord, pid, ownerPid, process, guarded, isProtected);
         raise.Chord(known, now);
         if (known == null && !grabber.Enabled) known = GrabGate.Consent;
         // Only a chord its policy may allow goes to a worker; while one still runs, main's own path decides.
         if (known != null || !chords.TryStart(policy, new ChordTarget(chord, window, pid, ownerPid, process, guarded,
-                line, chordSeq, inputNs)))
+                isProtected, line, chordSeq, inputNs)))
             RawInputMonitor.Emit(GatedLine(line, known ?? GrabGate.Consent, policy == null ? 0 : policy.Generation,
                 chordSeq, inputNs, ChordClock.Now()));
     }
@@ -1347,9 +1380,10 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     // unidentified or not a plain name. app, the owner's display name (the chip's
     // label in Hermes, never sent to a model), is left out when unidentified or empty.
     // guard, the window's WindowGuard class, is left out for an ordinary window: what
-    // matched, a title above all, is never said.
+    // matched, a title above all, is never said. protected is there only when the window's app blocks
+    // screenshots of it.
     internal static string CaptureLine(string chord, long windowId, int x, int y, int width, int height, uint pid,
-        string process, uint ownerPid, string app, string guard)
+        string process, uint ownerPid, string app, string guard, bool isProtected)
     {
         string line = string.Format(CultureInfo.InvariantCulture,
             "{{\"type\":\"capture\",\"chord\":\"{0}\",\"windowId\":{1},\"x\":{2},\"y\":{3},\"width\":{4},\"height\":{5},\"pid\":{6}",
@@ -1358,7 +1392,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (PlainProcessName(process)) line += ",\"process\":\"" + process + "\"";
         string name = AppJson(app);
         if (name != null) line += ",\"app\":" + name;
-        return line + (guard == null ? "}" : ",\"guard\":\"" + guard + "\"}");
+        if (guard != null) line += ",\"guard\":\"" + guard + "\"";
+        return line + (isProtected ? ",\"protected\":true}" : "}");
     }
 
     // An app name as a JSON string, or null when nothing is left of it. Control chars are
@@ -1451,18 +1486,25 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         // A separate, short-lived, content-free check. Never look for another
         // window of the same app, even if the original HWND has disappeared.
         // Every poll repeats every identity check (ForegroundWait) and judges the
-        // window's class again (WindowGuard.Covers).
+        // window's class again (WindowGuard.Covers), and whether its app blocks screenshots.
         if (args[0] == "--verify")
         {
             // The window as the chord saw it, its class then, and the four lists with their flags.
-            if (args.Length != 14) return 1;
+            long id;
+            if (args.Length != 14 || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out id))
+                return TargetCheck.NotInFront;
+            IntPtr window = new IntPtr(id);
             Stopwatch elapsed = Stopwatch.StartNew();
-            return ForegroundWait.Until(delegate()
+            return TargetCheck.Run(delegate()
                 {
                     return InFront(args[1], args[2], args[3], args[4]) &&
-                        WindowGuard.Covers(args[5],
-                            guard.Of(new IntPtr(long.Parse(args[1], CultureInfo.InvariantCulture))));
-                }, delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep) ? 0 : 1;
+                        WindowGuard.Covers(args[5], guard.Of(window));
+                }, delegate()
+                {
+                    // The handle may have gone to another app's window by now.
+                    return WindowIdentity.Protected(window) &&
+                        WindowIdentity.Matches(window, args[2], args[3], args[4]);
+                }, delegate() { return elapsed.ElapsedMilliseconds; }, Thread.Sleep);
         }
         return RawInputMonitor.Run(args, "Hermes screenshot chord input", delegate()
         {

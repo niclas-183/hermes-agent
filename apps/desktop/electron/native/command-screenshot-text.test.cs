@@ -1,5 +1,5 @@
 // Checks command-screenshot-text-win.cs's JSON escaper, window-handle parser,
-// address-bar URL check, result line and deny checks. Built with /main:CommandScreenshotTextTest and run on
+// address-bar URL check, result line, deny checks and its refusal of a window that blocks screenshots. Built with /main:CommandScreenshotTextTest and run on
 // Windows by command-screenshot-text-native.test.ts with the in-box csc, which passes the shared
 // denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAME_RULES as its two arguments.
 using System;
@@ -84,6 +84,24 @@ internal static class CommandScreenshotTextTest
         Expect("no names given", Verdict(named, "Main", NoProcesses, DeniedNames.Keys("")), "allowed");
     }
 
+    // What leaves the helper, and how often it read, for a window protected before the read, after it or never.
+    private static string Guarded(bool before, bool after)
+    {
+        int reads = 0;
+        string line = CommandScreenshotText.Unprotected(delegate() { return reads == 0 ? before : after; },
+            delegate() { reads++; return "line"; });
+        return line + " read " + reads;
+    }
+
+    private static void ExpectProtectedChecks()
+    {
+        string refused = "{\"status\":\"unavailable\",\"reason\":\"protected\"}";
+        Expect("a window that allows screenshots", Guarded(false, false), "line read 1");
+        Expect("a window that blocks screenshots is never read", Guarded(true, true), refused + " read 0");
+        Expect("one that stops blocking them is not read after all", Guarded(true, false), refused + " read 0");
+        Expect("one that started to while it was read gives nothing", Guarded(false, true), refused + " read 1");
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length != 2)
@@ -94,6 +112,7 @@ internal static class CommandScreenshotTextTest
         HashSet<string> names = DeniedNames.Keys(args[1]);
         ExpectSharedSamples(args[0], names);
         ExpectDenyChecks(names);
+        ExpectProtectedChecks();
 
         Expect("plain", CommandScreenshotText.Quote("Notepad"), "\"Notepad\"");
         Expect("quote and backslash", CommandScreenshotText.Quote("a\"b\\c"), "\"a\\\"b\\\\c\"");

@@ -221,7 +221,8 @@ export function windowContextDenial(context: ScreenshotWindowContext): WindowDen
   return [context.title, context.app, context.url ? urlHost(context.url) : ''].some(isWindowNameDenied) ? 'name' : null
 }
 
-export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'timeout' | 'helper-error'
+/** `protected`: the app blocks screenshots of the window, so its text is not read either; it comes with no context. */
+export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'protected' | 'timeout' | 'helper-error'
 
 /**
  * `ok` once the helper identified the window, even with no text (a slow,
@@ -243,7 +244,7 @@ export type WindowTextResult =
   | { status: 'denied'; by: WindowDenial; process: string; app: string }
   | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext }
 
-const HELPER_REASONS: readonly WindowTextUnavailableReason[] = ['no-window', 'elevated', 'frame-host']
+const HELPER_REASONS: readonly WindowTextUnavailableReason[] = ['no-window', 'elevated', 'frame-host', 'protected']
 const SOURCES = ['text-pattern', 'tree', 'mixed', 'none'] as const
 const NAME_MAX = 260
 const TITLE_MAX = 512

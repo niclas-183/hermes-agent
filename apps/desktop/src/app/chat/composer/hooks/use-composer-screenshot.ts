@@ -10,6 +10,7 @@ import { $activeGatewayRoute } from '@/store/gateway'
 import { notify } from '@/store/notifications'
 
 import type {
+  ProtectionHint,
   ScreenshotApi,
   ScreenshotFailure,
   ScreenshotResult,
@@ -96,7 +97,7 @@ const TEXT_NOTICES: Partial<
 // Why nothing was attached. A Cancel in the sensitive-app prompt is the person's own answer: silent.
 const CAPTURE_NOTICES: Record<
   ScreenshotFailure['reason'],
-  ((copy: ScreenshotCopy, locale: string, app: string) => string) | null
+  ((copy: ScreenshotCopy, locale: string, app: string, hint?: ProtectionHint) => string) | null
 > = {
   cancelled: null,
   // Main could not identify the window, or it was no longer the one the gesture named.
@@ -105,6 +106,13 @@ const CAPTURE_NOTICES: Record<
   'not-in-front': (_copy, locale, app) => appshotCopy(locale).notInFront(appshotAppName(app)),
   // A Windows sign-in, UAC or security prompt: nobody can allow it.
   blocked: (_copy, locale) => appshotCopy(locale).blockedWindow,
+  // The app keeps its window out of screenshots: only its own setting can allow it, which Hermes may know.
+  protected: (_copy, locale, app, hint) => {
+    const { protectedWindow, protectedHints } = appshotCopy(locale)
+    const notice = protectedWindow(appshotAppName(app))
+
+    return hint ? protectedHints[hint](notice) : notice
+  },
   expired: copy => copy.captureFailed,
   'screen-permission': copy => copy.captureFailed
 }
@@ -358,8 +366,9 @@ export function useComposerScreenshot({
           if (!isCurrent()) {
             report(latest.current.copy.contextChanged)
           } else if (!result.ok) {
-            const app = result.reason === 'not-in-front' ? result.app : ''
-            const notice = CAPTURE_NOTICES[result.reason]?.(latest.current.copy, locale, app)
+            const app = 'app' in result ? result.app : ''
+            const hint = result.reason === 'protected' ? result.hint : undefined
+            const notice = CAPTURE_NOTICES[result.reason]?.(latest.current.copy, locale, app, hint)
 
             if (notice) {
               report(notice)

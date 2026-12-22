@@ -1,5 +1,7 @@
 import { desktopCapturer, WebContentsView } from 'electron'
 
+import type { CaptureFailure, VerifyResult } from './command-screenshot-types'
+
 // Runs in a detached sandbox. Keep this function self-contained: no strings
 // from the window list or the Quick Entry renderer enter the script.
 async function readFrame() {
@@ -33,12 +35,20 @@ async function readFrame() {
 
 // The picker serializes captures. Only this disposable view uses this
 // in-memory partition, so the app's renderers never gain display access.
-export async function captureSelectedWindow(id: number, owner?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null> {
+// The PNG, or why there is none; it never rejects.
+export async function captureSelectedWindow(
+  id: number,
+  owner?: AbortSignal,
+  verify?: () => Promise<VerifyResult>
+): Promise<Uint8Array | CaptureFailure> {
   const timeout = AbortSignal.timeout(5000)
   const signal = owner ? AbortSignal.any([owner, timeout]) : timeout
   const cancelled = Promise.withResolvers<null>()
   const cancel = () => cancelled.resolve(null)
-  signal.throwIfAborted()
+  const aborted = () => (owner?.aborted ? 'cancelled' : 'timeout')
+  if (signal.aborted) {
+    return aborted()
+  }
   signal.addEventListener('abort', cancel, { once: true })
 
   try {
@@ -50,8 +60,11 @@ export async function captureSelectedWindow(id: number, owner?: AbortSignal, ver
     })
     const sources = await Promise.race([cancelled.promise, lookup])
     const source = sources?.find(item => item.id.startsWith(`window:${id}:`))
-    if (!source || signal.aborted) {
-      return null
+    if (signal.aborted) {
+      return aborted()
+    }
+    if (!source) {
+      return 'no-source'
     }
 
     const view = new WebContentsView({
@@ -73,11 +86,13 @@ export async function captureSelectedWindow(id: number, owner?: AbortSignal, ver
       const page = 'data:text/html,<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
       const loading = contents.loadURL(page, { baseURLForDataURL: 'https://quick-entry.invalid/' })
       await Promise.race([cancelled.promise, loading])
-      if (signal.aborted) {
-        return null
+      const checked = verify && !signal.aborted ? await verify() : 'ok'
+      if (checked !== 'ok') {
+        return checked
       }
-
-      if (verify && (!(await verify()) || signal.aborted)) {return null}
+      if (signal.aborted) {
+        return aborted()
+      }
       session.setDisplayMediaRequestHandler((request, respond) => {
         const videoOnly = request.videoRequested && !request.audioRequested
         if (granted || signal.aborted || request.frame !== contents.mainFrame || !request.userGesture || !videoOnly) {
@@ -88,10 +103,13 @@ export async function captureSelectedWindow(id: number, owner?: AbortSignal, ver
         respond({ video: source })
       })
 
-      const frame = contents.executeJavaScript(`(${readFrame.toString()})()`, true)
-      const png = await Promise.race([cancelled.promise, frame])
+      const frame: Promise<Uint8Array> = contents.executeJavaScript(`(${readFrame.toString()})()`, true)
+      const png = await Promise.race([cancelled.promise, frame.catch(() => null)])
+      if (signal.aborted) {
+        return aborted()
+      }
 
-      return granted && !signal.aborted ? png : null
+      return granted && png?.length ? png : 'no-frame'
     } finally {
       session.setDisplayMediaRequestHandler(null)
       // Keep the unattached view itself alive until the frame has been read.
@@ -99,6 +117,8 @@ export async function captureSelectedWindow(id: number, owner?: AbortSignal, ver
         view.webContents.close()
       }
     }
+  } catch {
+    return signal.aborted ? aborted() : 'error'
   } finally {
     signal.removeEventListener('abort', cancel)
   }

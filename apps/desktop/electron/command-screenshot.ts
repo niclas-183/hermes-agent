@@ -12,6 +12,7 @@ import {
   approveAppshot,
   changeOptions,
   grabPolicy,
+  protectedFailure,
   readOptions,
   savedOptions,
   targetName,
@@ -41,8 +42,10 @@ import {
   type AppshotOptions,
   type AppshotPresentation,
   type AppshotScope,
+  type CaptureFailure,
   entryScope,
   type ScreenshotChord,
+  type ScreenshotFailure,
   type ScreenshotStatus,
   type ScreenshotTextResult,
   type ScreenshotWindow
@@ -61,6 +64,9 @@ const TEXT_JOBS_MAX = 4
  * the raise three frames at 60 Hz, never more.
  */
 const RAISE_AFTER_FLASH_MAX_MS = 50
+
+/** Failures of the frame itself, after its target passed the last check: that it is behind another window by now did not cause them. */
+const FRAME_FAILURES: ReadonlySet<CaptureFailure> = new Set(['no-frame', 'timeout', 'error'])
 
 const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'] as const
 
@@ -121,6 +127,8 @@ interface ChordSeen {
   app?: string
   /** The app's name, once its capture was approved for the picture and that name alone. */
   minimalApp?: string
+  /** What the answered consent question was about: the list entry, else the app's name. Absent when nothing was asked. */
+  asked?: string
   /** The overlay is already pre-warmed for it: at the chord (the early grab's path) or before the grab. */
   warm?: boolean
 }
@@ -196,13 +204,16 @@ export function installCommandScreenshot({
   const capture = createScreenshotCapture(
     windows
       ? {
-          captureWindow: (...args: Parameters<typeof captureSelectedWindow>) => {
+          captureWindow: async (...args: Parameters<typeof captureSelectedWindow>) => {
             const grab = captureSelectedWindow(...args)
             // Consent and every check are through, and the grab is asked for first: it takes long enough
             // for the page to load and for the helper's `still` answer.
             if (chordSeen && !chordSeen.warm) {prewarmOverlay(chordSeen)}
-            return grab
+            const shot = await grab
+            if (typeof shot === 'string') {logFailure(shot)}
+            return shot
           },
+          explain: explainFailure,
           hasScreenPermission,
           prepare,
           verify: checkTarget
@@ -290,6 +301,23 @@ export function installCommandScreenshot({
     return verify(resolveCommandScreenshotMonitorPath(app.getAppPath(), 'win32'), target)
   }
 
+  // One line per failed capture: a fixed code, never the app, title or address.
+  function logFailure(code: CaptureFailure) {
+    log(`[screenshot] appshot capture failed: ${code}`)
+  }
+
+  /**
+   * What to tell the person about a failed capture. A code that says nothing about the window is checked against
+   * it once; the capture itself is not tried again, nor any other way in. `not-in-front` says "after you allowed
+   * it", so only an answered question gets it, and never a frame that failed later.
+   */
+  async function explainFailure(target: ScreenshotWindow, code: CaptureFailure): Promise<ScreenshotFailure> {
+    const asked = chordSeen?.asked
+    const found = code === 'protected' || code === 'not-in-front' ? code : await checkTarget(target)
+    if (found === 'protected') {return protectedFailure(target)}
+    return found === 'not-in-front' && asked && !FRAME_FAILURES.has(code) ? { ok: false, reason: found, app: asked } : { ok: false, reason: 'unavailable' }
+  }
+
   // The URL goes straight to the site matcher in approveAppshot and no further.
   function probeSite(target: ScreenshotWindow) {
     return readSiteUrl({ target, helperPath: textHelperPath })
@@ -317,12 +345,15 @@ export function installCommandScreenshot({
       return
     }
 
-    if (window.gen !== policyGeneration || windowGuard(window)) {
+    const refused = window.gen !== policyGeneration ? 'stale' : window.protected ? 'protected' : windowGuard(window) ? 'guarded' : null
+
+    if (refused) {
       // Its grab line only deletes its file; main's own path decides, under the current policy and
-      // about a guarded window, which the gate never allows (a stale helper might). A stale grab may be
-      // of a window that asks now: its pixels are on disk until that line comes (the race at `sendPolicy`),
-      // but nothing opens the file, and a failed delete is swept when the monitor next starts.
-      log(`[screenshot] appshot grab: ${window.gen !== policyGeneration ? 'stale' : 'guarded'}`)
+      // about a protected or guarded window, which the gate never allows (a stale helper might). A stale
+      // grab may be of a window that asks now: its pixels are on disk until that line comes (the race at
+      // `sendPolicy`), but nothing opens the file, and a failed delete is swept when the monitor next starts.
+      // A protected window is refused on that path, which logs it.
+      if (refused !== 'protected') {log(`[screenshot] appshot grab: ${refused}`)}
 
       return
     }
@@ -343,11 +374,16 @@ export function installCommandScreenshot({
   }
 
   // The early grab: its PNG, or the fallback capture with today's target check (allowed already, so no prompt).
-  async function takeEarly(early: Promise<GrabResult>, owner: number) {
+  // None for a window whose app started to block screenshots since the gate: its text read is dropped too.
+  async function takeEarly(early: Promise<GrabResult>, owner: number, target: ScreenshotWindow) {
     const { signal } = lifetime
     const grab = await early
     if (signal.aborted || !recipients.has(owner) || 'cancelled' in grab) {return { ok: false, reason: 'cancelled' } as const}
     if ('png' in grab) {return grab.png}
+    if (grab.code === 'protected') {
+      logFailure(grab.code)
+      return protectedFailure(target)
+    }
     log(`[screenshot] appshot grab: ${grab.code}`)
     return 'ready' as const
   }
@@ -356,16 +392,23 @@ export function installCommandScreenshot({
     const early = earlyGrabs.get(request)
     if (early) {
       earlyGrabs.delete(request)
-      return takeEarly(early, owner)
+      return takeEarly(early, owner, target)
     }
     const { signal } = lifetime
     // Consent comes before the picture, so a browser's site probe runs at every level, "image" too.
     const approval = await approveAppshot(target, options, question => ask(rendererUrl, preload,
       target, question, signal), checkTarget, probeSite)
     const { entry } = approval
+    const about = entry ?? targetName(target)
     timing?.mark(request, 'policy')
     if (signal.aborted || !recipients.has(owner)) {return { ok: false, reason: 'cancelled' } as const}
-    if (approval.decision === 'not-in-front') {return { ok: false, reason: approval.decision, app: entry ?? targetName(target) } as const}
+    if ('code' in approval) {
+      logFailure(approval.code)
+      if (approval.decision === 'protected') {return protectedFailure(target)}
+      return approval.decision === 'not-in-front'
+        ? { ok: false, reason: approval.decision, app: about } as const
+        : { ok: false, reason: approval.decision } as const
+    }
     if (!('scope' in approval)) {return { ok: false, reason: approval.decision } as const}
     if (approval.decision === 'always' && entry) {
       const next = alwaysAllow(options, entry, approval.scope)
@@ -374,6 +417,7 @@ export function installCommandScreenshot({
       changePolicy()
       publish()
     }
+    if (approval.asked && chordSeen?.id === request) {chordSeen.asked = about}
     beginText(request, owner, target, approval.scope)
     return 'ready' as const
   }

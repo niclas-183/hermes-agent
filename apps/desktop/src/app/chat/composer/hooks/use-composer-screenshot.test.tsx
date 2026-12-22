@@ -94,9 +94,10 @@ interface MountOptions {
   owner?: boolean
   /** A draft's composer mounts with what was stashed for it. */
   attachments?: ComposerAttachmentScope
+  locale?: 'en' | 'de'
 }
 
-function mount(target: string, surfaceId: string, key = 'draft-a', { owner, attachments }: MountOptions = {}) {
+function mount(target: string, surfaceId: string, key = 'draft-a', { owner, attachments, locale = 'en' }: MountOptions = {}) {
   const scope = {
     ...MAIN_COMPOSER_SCOPE,
     ...(owner ? { connectionId: 'local', profile: 'fixture' } : {}),
@@ -137,7 +138,7 @@ function mount(target: string, surfaceId: string, key = 'draft-a', { owner, atta
   )
 
   const Wrapper = ({ children }: PropsWithChildren) => (
-    <I18nProvider configClient={null}>
+    <I18nProvider configClient={null} initialLocale={locale}>
       <PaneVisibleContext.Provider value={useStore($visible)}>
         <ComposerScopeProvider value={scope}>
           <ComposerSurfaceProvider value={surfaceId}>
@@ -286,6 +287,23 @@ describe('screenshot composer routing', () => {
     const { message } = $notifications.get()[0]!
     expect(message).toBe(appshotCopy('en').notInFront('Signal'))
     expect(message).not.toBe(appshotCopy('en').lost)
+    expect(onAttach).not.toHaveBeenCalled()
+    expect(present).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['en', { app: 'Signal', hint: 'signal' }, 'Signal blocks screenshots of its own window, so nothing was attached. To allow it, turn off “Screen security” in Signal’s Privacy settings.'],
+    ['en', { app: 'KeePassXC' }, 'KeePassXC blocks screenshots of its own window, so nothing was attached.'],
+    ['de', { app: 'Signal', hint: 'signal' }, 'Signal blockiert Screenshots des eigenen Fensters, daher wurde nichts angehängt. Um es zu erlauben, deaktivieren Sie „Bildschirmschutz“ in den Datenschutz-Einstellungen von Signal.'],
+    ['de', { app: 'KeePassXC' }, 'KeePassXC blockiert Screenshots des eigenen Fensters, daher wurde nichts angehängt.']
+  ] as const)('says that the app itself blocks screenshots, and how to allow it where Hermes knows (%s, %o)', async (locale, failure, message) => {
+    bridge()
+    mount('main', 'primary', 'draft-a', { locale })
+
+    capture.mockResolvedValueOnce({ ok: false, reason: 'protected', ...failure })
+    fire('protected')
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]!.message).toBe(message)
     expect(onAttach).not.toHaveBeenCalled()
     expect(present).not.toHaveBeenCalled()
   })
@@ -555,6 +573,7 @@ describe('the shutter click', () => {
     ['main lost the window', { ok: false, reason: 'unavailable' }],
     ['the app left the front after Allow', { ok: false, reason: 'not-in-front', app: 'signal.exe' }],
     ['Windows owns the window', { ok: false, reason: 'blocked' }],
+    ['the app blocks screenshots', { ok: false, reason: 'protected', app: 'Signal', hint: 'signal' }],
     ['the gesture expired', { ok: false, reason: 'expired' }],
     ['screen recording is not allowed', { ok: false, reason: 'screen-permission' }]
   ] as const)('stays silent when nothing was taken because %s', async (_case, result) => {

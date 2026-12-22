@@ -145,6 +145,11 @@ const en = {
   elevated: (app: string) => `${app} runs as administrator, so only the picture and app info were attached.`,
   lost: "Hermes couldn't identify the window, or it changed during capture. Nothing was attached.",
   blockedWindow: 'Hermes never captures sign-in, admin (UAC) and security prompts. Nothing was attached.',
+  protectedWindow: (app: string) => `${app} blocks screenshots of its own window, so nothing was attached.`,
+  /** That notice with how to allow it, in the app's own words for its setting in the same language. */
+  protectedHints: {
+    signal: (notice: string) => `${notice} To allow it, turn off “Screen security” in Signal’s Privacy settings.`
+  },
   notInFront: (app: string) =>
     `${app} wasn’t in front anymore after you allowed it, so nothing was captured. Click into ${app} and try the shortcut again.`,
   appInfo: 'App info',
@@ -290,6 +295,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} läuft als Administrator, daher wurden nur das Bild und die App-Infos angehängt.`,
     lost: 'Hermes konnte das Fenster nicht erkennen, oder es hat sich während der Aufnahme geändert. Es wurde nichts angehängt.',
     blockedWindow: 'Hermes nimmt Anmelde-, Administrator- (UAC) und Sicherheitsabfragen nie auf. Es wurde nichts angehängt.',
+    protectedWindow: app => `${app} blockiert Screenshots des eigenen Fensters, daher wurde nichts angehängt.`,
+    protectedHints: {
+      signal: notice => `${notice} Um es zu erlauben, deaktivieren Sie „Bildschirmschutz“ in den Datenschutz-Einstellungen von Signal.`
+    },
     notInFront: app =>
       `${app} war nach Ihrer Freigabe nicht mehr im Vordergrund, daher wurde nichts aufgenommen. Klicken Sie in ${app} und versuchen Sie die Tastenkombination erneut.`,
     appInfo: 'App-Infos',
@@ -431,6 +440,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} se ejecuta como administrador, así que solo se adjuntaron la imagen y los datos de la app.`,
     lost: 'Hermes no pudo identificar la ventana o esta cambió durante la captura. No se adjuntó nada.',
     blockedWindow: 'Hermes nunca captura avisos de inicio de sesión, de administrador (UAC) ni de seguridad. No se adjuntó nada.',
+    protectedWindow: app => `${app} bloquea las capturas de su propia ventana, así que no se adjuntó nada.`,
+    protectedHints: {
+      signal: notice => `${notice} Para permitirlas, desactiva «Seguridad de la pantalla» en los ajustes de Privacidad de Signal.`
+    },
     notInFront: app =>
       `${app} ya no estaba en primer plano después de que lo permitieras, así que no se capturó nada. Haz clic en ${app} y vuelve a usar el atajo.`,
     appInfo: 'Datos de la app',
@@ -573,6 +586,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} s’exécute en tant qu’administrateur : seuls l’image et les infos de l’app ont été joints.`,
     lost: 'Hermes n’a pas pu identifier la fenêtre, ou elle a changé pendant la capture. Rien n’a été joint.',
     blockedWindow: 'Hermes ne capture jamais les invites de connexion, d’administrateur (UAC) et de sécurité. Rien n’a été joint.',
+    protectedWindow: app => `${app} bloque les captures de sa propre fenêtre, donc rien n’a été joint.`,
+    protectedHints: {
+      signal: notice => `${notice} Pour les autoriser, désactivez « Sécurité de l'écran » dans la page Confidentialité des paramètres de Signal.`
+    },
     notInFront: app =>
       `${app} n’était plus au premier plan après votre autorisation, donc rien n’a été capturé. Cliquez dans ${app} et réessayez le raccourci.`,
     appInfo: 'Infos de l’app',
@@ -714,6 +731,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} запущено от имени администратора, поэтому прикреплены только снимок и данные приложения.`,
     lost: 'Hermes не удалось определить окно, или оно изменилось во время съёмки. Ничего не прикреплено.',
     blockedWindow: 'Hermes никогда не снимает запросы входа, прав администратора (UAC) и безопасности. Ничего не прикреплено.',
+    protectedWindow: app => `${app} блокирует снимки своего окна, поэтому ничего не прикреплено.`,
+    protectedHints: {
+      signal: notice => `${notice} Чтобы разрешить их, отключите «Защита экрана» в разделе «Конфиденциальность» настроек Signal.`
+    },
     notInFront: app =>
       `После вашего разрешения ${app} уже не было на переднем плане, поэтому ничего не снято. Щёлкните в ${app} и нажмите сочетание клавиш ещё раз.`,
     appInfo: 'Данные приложения',
@@ -854,6 +875,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} は管理者として実行されているため、画像とアプリ情報だけを添付しました。`,
     lost: 'ウィンドウを特定できなかったか、撮影中に変わりました。何も添付されていません。',
     blockedWindow: 'Hermes はサインイン、管理者（UAC）、セキュリティの確認画面を撮影しません。何も添付されていません。',
+    protectedWindow: app => `${app} が自身のウィンドウのスクリーンショットをブロックしているため、何も添付されていません。`,
+    protectedHints: {
+      signal: notice => `${notice}許可するには、Signal の設定の「プライバシー」で「画面のセキュリティ」をオフにしてください。`
+    },
     notInFront: app =>
       `許可した後、${app} が最前面になかったため、何も取り込まれませんでした。${app} をクリックしてから、もう一度ショートカットを押してください。`,
     appInfo: 'アプリ情報',
@@ -990,6 +1015,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} 以管理员身份运行，因此只附加了图片和应用信息。`,
     lost: 'Hermes 无法识别该窗口，或窗口在截取过程中发生了变化。未附加任何内容。',
     blockedWindow: 'Hermes 从不截取登录、管理员（UAC）和安全提示。未附加任何内容。',
+    protectedWindow: app => `${app} 阻止对其窗口截图，因此未附加任何内容。`,
+    protectedHints: {
+      signal: notice => `${notice}若要允许，请在 Signal 设置的“隐私”中关闭“屏幕安全”。`
+    },
     notInFront: app => `你允许后，${app} 已不在最前面，因此未截取任何内容。请点击 ${app}，然后再次使用快捷键。`,
     appInfo: '应用信息',
     readingText: '正在读取窗口文本…',
@@ -1125,6 +1154,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `${app} 以系統管理員身分執行，因此只附加了圖片和應用程式資訊。`,
     lost: 'Hermes 無法識別該視窗，或視窗在擷取過程中已變更。未附加任何內容。',
     blockedWindow: 'Hermes 從不擷取登入、系統管理員（UAC）和安全性提示。未附加任何內容。',
+    protectedWindow: app => `${app} 封鎖了對其視窗的截圖，因此未附加任何內容。`,
+    protectedHints: {
+      signal: notice => `${notice}若要允許，請在 Signal 設定的「隱私權」中關閉「畫面安全性」。`
+    },
     notInFront: app => `你允許後，${app} 已不在最前方，因此未擷取任何內容。請點一下 ${app}，然後再次使用快速鍵。`,
     appInfo: '應用程式資訊',
     readingText: '正在讀取視窗文字…',
@@ -1262,6 +1295,10 @@ const COPY: Record<BundledLocale, typeof en> = {
     elevated: app => `يعمل ${app} بصلاحيات المسؤول، لذا أُرفقت الصورة ومعلومات التطبيق فقط.`,
     lost: 'تعذّر على Hermes تحديد النافذة، أو تغيّرت أثناء الالتقاط. لم يُرفق أي شيء.',
     blockedWindow: 'لا يلتقط Hermes أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان. لم يُرفق أي شيء.',
+    protectedWindow: app => `يمنع ${app} التقاط صور لنافذته، لذا لم يُرفق أي شيء.`,
+    protectedHints: {
+      signal: notice => `${notice} للسماح بذلك، أوقف «تأمين الشاشة» في إعدادات الخصوصية في Signal.`
+    },
     notInFront: app =>
       `لم يعد ${app} في المقدمة بعد أن سمحت به، لذا لم يُلتقط أي شيء. انقر داخل ${app} ثم جرّب الاختصار مرة أخرى.`,
     appInfo: 'معلومات التطبيق',

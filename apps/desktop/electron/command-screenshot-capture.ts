@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import type { ScreenshotFailure, ScreenshotResult, ScreenshotWindow } from './command-screenshot-types'
+import type { CaptureFailure, ScreenshotFailure, ScreenshotResult, ScreenshotWindow, VerifyResult } from './command-screenshot-types'
 
 interface ScreenshotSource {
   id: string
@@ -18,10 +18,12 @@ interface ThumbnailCapture {
 type CaptureDependencies = { hasScreenPermission(): boolean } & (
   | ThumbnailCapture
   | {
-      captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<boolean>): Promise<Uint8Array | null>
+      captureWindow(id: number, signal?: AbortSignal, verify?: () => Promise<VerifyResult>): Promise<Uint8Array | CaptureFailure>
       /** `ready`: capture the window now; a PNG: the window is already captured (Windows' early grab). */
       prepare?(target: ScreenshotWindow, owner: number, request: string): Promise<ScreenshotFailure | 'ready' | Uint8Array>
-      verify?(target: ScreenshotWindow): Promise<boolean>
+      verify?(target: ScreenshotWindow): Promise<VerifyResult>
+      /** What a capture that failed with `code` comes to; without it, `unavailable`. */
+      explain?(target: ScreenshotWindow, code: CaptureFailure): Promise<ScreenshotFailure>
     }
 )
 
@@ -77,14 +79,22 @@ export function createScreenshotCapture(deps: CaptureDependencies) {
             if (result instanceof Uint8Array) {return { ok: true, png: result }}
           }
           const verify = deps.verify
-          const png = verify
+          const shot = verify
             ? await deps.captureWindow(window.windowId, signal, () => verify(window))
             : await deps.captureWindow(window.windowId, signal)
-          if (capturedGeneration !== generation || signal?.aborted) {
+          const stale = () => capturedGeneration !== generation || signal?.aborted
+          if (stale()) {
             return { ok: false, reason: 'expired' }
           }
 
-          return png?.length ? { ok: true, png } : { ok: false, reason: 'unavailable' }
+          if (typeof shot !== 'string' && shot.length) {
+            return { ok: true, png: shot }
+          }
+
+          const failure: ScreenshotFailure =
+            typeof shot === 'string' && deps.explain ? await deps.explain(window, shot) : { ok: false, reason: 'unavailable' }
+
+          return stale() ? { ok: false, reason: 'expired' } : failure
         }
 
         // Retina detail, bounded for very large windows. No display fallback:

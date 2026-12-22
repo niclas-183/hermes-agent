@@ -47,7 +47,7 @@ it.each(['image', 'info', 'full'] as const)(
       .mockResolvedValueOnce(answer('cancel'))
       .mockResolvedValueOnce(answer('always'))
       .mockResolvedValueOnce(answer('once'))
-    const verify = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const verify = vi.fn().mockResolvedValueOnce('not-in-front').mockResolvedValueOnce('ok')
     const approve = async () => (await approveAppshot(fixture, options, confirm, verify)).decision
     expect(await approve()).toBe('cancelled')
     expect(verify).not.toHaveBeenCalled()
@@ -62,21 +62,23 @@ it.each(['image', 'info', 'full'] as const)(
 
 it('keeps the generic unavailable when nothing was asked and the target is not in front', async () => {
   const confirm = vi.fn()
-  const verify = vi.fn().mockResolvedValue(false)
+  const verify = vi.fn().mockResolvedValue('not-in-front')
   expect(await approveAppshot({ ...fixture, process: 'notepad.exe' }, readOptions(), confirm, verify)).toEqual({
     decision: 'unavailable',
-    entry: null
+    entry: null,
+    code: 'not-in-front'
   })
   expect(confirm).not.toHaveBeenCalled()
   expect(await approveAppshot(fixture, readOptions(), confirm.mockResolvedValue(answer('once')), verify)).toEqual({
     decision: 'not-in-front',
-    entry: 'signal.exe'
+    entry: 'signal.exe',
+    code: 'not-in-front'
   })
 })
 
 it('fails closed without a resolved owner; exceptions are per executable, removable and resettable', async () => {
   const confirm = vi.fn().mockResolvedValue(answer('cancel'))
-  const verify = vi.fn().mockResolvedValue(true)
+  const verify = vi.fn().mockResolvedValue('ok')
   const defaults = readOptions()
   const decision = async (...args: Parameters<typeof approveAppshot>) => (await approveAppshot(...args)).decision
   for (const process of [undefined, 'applicationframehost.exe']) {
@@ -195,13 +197,14 @@ describe('sensitive sites', () => {
     const url = 'https://web.whatsapp.com/?chat=secret-thread'
     const probe = vi.fn().mockResolvedValue(url)
     const confirm = vi.fn().mockResolvedValue(answer('always'))
-    const verify = vi.fn().mockResolvedValue(true)
+    const verify = vi.fn().mockResolvedValue('ok')
     const options = readOptions()
 
     expect(await approveAppshot(browser, options, confirm, verify, probe)).toEqual({
       decision: 'always',
       entry: 'web.whatsapp.com',
-      scope: 'minimal'
+      scope: 'minimal',
+      asked: true
     })
     expect(probe).toHaveBeenCalledExactlyOnceWith(browser)
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'web.whatsapp.com', level: 'info', choice: true })
@@ -222,7 +225,7 @@ describe('sensitive sites', () => {
   })
 
   it('asks by the process when a readable address is on no sensitive site', async () => {
-    const verify = vi.fn().mockResolvedValue(true)
+    const verify = vi.fn().mockResolvedValue('ok')
     const confirm = vi.fn().mockResolvedValue(answer('cancel'))
     // A browser the user marked sensitive by its process still asks by its process.
     const options = changeOptions(readOptions(), { add: 'chrome.exe' })
@@ -238,7 +241,7 @@ describe('sensitive sites', () => {
   })
 
   it('probes only a known browser, and only while a site asks or gives less than the level', async () => {
-    const verify = vi.fn().mockResolvedValue(true)
+    const verify = vi.fn().mockResolvedValue('ok')
     const confirm = vi.fn().mockResolvedValue(answer('once'))
     const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
     const options = readOptions()
@@ -265,7 +268,7 @@ describe('sensitive sites', () => {
 
 describe('a browser whose site is unknown', () => {
   const browser = { ...fixture, process: 'msedge.exe', app: 'Microsoft Edge' }
-  const inFront = () => vi.fn().mockResolvedValue(true)
+  const inFront = () => vi.fn().mockResolvedValue('ok')
 
   // readSiteUrl gives null for no address bar, an empty one, a timeout and a failed helper (command-screenshot-text.test.ts).
   it.each((['image', 'info', 'full'] as const).flatMap(level => [null, ...sampleRows('site-plain').filter(([kind]) => kind === 'unsure').map(([, url]) => url)]
@@ -308,7 +311,8 @@ describe('a browser whose site is unknown', () => {
       expect(await approveAppshot(browser, options, confirm, inFront(), async () => null)).toEqual({
         decision: 'once',
         entry: null,
-        scope: 'minimal'
+        scope: 'minimal',
+        asked: true
       })
       expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown-site', choice: true }))
     }
@@ -316,11 +320,11 @@ describe('a browser whose site is unknown', () => {
 
   it('hands back no entry to remember, even for "always" or a browser that left the front', async () => {
     const confirm = vi.fn().mockResolvedValue(answer('always'))
-    const verify = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const verify = vi.fn().mockResolvedValueOnce('ok').mockResolvedValueOnce('not-in-front')
     const approve = () => approveAppshot(browser, readOptions(), confirm, verify, async () => null)
 
     expect((await approve()).entry).toBeNull()
-    expect(await approve()).toEqual({ decision: 'not-in-front', entry: null })
+    expect(await approve()).toEqual({ decision: 'not-in-front', entry: null, code: 'not-in-front' })
   })
 
   it('names a browser without a display name by its file name', async () => {
@@ -347,7 +351,7 @@ describe('a window whose text is never read', () => {
   function deciding(decision: AppshotDecision = 'cancel') {
     // The widest answer there is: a password manager must stay minimal whatever comes back.
     const confirm = vi.fn().mockResolvedValue(answer(decision, 'level'))
-    const verify = vi.fn().mockResolvedValue(true)
+    const verify = vi.fn().mockResolvedValue('ok')
     const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
     const approve = (window: ScreenshotWindow, level: (typeof LEVELS)[number] = 'info', options = readOptions()) =>
       approveAppshot(window, { ...options, level }, confirm, verify, probe)
@@ -381,7 +385,7 @@ describe('a window whose text is never read', () => {
       const { approve, confirm, verify } = deciding('always')
       const window = { ...plain, process }
       const first = await approve(window, level)
-      expect(first).toEqual({ decision: 'always', entry: process, scope: 'minimal' })
+      expect(first).toEqual({ decision: 'always', entry: process, scope: 'minimal', asked: true })
 
       // Whatever scope came with it, it goes on its own list and stays minimal.
       const options = alwaysAllow(readOptions(), first.entry!, 'full')
@@ -394,8 +398,8 @@ describe('a window whose text is never read', () => {
       expect(await approve(window, level, options)).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
       expect(confirm).not.toHaveBeenCalled()
       expect(verify).toHaveBeenCalledExactlyOnceWith(window)
-      verify.mockResolvedValue(false)
-      expect(await approve(window, level, options)).toEqual({ decision: 'unavailable', entry: null })
+      verify.mockResolvedValue('not-in-front')
+      expect(await approve(window, level, options)).toEqual({ decision: 'unavailable', entry: null, code: 'not-in-front' })
     }
   )
 
@@ -404,7 +408,7 @@ describe('a window whose text is never read', () => {
     const options = alwaysAllow(readOptions(), 'keepassxc.exe', 'minimal')
 
     for (const [, window, app] of passwordManagers.filter(([, { process }]) => process !== 'keepassxc.exe')) {
-      expect(await approve(window, 'full', options)).toEqual({ decision: 'always', entry: app, scope: 'minimal' })
+      expect(await approve(window, 'full', options)).toEqual({ decision: 'always', entry: app, scope: 'minimal', asked: true })
     }
     expect(confirm).toHaveBeenCalledTimes(3)
   })
@@ -429,7 +433,7 @@ describe('a window whose text is never read', () => {
 
     // A file from when one could be put on the list and "allowed" there: it asks as a password manager and gives no text.
     const listed = readOptions({ ...savedOptions(readOptions()), sensitive: ['signal.exe', '1password.exe'], allowed: ['1password.exe'] })
-    expect(await approve(window, 'full', listed)).toEqual({ decision: 'once', entry: '1password.exe', scope: 'minimal' })
+    expect(await approve(window, 'full', listed)).toEqual({ decision: 'once', entry: '1password.exe', scope: 'minimal', asked: true })
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', app: '1password.exe', level: 'full' })
 
     // Allowed as one: what is added to or removed from the list neither revokes nor widens that.
@@ -443,8 +447,8 @@ describe('a window whose text is never read', () => {
 
   it('says why nothing came when an allowed password manager was not back in front', async () => {
     const { approve, verify } = deciding('always')
-    verify.mockResolvedValue(false)
-    expect(await approve({ ...plain, process: '1password.exe' }, 'full')).toEqual({ decision: 'not-in-front', entry: '1password.exe' })
+    verify.mockResolvedValue('not-in-front')
+    expect(await approve({ ...plain, process: '1password.exe' }, 'full')).toEqual({ decision: 'not-in-front', entry: '1password.exe', code: 'not-in-front' })
   })
 
   it.each<[string, ScreenshotWindow]>([
@@ -498,14 +502,25 @@ describe('a window whose text is never read', () => {
       [{ ...plain, process: 'chrome.exe', guard: 'password' }, 'password'],
       [{ ...plain, process: 'keepassxc.exe' }, 'password']
     ] as [ScreenshotWindow, string][]) {
-      expect(await verifyForeground('monitor.exe', window)).toBe(true)
+      expect(await verifyForeground('monitor.exe', window)).toBe('ok')
       expect(execFile.mock.lastCall!.slice(0, 2)).toEqual([
         'monitor.exe',
         ['--verify', '456', '7', '8', window.process, expected, ...WINDOW_GUARD_ARGS]
       ])
     }
-    execFile.mockImplementation((_helper, _args, _options, done: (error: Error | null) => void) => done(new Error('1')))
-    expect(await verifyForeground('monitor.exe', plain)).toBe(false)
+  })
+
+  // What execFile hands back for an exit code, a kill at its timeout, and a helper that would not start.
+  it.each([
+    ['not in front', { code: 1 }, 'not-in-front'],
+    ['protected', { code: 3 }, 'protected'],
+    ['its usage error', { code: 2 }, 'verify-failed'],
+    ['a crash', { code: 0xe0434352 }, 'verify-failed'],
+    ['the timeout', { code: null, killed: true }, 'verify-failed'],
+    ['no helper', { code: 'ENOENT' }, 'verify-failed']
+  ])('reads the check that ended with %s from its exit code alone', async (_case, error, result) => {
+    execFile.mockImplementation((_helper, _args, _options, done: (error: Error | null) => void) => done(Object.assign(new Error('1'), error)))
+    expect(await verifyForeground('monitor.exe', plain)).toBe(result)
   })
 
   it.each(['vault.bitwarden.com/#/vault', 'https://my.1password.com/home', 'keepersecurity.com'])(
@@ -515,7 +530,7 @@ describe('a window whose text is never read', () => {
       probe.mockResolvedValue(address)
       const window = { ...plain, process: 'chrome.exe', app: 'Google Chrome' }
 
-      expect(await approve(window, 'full')).toEqual({ decision: 'once', entry: null, scope: 'minimal' })
+      expect(await approve(window, 'full')).toEqual({ decision: 'once', entry: null, scope: 'minimal', asked: true })
       expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'password', level: 'full' })
     }
   )
@@ -535,6 +550,63 @@ describe('a window whose text is never read', () => {
     const { approve, confirm } = deciding()
     expect(await approve(plain)).toEqual({ decision: 'once', entry: null, scope: 'full' })
     expect(confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('a window whose app blocks screen capture', () => {
+  const LEVELS = ['image', 'info', 'full'] as const
+  const windows: [string, ScreenshotWindow][] = [
+    ['a sensitive app', { ...fixture, app: 'Signal' }],
+    ['an ordinary app', { ...fixture, process: 'notes.exe', app: 'Notes' }],
+    ['a password manager', { ...fixture, process: 'keepassxc.exe', app: 'KeePassXC' }],
+    ['a browser', { ...fixture, process: 'chrome.exe', app: 'Google Chrome' }]
+  ]
+
+  function deciding(decision: AppshotDecision = 'once') {
+    const confirm = vi.fn().mockResolvedValue(answer(decision, 'level'))
+    const verify = vi.fn().mockResolvedValue('ok')
+    const probe = vi.fn().mockResolvedValue('web.whatsapp.com')
+    const approve = (window: ScreenshotWindow, level: (typeof LEVELS)[number] = 'info', options = readOptions()) =>
+      approveAppshot(window, { ...options, level }, confirm, verify, probe)
+
+    return { approve, confirm, probe, verify }
+  }
+
+  it.each(windows)('is refused before any question, probe or check: %s', async (_case, window) => {
+    const { approve, confirm, probe, verify } = deciding()
+    // Always allowed changes nothing: Windows would hand out no picture.
+    const allowed = alwaysAllow(allowedAtLevel(readOptions(), 'signal.exe'), 'keepassxc.exe', 'minimal')
+
+    for (const level of LEVELS) {
+      for (const options of [readOptions(), allowed]) {
+        expect(await approve({ ...window, protected: true }, level, options)).toEqual({ decision: 'protected', entry: null, code: 'protected' })
+      }
+    }
+    expect(confirm).not.toHaveBeenCalled()
+    expect(probe).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+  })
+
+  it('stays a system window first, and unidentified without an owner to name', async () => {
+    const { approve } = deciding()
+    expect(await approve({ ...fixture, guard: 'system', protected: true })).toEqual({ decision: 'blocked', entry: null })
+    expect(await approve({ ...fixture, process: undefined, ownerPid: undefined, protected: true })).toEqual({ decision: 'unavailable', entry: null, code: 'unidentified' })
+  })
+
+  it.each(['once', 'always'] as const)('is refused when the protection came on while the prompt was up (%s)', async decision => {
+    const { approve, confirm, verify } = deciding(decision)
+    verify.mockResolvedValue('protected')
+    expect(await approve(fixture)).toEqual({ decision: 'protected', entry: 'signal.exe', code: 'protected' })
+    expect(confirm).toHaveBeenCalledOnce()
+    // Nothing asked: the check still says so.
+    expect(await approve({ ...fixture, process: 'notes.exe' })).toEqual({ decision: 'protected', entry: null, code: 'protected' })
+  })
+
+  it('blames no window when the check itself gave no answer, asked or not', async () => {
+    const { approve, verify } = deciding()
+    verify.mockResolvedValue('verify-failed')
+    expect(await approve(fixture)).toEqual({ decision: 'unavailable', entry: 'signal.exe', code: 'verify-failed' })
+    expect(await approve({ ...fixture, process: 'notes.exe' })).toEqual({ decision: 'unavailable', entry: null, code: 'verify-failed' })
   })
 })
 
@@ -642,7 +714,7 @@ describe('how much an allowed entry gives', () => {
 
   function deciding(reply: AppshotAnswer = answer('cancel')) {
     const confirm = vi.fn().mockResolvedValue(reply)
-    const verify = vi.fn().mockResolvedValue(true)
+    const verify = vi.fn().mockResolvedValue('ok')
     const probe = vi.fn().mockResolvedValue(null)
     const approve = (window: ScreenshotWindow, options: AppshotOptions) => approveAppshot(window, options, confirm, verify, probe)
 
@@ -697,7 +769,7 @@ describe('how much an allowed entry gives', () => {
       probe.mockResolvedValue(url)
       const options: AppshotOptions = { ...readOptions(), level }
       const approval = await approve(window, options)
-      expect(approval).toEqual({ decision: 'always', entry, scope })
+      expect(approval).toEqual({ decision: 'always', entry, scope, asked: true })
 
       const next = restart(changeOptions(restart(alwaysAllow(options, entry, scope)), { level: 'full' }))
       expect(next).toMatchObject({ level: 'full', allowed: [entry], minimal: scope === 'minimal' ? [entry] : [], info: scope === 'info' ? [entry] : [] })
@@ -772,7 +844,7 @@ describe('how much an allowed entry gives', () => {
       [alwaysAllow(listed, 'chrome.exe', 'info'), 'web.whatsapp.com'],
       [alwaysAllow(listed, 'web.whatsapp.com', 'info'), 'chrome.exe']
     ] as const) {
-      expect(await approve(browser, options)).toEqual({ decision: 'always', entry: app, scope: 'info' })
+      expect(await approve(browser, options)).toEqual({ decision: 'always', entry: app, scope: 'info', asked: true })
       expect(confirm).toHaveBeenLastCalledWith({ kind: 'sensitive', app, level: 'info', choice: true })
       await approve(browser, { ...options, level: 'image' })
       expect(confirm).toHaveBeenLastCalledWith({ kind: 'sensitive', app, level: 'image', choice: false })
@@ -793,7 +865,7 @@ describe('how much an allowed entry gives', () => {
         const { approve, confirm, probe, verify } = deciding(answer(decision, 'level'))
         probe.mockResolvedValue(url)
 
-        expect(await approve(browser, options)).toEqual({ decision, entry: null, scope: cap })
+        expect(await approve(browser, options)).toEqual({ decision, entry: null, scope: cap, asked: true })
         expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Google Chrome', ...offered })
         expect(confirm).toHaveBeenCalledBefore(verify)
       }
@@ -805,7 +877,7 @@ describe('how much an allowed entry gives', () => {
     probe.mockResolvedValue('mail.google.com/%E0%A4%A')
     const options = alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'web.whatsapp.com', cap)
 
-    expect(await approve(browser, options)).toEqual({ decision: 'always', entry: 'mail.google.com', scope: 'full' })
+    expect(await approve(browser, options)).toEqual({ decision: 'always', entry: 'mail.google.com', scope: 'full', asked: true })
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'full', choice: true })
   })
 

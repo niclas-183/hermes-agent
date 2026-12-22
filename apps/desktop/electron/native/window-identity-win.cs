@@ -1,5 +1,6 @@
 // Who owns a top-level window: its process (for ApplicationFrameHost, the UWP
-// app it hosts), display name, elevation and package identity. Shared by the
+// app it hosts), display name, elevation and package identity, and whether that
+// app keeps the window out of screenshots. Shared by the
 // Windows screenshot helpers, so every deny check sees the same app. It reads
 // no window content and opens processes with PROCESS_QUERY_LIMITED_INFORMATION
 // only, so it never blocks on a hung target.
@@ -51,6 +52,8 @@ internal static class WindowIdentity
     private const int AccessDenied = 5;
     // APPLICATION_USER_MODEL_ID_MAX_LENGTH, without the terminating null.
     private const int AumidMaxChars = 130;
+    // WDA_NONE. The others are WDA_MONITOR (0x1) and WDA_EXCLUDEFROMCAPTURE (0x11).
+    private const uint NoAffinity = 0;
 
     private delegate bool ChildWindowCallback(IntPtr window, IntPtr parameter);
 
@@ -60,6 +63,8 @@ internal static class WindowIdentity
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr parent, ChildWindowCallback callback, IntPtr parameter);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -108,6 +113,14 @@ internal static class WindowIdentity
     internal static bool SelfElevated()
     {
         return Elevated(GetCurrentProcess()) == true;
+    }
+
+    // Whether the app blocks screenshots of this top-level window (SetWindowDisplayAffinity), now. False
+    // when Windows cannot say: unknown, not protected.
+    internal static bool Protected(IntPtr window)
+    {
+        uint affinity;
+        return GetWindowDisplayAffinity(window, out affinity) && affinity != NoAffinity;
     }
 
     internal static string ClassName(IntPtr window)

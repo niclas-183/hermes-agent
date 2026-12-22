@@ -16,7 +16,7 @@ import path from 'node:path'
 export const GRAB_FILE = /^[0-9a-f]{32}\.png$/
 
 /** The helper's failure codes, a fixed set: never a title, a path or text. */
-export const GRAB_FAILURES = ['moved', 'printwindow', 'blank', 'encode', 'write'] as const
+export const GRAB_FAILURES = ['moved', 'protected', 'printwindow', 'blank', 'encode', 'write'] as const
 export type GrabFailure = (typeof GRAB_FAILURES)[number]
 
 /** What an `appshot grab:` line says: the helper's code, a file main rejected, no line in time, or a stale policy. */

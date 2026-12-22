@@ -3,7 +3,8 @@
 // text one window exposes through UI Automation and prints ONE JSON line,
 // with the window's context: process, app name, title and, for a browser, the
 // address bar's value. With --level site (a browser, before the sensitive-site
-// question, at every level) it prints only the address bar's value. Passive
+// question, at every level) it prints only the address bar's value. A window whose
+// app blocks screenshots of it gives neither (Unprotected). Passive
 // and read-only: no window, no focus change, no scrolling, no input, and no
 // pattern that acts. It only reads Current properties,
 // TextPattern.DocumentRange.GetText and ValuePattern.Current.Value.
@@ -382,6 +383,15 @@ internal static class CommandScreenshotText
         return "{\"status\":\"site\"" + (url == null ? "" : ",\"url\":" + Quote(url)) + "}";
     }
 
+    // The line read makes, or none of it: a window whose app blocks screenshots is not read, not even its
+    // title, and what was read of one whose app started to meanwhile never leaves this process.
+    internal static string Unprotected(Func<bool> isProtected, Func<string> read)
+    {
+        if (isProtected()) return Unavailable("protected", null);
+        string line = read();
+        return isProtected() ? Unavailable("protected", null) : line;
+    }
+
     private static string Run(IntPtr window, int maxChars, int timeoutMs, HashSet<string> deny, HashSet<string> denyNames,
         bool infoOnly, bool siteOnly, string[] identity)
     {
@@ -482,7 +492,11 @@ internal static class CommandScreenshotText
         }
         if (!hasWindow) return Usage("--dump-text <hwnd> is required");
 
-        string line = Run(new IntPtr(window), maxChars, timeoutMs, deny, denyNames, infoOnly, siteOnly, identity);
+        IntPtr target = new IntPtr(window);
+        string line = Unprotected(delegate() { return WindowIdentity.Protected(target); }, delegate()
+            {
+                return Run(target, maxChars, timeoutMs, deny, denyNames, infoOnly, siteOnly, identity);
+            });
         Console.Out.Write(line + "\n");
         Console.Out.Flush();
         // A worker stuck in a UIA call into a hung app must not hold the exit.

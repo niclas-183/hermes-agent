@@ -476,6 +476,26 @@ test("Windows: passes on the helper's guard, and drops a line whose guard it doe
   child.emit('close', 0, null)
 })
 
+test('Windows: a window counts as protected only when the helper says exactly true', () => {
+  const child = new FakeChild()
+  const captures: CommandScreenshotCapture[] = []
+  const monitor = new CommandScreenshotMonitor({ platform: 'win32', appPath: 'C:\\Hermes', spawn: () => child })
+  monitor.start(
+    value => captures.push(value),
+    () => undefined
+  )
+  child.stdout.write('{"type":"ready"}\n')
+  const base = { type: 'capture', windowId: 9, width: 10, height: 20, pid: 7 }
+  child.stdout.write(`${JSON.stringify({ ...base, protected: true, gate: 'protected', gen: 3, seq: 4 })}\n`)
+  for (const unknown of [false, 'true', 1, null, undefined]) {
+    child.stdout.write(`${JSON.stringify({ ...base, protected: unknown })}\n`)
+  }
+
+  assert.deepEqual(captures, [{ ...base, protected: true, gate: 'protected', gen: 3, seq: 4 }, ...Array(5).fill(base)])
+  monitor.stop()
+  child.emit('close', 0, null)
+})
+
 test('macOS: the helper gets no grab directory and no policy line', () => {
   const child = new FakeChild()
   const write = vi.spyOn(child.stdin, 'write')

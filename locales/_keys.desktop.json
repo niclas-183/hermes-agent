@@ -3575,6 +3575,8 @@
     "redesign.appshots.pause",
     "redesign.appshots.pictureOnly",
     "redesign.appshots.play",
+    "redesign.appshots.protectedHints.signal",
+    "redesign.appshots.protectedWindow",
     "redesign.appshots.readingText",
     "redesign.appshots.remove",
     "redesign.appshots.removeApp",

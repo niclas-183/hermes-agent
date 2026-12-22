@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createScreenshotCapture } from './command-screenshot-capture'
+import type { CaptureFailure, ScreenshotFailure, ScreenshotWindow } from './command-screenshot-types'
 
 const window = { windowId: 42, width: 1200, height: 800 }
 const png = new Uint8Array([137, 80, 78, 71])
@@ -78,7 +79,7 @@ describe('Command screenshot capture', () => {
   })
 
   it('captures only the gesture window through a single-window capture, never a late or empty frame', async () => {
-    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | null>>(async () => png)
+    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | CaptureFailure>>(async () => png)
     const capture = createScreenshotCapture({ captureWindow, hasScreenPermission: () => true })
     const { signal } = new AbortController()
 
@@ -89,7 +90,7 @@ describe('Command screenshot capture', () => {
     expect(await capture.take(7, request, signal)).toEqual({ ok: true, png })
     expect(captureWindow).toHaveBeenCalledExactlyOnceWith(42, signal)
 
-    captureWindow.mockResolvedValueOnce(null)
+    captureWindow.mockResolvedValueOnce('no-source')
     expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
     captureWindow.mockResolvedValueOnce(new Uint8Array())
     expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
@@ -97,7 +98,7 @@ describe('Command screenshot capture', () => {
     captureWindow.mockRejectedValueOnce(new Error('Permission denied'))
     expect(await capture.take(7, capture.request(7, window)!)).toEqual({ ok: false, reason: 'unavailable' })
 
-    let finish!: (value: Uint8Array | null) => void
+    let finish!: (value: Uint8Array | CaptureFailure) => void
     captureWindow.mockImplementationOnce(
       () =>
         new Promise(resolve => {
@@ -112,7 +113,7 @@ describe('Command screenshot capture', () => {
   })
 
   it('takes an image the preparation already holds without capturing again, unless the request went stale', async () => {
-    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | null>>(async () => null)
+    const captureWindow = vi.fn<(id: number, signal?: AbortSignal) => Promise<Uint8Array | CaptureFailure>>(async () => 'no-source')
     const grabbed = new Uint8Array([137, 80, 78, 71, 1])
     let ready!: (value: Uint8Array) => void
     const prepare = vi.fn(() => new Promise<Uint8Array>(resolve => (ready = resolve)))
@@ -130,5 +131,24 @@ describe('Command screenshot capture', () => {
     ready(grabbed)
     expect(await stale).toEqual({ ok: false, reason: 'expired' })
     expect(captureWindow).not.toHaveBeenCalled()
+  })
+
+  it('asks for the reason a capture failed, and drops it when the request went stale meanwhile', async () => {
+    const captureWindow = vi.fn<(id: number) => Promise<Uint8Array | CaptureFailure>>(async () => 'no-source')
+    let answer!: (value: ScreenshotFailure) => void
+    const explain = vi.fn((_target: ScreenshotWindow, _code: CaptureFailure) => new Promise<ScreenshotFailure>(resolve => (answer = resolve)))
+    const capture = createScreenshotCapture({ captureWindow, hasScreenPermission: () => true, explain })
+
+    const failed = capture.take(7, capture.request(7, window)!)
+    await vi.waitFor(() => expect(explain).toHaveBeenCalledExactlyOnceWith(window, 'no-source'))
+    answer({ ok: false, reason: 'protected', app: 'Signal' })
+    expect(await failed).toEqual({ ok: false, reason: 'protected', app: 'Signal' })
+
+    const stale = capture.take(7, capture.request(7, window)!)
+    await vi.waitFor(() => expect(explain).toHaveBeenCalledTimes(2))
+    capture.clear()
+    answer({ ok: false, reason: 'protected', app: 'Signal' })
+    expect(await stale).toEqual({ ok: false, reason: 'expired' })
+    expect(captureWindow).toHaveBeenCalledTimes(2)
   })
 })

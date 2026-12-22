@@ -1,6 +1,7 @@
 // Replays input scripts against command-screenshot-gesture.cs, and Raw Input
 // events through raw-input-win.cs's normaliser into it, and checks the early
-// grab's testable parts (WindowGuard, GrabGate, SiteMatch, BlankCheck, the grab directory, ChordClock, the lines).
+// grab's testable parts (WindowGuard, GrabGate, SiteMatch, BlankCheck, the grab directory, ChordClock, the lines),
+// --verify's answer (TargetCheck) and whether a window blocks screenshots (WindowIdentity.Protected).
 // Built with the helper's own sources and run on Windows by
 // command-screenshot-gesture-native.test.ts with the in-box csc, which passes
 // site-match.samples.tsv, the default sensitive list ('|'-joined), denied-names.samples.tsv
@@ -9,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 internal static class CommandScreenshotGestureTest
@@ -295,6 +297,70 @@ internal static class CommandScreenshotGestureTest
         Expect("a slow sleep still ends at the deadline", "3 polls, slept 25+25, False", Wait(-1, 300));
     }
 
+    // --verify's exit code and polls, for a target in front from the frontAt-th poll and protected from the
+    // protectedAt-th (0: never), on a clock that only sleeps move.
+    private static string Check(int frontAt, int protectedAt)
+    {
+        int polls = 0;
+        long now = 0;
+        int code = TargetCheck.Run(delegate() { polls++; return frontAt > 0 && polls >= frontAt; },
+            delegate() { return protectedAt > 0 && polls >= protectedAt; },
+            delegate() { return now; }, delegate(int ms) { now += ms; });
+        return code.ToString(CultureInfo.InvariantCulture) + " after " + polls.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static void TargetCheckCases()
+    {
+        Expect("in front and capturable", "0 after 1", Check(1, 0));
+        Expect("back in front on the third poll", "0 after 3", Check(3, 0));
+        Expect("never in front", "1 after 17", Check(0, 0));
+        Expect("in front, but it blocks screenshots", "3 after 1", Check(1, 1));
+        Expect("behind another window, it blocks screenshots all the same, without a wait", "3 after 1", Check(0, 1));
+        Expect("it starts to block screenshots while it is waited for", "3 after 4", Check(0, 4));
+        Expect("it blocks screenshots by the poll that finds it in front", "3 after 3", Check(3, 3));
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateWindowExW")]
+    private static extern IntPtr CreateWindowEx(uint extendedStyle, string windowClass, string title, uint style, int x,
+        int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr window);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+
+    // "set", or why Windows refused: without it the case after it proves nothing, so it fails there.
+    private static string SetAffinity(IntPtr window, uint affinity)
+    {
+        return SetWindowDisplayAffinity(window, affinity) ? "set"
+            : "error " + Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture);
+    }
+
+    // A hidden top-level window of this process, the only kind whose affinity it may set.
+    private static void ProtectedWindowCases()
+    {
+        Expect("no window: unknown, so not protected", "False", WindowIdentity.Protected(IntPtr.Zero).ToString());
+        IntPtr window = CreateWindowEx(0, "STATIC", "", 0, 0, 0, 100, 100, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+            IntPtr.Zero);
+        try
+        {
+            Expect("the test's own window exists", "True", (window != IntPtr.Zero).ToString());
+            Expect("an ordinary window", "False", WindowIdentity.Protected(window).ToString());
+            // WDA_MONITOR, then WDA_EXCLUDEFROMCAPTURE (Windows 10 2004). Both need the desktop compositor.
+            foreach (uint affinity in new uint[] { 0x1, 0x11 })
+            {
+                string name = "affinity 0x" + affinity.ToString("X", CultureInfo.InvariantCulture);
+                Expect("Windows takes " + name, "set", SetAffinity(window, affinity));
+                Expect("a window with " + name, "True", WindowIdentity.Protected(window).ToString());
+            }
+            Expect("Windows takes the affinity back", "set", SetAffinity(window, 0));
+            Expect("a window whose app allows screenshots again", "False", WindowIdentity.Protected(window).ToString());
+        }
+        finally
+        {
+            if (window != IntPtr.Zero) DestroyWindow(window);
+        }
+    }
+
     private static string Lines(string input)
     {
         List<string> lines = new List<string>();
@@ -354,8 +420,14 @@ internal static class CommandScreenshotGestureTest
     private static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
         string guard, Func<string> readUrl)
     {
+        return Decide(policy, chord, pid, ownerPid, process, guard, false, readUrl);
+    }
+
+    private static string Decide(GrabPolicy policy, string chord, uint pid, uint ownerPid, string process,
+        string guard, bool isProtected, Func<string> readUrl)
+    {
         int reads = 0;
-        string decision = GrabGate.Decide(policy, chord, pid, ownerPid, process, guard,
+        string decision = GrabGate.Decide(policy, chord, pid, ownerPid, process, guard, isProtected,
             delegate() { reads++; return readUrl(); }, delegate(string url) { return url == "vault.example/"; });
         return decision + " read " + reads;
     }
@@ -393,8 +465,21 @@ internal static class CommandScreenshotGestureTest
             Expect("a guarded browser tab is left to main, unread: " + guard, "consent read 0",
                 Decide(policy, "alt", App, App, "chrome.exe", guard, never));
             Expect("a guarded window never reaches a worker: " + guard, "consent",
-                Show(GrabGate.Prefilter(policy, "alt", App, App, "notepad.exe", guard), "worker"));
+                Show(GrabGate.Prefilter(policy, "alt", App, App, "notepad.exe", guard, false), "worker"));
         }
+        foreach (string process in new[] { "notepad.exe", "signal.exe", "chrome.exe", "keepassxc.exe" })
+        {
+            Expect("a window that blocks screenshots is left to main, unread: " + process, "protected read 0",
+                Decide(policy, "alt", App, App, process, null, true, never));
+            Expect("a window that blocks screenshots never reaches a worker: " + process, "protected",
+                Show(GrabGate.Prefilter(policy, "alt", App, App, process, null, true), "worker"));
+        }
+        Expect("a guarded window that blocks screenshots is not grabbed either", "protected read 0",
+            Decide(policy, "alt", App, App, "keepassxc.exe", WindowGuard.PasswordManager, true, never));
+        Expect("a skipped chord stays skipped over a window that blocks screenshots", "skip read 0",
+            Decide(policy, "ctrl", App, App, "signal.exe", null, true, never));
+        Expect("no policy yet: main decides about a window that blocks screenshots too", "consent read 0",
+            Decide(null, "alt", App, App, "signal.exe", null, true, never));
         Expect("an app off the list is allowed without a read", "allowed read 0", Decide(policy, "notepad.exe", never));
 
         Expect("the other chord is skipped, unread", "skip read 0",
@@ -408,10 +493,10 @@ internal static class CommandScreenshotGestureTest
         Expect("without a policy nothing is skipped: main decides", "consent read 0",
             Decide(null, "ctrl", Hermes, Hermes, "hermes.exe", null, never));
         Expect("the input thread answers what needs no read", "skip|consent|consent|worker",
-            Show(GrabGate.Prefilter(policy, "ctrl", App, App, "notepad.exe", null), "worker") + "|" +
-            Show(GrabGate.Prefilter(null, "alt", App, App, "notepad.exe", null), "worker") + "|" +
-            Show(GrabGate.Prefilter(policy, "alt", App, App, "signal.exe", null), "worker") + "|" +
-            Show(GrabGate.Prefilter(policy, "alt", App, App, "chrome.exe", null), "worker"));
+            Show(GrabGate.Prefilter(policy, "ctrl", App, App, "notepad.exe", null, false), "worker") + "|" +
+            Show(GrabGate.Prefilter(null, "alt", App, App, "notepad.exe", null, false), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "signal.exe", null, false), "worker") + "|" +
+            Show(GrabGate.Prefilter(policy, "alt", App, App, "chrome.exe", null, false), "worker"));
 
         Expect("a browser on a sensitive site", "consent read 1",
             Decide(policy, "chrome.exe", delegate() { return Url("web.whatsapp.com/"); }));
@@ -562,7 +647,8 @@ internal static class CommandScreenshotGestureTest
 
         string secret = "Bank login - Bitwarden";
         string captured = CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "chrome.exe", 2, "Google Chrome",
-            guard.Class(new WindowOwner(2, "chrome.exe", "Google Chrome", false, ""), secret, AddressBar.ChromiumWindowClass));
+            guard.Class(new WindowOwner(2, "chrome.exe", "Google Chrome", false, ""), secret, AddressBar.ChromiumWindowClass),
+            false);
         Expect("the capture line carries the class, never the title or the name that matched",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
             "\"height\":1,\"pid\":1,\"ownerPid\":2,\"process\":\"chrome.exe\",\"app\":\"Google Chrome\"," +
@@ -570,7 +656,8 @@ internal static class CommandScreenshotGestureTest
             CommandScreenshotInput.GatedLine(captured, GrabGate.Consent, 3, 7, 1, 2));
         Expect("an unnamed system window's line", "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1," +
             "\"x\":0,\"y\":0,\"width\":1,\"height\":1,\"pid\":1,\"guard\":\"system\"}",
-            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, null, 0, null, WindowGuard.SystemWindow));
+            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, null, 0, null, WindowGuard.SystemWindow,
+                false));
     }
 
     private static bool ExitThenEnter(WorkerSlot slot)
@@ -663,12 +750,20 @@ internal static class CommandScreenshotGestureTest
         Expect("a tick from the future counts as no age", "1000000000",
             ChordClock.InputNs(1000000000, -5).ToString(CultureInfo.InvariantCulture));
 
-        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43, "Notepad", null);
+        string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43, "Notepad", null, false);
         Expect("the gate's fields follow the identity",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
             "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"," +
             "\"gate\":\"allowed\",\"gen\":3,\"seq\":7,\"inputNs\":958000000,\"lineNs\":1003000000}",
             CommandScreenshotInput.GatedLine(line, GrabGate.Allowed, 3, 7, 958000000, 1003000000));
+        Expect("a window that blocks screenshots says so, after its guard",
+            "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1,\"height\":1,\"pid\":1," +
+            "\"ownerPid\":2,\"process\":\"keepassxc.exe\",\"app\":\"KeePassXC\",\"guard\":\"password\",\"protected\":true," +
+            "\"gate\":\"protected\",\"gen\":3,\"seq\":7,\"inputNs\":1,\"lineNs\":2}",
+            CommandScreenshotInput.GatedLine(CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "keepassxc.exe",
+                2, "KeePassXC", WindowGuard.PasswordManager, true), GrabGate.Protected, 3, 7, 1, 2));
+        Expect("a grab refused for a window that blocks screenshots by then",
+            "{\"type\":\"grab\",\"seq\":8,\"failed\":\"protected\"}", GrabLine.Failed(8, GrabLine.Protected));
         Expect("a grab line names only its file", "{\"type\":\"grab\",\"seq\":7,\"file\":\"" + new string('a', 32) +
             ".png\",\"grabNs\":1050000000}", GrabLine.Saved(7, new string('a', 32) + ".png", 1050000000));
         Expect("a failed grab carries only its code", "{\"type\":\"grab\",\"seq\":8,\"failed\":\"blank\"}",
@@ -822,17 +917,19 @@ internal static class CommandScreenshotGestureTest
                 Press(RightCtrlKey, 230), Release(RightCtrlKey, 300), Release(LeftCtrlKey, 320)));
 
         string line = CommandScreenshotInput.CaptureLine("alt", 0x1234, -8, -8, 1936, 1056, 42, "notepad.exe", 43,
-            "Notepad", null);
+            "Notepad", null, false);
         Expect("the capture line carries the rect, the resolved process and its app name",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":4660,\"x\":-8,\"y\":-8,\"width\":1936," +
             "\"height\":1056,\"pid\":42,\"ownerPid\":43,\"process\":\"notepad.exe\",\"app\":\"Notepad\"}", line);
         Expect("an unidentified owner leaves process and app out",
             "{\"type\":\"capture\",\"chord\":\"ctrl\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
-            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0, null, null));
+            "\"height\":1,\"pid\":1}", CommandScreenshotInput.CaptureLine("ctrl", 1, 0, 0, 1, 1, 1, null, 0, null, null,
+                false));
         Expect("an app name is kept when the process is not a plain name",
             "{\"type\":\"capture\",\"chord\":\"alt\",\"windowId\":1,\"x\":0,\"y\":0,\"width\":1," +
             "\"height\":1,\"pid\":1,\"app\":\"Caf\\u00e9\"}",
-            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "caf\u00e9.exe", 0, "Caf\u00e9", null));
+            CommandScreenshotInput.CaptureLine("alt", 1, 0, 0, 1, 1, 1, "caf\u00e9.exe", 0, "Caf\u00e9", null,
+                false));
         AppNameCases();
         Expect("a name needing escaping is left out", "False",
             CommandScreenshotInput.PlainProcessName("a\"b.exe").ToString());
@@ -849,6 +946,8 @@ internal static class CommandScreenshotGestureTest
         RaiseGateCases();
         StillWindowCases();
         ForegroundWaitCases();
+        TargetCheckCases();
+        ProtectedWindowCases();
         ReadLinesCases();
         GrabGateCases();
         SiteMatchCases(args[0], args[1]);

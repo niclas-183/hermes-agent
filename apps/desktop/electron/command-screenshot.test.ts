@@ -115,7 +115,7 @@ const png = new Uint8Array([137, 80, 78, 71])
 const log = vi.fn<(line: string) => void>()
 let cleanup: (() => void) | undefined
 let configDir = ''
-const verify = vi.fn().mockResolvedValue(true)
+const verify = vi.fn().mockResolvedValue('ok')
 /** What the consent window resolves: `minimal` unless the person picked everything. */
 const answered = (decision: AppshotDecision, scope: AppshotPick = 'minimal'): AppshotAnswer => ({ decision, scope })
 const confirm = vi.fn().mockResolvedValue(answered('cancel'))
@@ -293,9 +293,8 @@ function chord(
     key = 'alt',
     pid = process.pid + 1,
     ...extra
-  }: Pick<CommandScreenshotCapture, 'app' | 'guard'> & {
+  }: Pick<CommandScreenshotCapture, 'app' | 'guard' | 'protected' | 'gate'> & {
     name?: string
-    gate?: 'allowed' | 'consent' | 'skip'
     seq: number
     gen?: number
     key?: 'alt' | 'ctrl'
@@ -344,7 +343,7 @@ function primeImageCapture() {
 function gesture(
   sender: { send: ReturnType<typeof vi.fn> },
   name = identity.process,
-  extra: Pick<CommandScreenshotCapture, 'app' | 'guard'> = {}
+  extra: Pick<CommandScreenshotCapture, 'app' | 'guard' | 'protected'> = {}
 ): string {
   electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1, ...identity, process: name, ...extra })
   const requestId = sender.send.mock.calls.at(-1)?.[1]
@@ -378,9 +377,9 @@ describe('Windows screenshot gesture', () => {
     choice.resolve(answered('cancel'))
     expect(await request).toEqual({ ok: false, reason: 'cancelled' })
     // Allowed, but Signal was not back in front in time: nothing, with a reason naming the app.
-    verify.mockResolvedValueOnce(false)
+    verify.mockResolvedValueOnce('not-in-front')
     expect(await invoke('capture', event, gesture(sender, 'signal.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'signal.exe' })
-    verify.mockResolvedValueOnce(false)
+    verify.mockResolvedValueOnce('not-in-front')
     expect(await invoke('capture', event, gesture(sender, 'notepad.exe'))).toEqual({ ok: false, reason: 'unavailable' })
     expect(electron.getSources).not.toHaveBeenCalled()
     expect(electron.extractWindowText).not.toHaveBeenCalled()
@@ -455,7 +454,7 @@ describe('Windows screenshot gesture', () => {
 
       // Allowed, but the browser was not back in front: the notice still names it.
       confirm.mockResolvedValueOnce(answered('once'))
-      verify.mockResolvedValueOnce(false)
+      verify.mockResolvedValueOnce('not-in-front')
       expect(await invoke('capture', event, gesture(sender, 'msedge.exe'))).toEqual({ ok: false, reason: 'not-in-front', app: 'msedge' })
       expect(electron.getSources).not.toHaveBeenCalled()
 
@@ -1792,5 +1791,251 @@ describe('Windows early grab', () => {
     }
     // The early path knew its gate at the chord, and the helper's own times were plausible.
     expect(timingLines()[0]).toMatch(/ detect=\d+ main=\d+ policy=\d+ image=\d+ text=- overlay=- painted=- slot=- landed=-$/)
+  })
+})
+
+describe('Windows window whose app blocks screen capture', () => {
+  const signal = { app: 'Signal', protected: true } as const
+  const refused = { ok: false, reason: 'protected', app: 'Signal', hint: 'signal' }
+  const failedLine = (code: string) => `[screenshot] appshot capture failed: ${code}`
+
+  const untouched = () => {
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(electron.view.executeJavaScript).not.toHaveBeenCalled()
+    expect(electron.extractWindowText).not.toHaveBeenCalled()
+    expect(electron.readSiteUrl).not.toHaveBeenCalled()
+  }
+
+  it.each(['image', 'info', 'full'])('is refused by name before any prompt, picture or text (%s)', async level => {
+    const overlay = overlayFake({ animations: true })
+    primeImageCapture()
+    installOnWindows({ enabled: true, level }, 'win32', overlay.deps)
+    const { event, sender } = subscribe()
+
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe', signal))).toEqual(refused)
+    // Another app gets no way to allow it, since Hermes knows none.
+    expect(await invoke('capture', event, gesture(sender, 'chrome.exe', { app: 'Google Chrome', protected: true }))).toEqual({
+      ok: false,
+      reason: 'protected',
+      app: 'Google Chrome'
+    })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+    untouched()
+    expect(overlay.windows).toEqual([])
+    expect(otherLines()).toEqual([failedLine('protected'), failedLine('protected')])
+  })
+
+  it.each([
+    ['the gate says so', 'protected'],
+    ['a gate allowed it all the same', 'allowed']
+  ] as const)('takes no early grab and reads no text when %s', async (_case, gate) => {
+    const overlay = overlayFake({ animations: true })
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full', allowed: ['signal.exe'] }, 'win32', overlay.deps)
+    ready()
+    const { event, sender } = subscribe()
+    const requestId = chord(sender, { name: 'signal.exe', ...signal, gate, seq: 6 })
+    electron.onGrab!({ type: 'grab', seq: 6, file: writeGrab() })
+
+    expect(await invoke('capture', event, requestId)).toEqual(refused)
+    await vi.waitFor(() => expect(grabFiles()).toEqual([]))
+    expect(decodeImage).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    untouched()
+    expect(overlay.windows).toEqual([])
+    expect(otherLines()).toEqual([failedLine('protected')])
+  })
+
+  it('takes no second way in when the helper finds the protection just before its grab, and drops the text', async () => {
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
+    ready()
+    const { event, sender } = subscribe()
+    const requestId = chord(sender, { app: 'Notepad', seq: 9 })
+    const captured = invoke('capture', event, requestId)
+    electron.onGrab!({ type: 'grab', seq: 9, failed: 'protected' })
+
+    expect(await captured).toEqual({ ok: false, reason: 'protected', app: 'Notepad' })
+    expect(electron.getSources).not.toHaveBeenCalled()
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+    expect(otherLines()).toEqual([failedLine('protected')])
+  })
+
+  it('captures and reads nothing when the protection came on while the prompt was up', async () => {
+    primeImageCapture()
+    installOnWindows({ enabled: true, level: 'full' })
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce(answered('always', 'level'))
+    verify.mockResolvedValueOnce('protected')
+
+    expect(await invoke('capture', event, gesture(sender, 'signal.exe', { app: 'Signal' }))).toEqual(refused)
+    untouched()
+    expect(otherLines()).toEqual([failedLine('protected')])
+    // The answer was for this capture: a refused one remembers nothing.
+    expect(await invoke('settings:get', event)).toMatchObject({ appshots: { allowed: [] } })
+  })
+
+  // An allowed prompt at level full, whose text read is under way when the capture fails.
+  async function afterConsent(app?: string) {
+    installOnWindows({ enabled: true, level: 'full' })
+    electron.extractWindowText.mockResolvedValue(notepad)
+    const { event, sender } = subscribe()
+    confirm.mockResolvedValueOnce(answered('once', 'level'))
+    const requestId = gesture(sender, 'signal.exe', app ? { app } : {})
+    const result = await invoke('capture', event, requestId)
+    // Never the text in place of the picture.
+    expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+
+    return result
+  }
+
+  it.each([
+    ['protected', refused],
+    ['not-in-front', { ok: false, reason: 'not-in-front', app: 'signal.exe' }]
+  ])("names the reason when the capture's own check says %s, and asks no further", async (check, result) => {
+    primeImageCapture()
+    verify.mockResolvedValueOnce('ok').mockResolvedValueOnce(check)
+
+    expect(await afterConsent('Signal')).toEqual(result)
+    expect(electron.view.executeJavaScript).not.toHaveBeenCalled()
+    expect(verify).toHaveBeenCalledTimes(2)
+    expect(otherLines()).toEqual([failedLine(check)])
+  })
+
+  it.each([
+    ['protected', refused],
+    ['not-in-front', { ok: false, reason: 'not-in-front', app: 'signal.exe' }],
+    ['ok', { ok: false, reason: 'unavailable' }],
+    ['verify-failed', { ok: false, reason: 'unavailable' }]
+  ])('checks once more why Windows listed no such window: %s', async (check, result) => {
+    electron.getSources.mockResolvedValue([{ id: 'window:420:0' }])
+    verify.mockResolvedValueOnce('ok').mockResolvedValueOnce(check)
+
+    expect(await afterConsent('Signal')).toEqual(result)
+    // Not a second try, and no other way in.
+    expect(electron.getSources).toHaveBeenCalledOnce()
+    expect(verify).toHaveBeenCalledTimes(2)
+    expect(otherLines()).toEqual([failedLine('no-source')])
+  })
+
+  // What makes the capture itself fail after the target passed both checks.
+  const FRAME_FAILURES: [string, () => void][] = [
+    ['no-frame', () => void electron.view.executeJavaScript.mockRejectedValueOnce(new Error('NotReadableError: Signal'))],
+    [
+      'error',
+      () =>
+        void electron.view.session.setDisplayMediaRequestHandler.mockImplementationOnce(() => {
+          throw new Error('Signal')
+        })
+    ],
+    [
+      'timeout',
+      () => {
+        vi.spyOn(AbortSignal, 'timeout').mockImplementationOnce(() => {
+          const limit = new AbortController()
+          electron.view.executeJavaScript.mockImplementationOnce(() => {
+            limit.abort()
+
+            return new Promise(() => undefined)
+          })
+
+          return limit.signal
+        })
+      }
+    ]
+  ]
+
+  it.each(
+    FRAME_FAILURES.flatMap(([code, arrange]) =>
+      ([['ok', { ok: false, reason: 'unavailable' }], ['protected', refused],
+        // The target was in front when the capture began: a person who has moved on since did not cause it.
+        ['not-in-front', { ok: false, reason: 'unavailable' }]] as const).map(([check, result]) => [code, check, result, arrange] as const)
+    )
+  )('after %s, a last check that says %s decides only whether the app blocks screenshots', async (code, check, result, arrange) => {
+    primeImageCapture()
+    arrange()
+    verify.mockResolvedValueOnce('ok').mockResolvedValueOnce('ok').mockResolvedValueOnce(check)
+
+    expect(await afterConsent('Signal')).toEqual(result)
+    expect(electron.getSources).toHaveBeenCalledOnce()
+    expect(verify).toHaveBeenCalledTimes(3)
+    expect(otherLines()).toEqual([failedLine(code)])
+  })
+
+  it.each([
+    ['ok', { ok: false, reason: 'unavailable' }],
+    ['not-in-front', { ok: false, reason: 'not-in-front', app: 'signal.exe' }]
+  ])("asks again when the capture's own check gave no answer: %s", async (check, result) => {
+    primeImageCapture()
+    verify.mockResolvedValueOnce('ok').mockResolvedValueOnce('verify-failed').mockResolvedValueOnce(check)
+
+    expect(await afterConsent('Signal')).toEqual(result)
+    expect(electron.view.executeJavaScript).not.toHaveBeenCalled()
+    expect(otherLines()).toEqual([failedLine('verify-failed')])
+  })
+
+  it.each([
+    ['nobody was asked and the app left the front', 'notepad.exe', 'not-in-front', 'not-in-front'],
+    ['nobody was asked and the check gave no answer', 'notepad.exe', 'verify-failed', 'verify-failed'],
+    ['the check gave no answer after an allowed prompt', 'signal.exe', 'verify-failed', 'verify-failed'],
+    ['no app could be identified', 'applicationframehost.exe', null, 'unidentified']
+  ])('logs why nothing was captured when %s', async (_case, name, check, code) => {
+    primeImageCapture()
+    installOnWindows({ enabled: true, level: 'full' })
+    const { event, sender } = subscribe()
+
+    if (name === 'signal.exe') {confirm.mockResolvedValueOnce(answered('once', 'level'))}
+    if (check) {verify.mockResolvedValueOnce(check)}
+
+    expect(await invoke('capture', event, gesture(sender, name))).toEqual({ ok: false, reason: 'unavailable' })
+    untouched()
+    expect(otherLines()).toEqual([failedLine(code)])
+  })
+
+  it.each([
+    ['cancelled', 'signal.exe', {}],
+    ['blocked', 'notepad.exe', { guard: 'system' }]
+  ] as const)('logs nothing for a window that was %s: nothing failed', async (reason, name, extra) => {
+    installOnWindows()
+    const { event, sender } = subscribe()
+    expect(await invoke('capture', event, gesture(sender, name, extra))).toEqual({ ok: false, reason })
+    expect(otherLines()).toEqual([])
+  })
+
+  it.each(['blank', 'timeout'] as const)('is refused by the check of the capture that follows an early grab ending with %s', async code => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    try {
+      primeImageCapture()
+      electron.extractWindowText.mockResolvedValue(notepad)
+      installOnWindows({ enabled: true, chord: 'alt', level: 'full' })
+      ready()
+      const { event, sender } = subscribe()
+      verify.mockResolvedValueOnce('protected')
+      const requestId = chord(sender, { app: 'Notepad', seq: 9 })
+      const captured = invoke('capture', event, requestId)
+
+      if (code === 'blank') {electron.onGrab!({ type: 'grab', seq: 9, failed: code })} else {await vi.advanceTimersByTimeAsync(1_500)}
+      expect(await captured).toEqual({ ok: false, reason: 'protected', app: 'Notepad' })
+      expect(electron.view.executeJavaScript).not.toHaveBeenCalled()
+      expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
+      expect(otherLines()).toEqual([`[screenshot] appshot grab: ${code}`, failedLine('protected')])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the generic answer for a window nobody was asked about that left the front', async () => {
+    primeImageCapture()
+    installOnWindows()
+    const { event, sender } = subscribe()
+    verify.mockResolvedValueOnce('ok').mockResolvedValueOnce('not-in-front')
+
+    // The other notice says "after you allowed it", which nobody did.
+    expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: false, reason: 'unavailable' })
+    expect(otherLines()).toEqual([failedLine('not-in-front')])
   })
 })

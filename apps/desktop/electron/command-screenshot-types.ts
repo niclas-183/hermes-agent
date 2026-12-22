@@ -110,6 +110,11 @@ export interface ScreenshotWindow {
   app?: string
   /** Windows helper only: its verdict at the chord, over the title too, which it never sends; absent for an ordinary window. */
   guard?: WindowGuard
+  /**
+   * Windows helper only: the app keeps this window out of screenshots (its display affinity), so it is neither
+   * captured nor read by any method. Absent when it does not, or when Windows could not say.
+   */
+  protected?: true
   /** Windows helper only: the window rect in physical screen pixels. */
   bounds?: ScreenshotBounds
 }
@@ -120,6 +125,19 @@ export interface ScreenshotBounds {
   width: number
   height: number
 }
+
+/** What the helper's check of the target (`verifyForeground`) found; `verify-failed`: it gave no answer. */
+export type VerifyResult = 'ok' | 'not-in-front' | 'protected' | 'verify-failed'
+
+/**
+ * Why a selected window's capture came to nothing, for desktop.log: `unidentified`: nobody could say whose window
+ * it is, so nothing was tried; `no-source`: Windows did not list the window; `no-frame`: it was listed but gave no
+ * picture; the check's own answers; `error`: anything else that threw.
+ */
+export type CaptureFailure = 'unidentified' | 'no-source' | 'no-frame' | 'timeout' | 'cancelled' | 'error' | Exclude<VerifyResult, 'ok'>
+
+/** An app whose own setting for screenshots Hermes can name; its text is `protectedHints` in appshot-copy.ts. */
+export type ProtectionHint = 'signal'
 
 export type ScreenshotResult =
   | {
@@ -141,6 +159,8 @@ export type ScreenshotResult =
   | { ok: false; reason: 'not-in-front'; app: string }
   /** A Windows sign-in, UAC or security prompt: never captured, not even as a picture. */
   | { ok: false; reason: 'blocked' }
+  /** The app (its display name) blocks screenshots of its own window: neither captured nor read, whatever was allowed. */
+  | { ok: false; reason: 'protected'; app: string; hint?: ProtectionHint }
 export type ScreenshotFailure = Extract<ScreenshotResult, { ok: false }>
 
 /** The most window text one read returns; beyond it the read is `truncated`. */

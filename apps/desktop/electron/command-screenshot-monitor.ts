@@ -12,10 +12,11 @@ export interface CommandScreenshotCapture extends ScreenshotWindow {
   /**
    * Windows: the early-grab gate's answer (GrabGate in command-screenshot-monitor-win.cs). `allowed`:
    * the helper is grabbing the window now and names it on grab line `seq`; `consent`: main's own path
-   * decides; `skip`: not the chord the person set, or Hermes's own window, which main ignores. `gen` is
-   * the policy the gate used (0: none). All three or none.
+   * decides; `protected`: the same, for a window whose app blocks screenshots, which main refuses; `skip`: not
+   * the chord the person set, or Hermes's own window, which main ignores. `gen` is the policy the gate used
+   * (0: none). All three or none.
    */
-  gate?: 'allowed' | 'consent' | 'skip'
+  gate?: 'allowed' | 'consent' | 'protected' | 'skip'
   gen?: number
   seq?: number
   /** Windows: the chord key's time and this line's, in nanoseconds of `process.hrtime.bigint()`'s clock. */
@@ -45,7 +46,7 @@ const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outs
 const RAISED_REASONS: ReadonlySet<unknown> = new Set<RaisedReason>(['ok', 'stale', 'window', 'refused'])
 const STILL_CODE = /^(?:ok|window|0x[0-9A-F]{8})$/
 const GRAB_FAILURE_CODES: ReadonlySet<unknown> = new Set(GRAB_FAILURES)
-const GATES: ReadonlySet<unknown> = new Set(['allowed', 'consent', 'skip'])
+const GATES: ReadonlySet<unknown> = new Set(['allowed', 'consent', 'protected', 'skip'])
 // "<32 hex>.png"; the exact form is checked where the name is joined (appshot-grab.ts).
 const GRAB_NAME_MAX = 64
 
@@ -159,6 +160,8 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
     ...(isAppName(app) ? { app } : {}),
     ...(isGuard(guard) ? { guard } : {}),
+    // Only the helper's `true`: anything else is unknown, and the checks before the capture ask Windows again.
+    ...(message.protected === true ? { protected: true as const } : {}),
     ...(typeof x === 'number' && typeof y === 'number' ? { bounds: { x, y, width, height } } : {}),
     ...chordFields(message)
   }

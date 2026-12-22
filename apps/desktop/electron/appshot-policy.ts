@@ -13,9 +13,13 @@ import {
   type AppshotOptions,
   type AppshotPrompt,
   type AppshotScope,
+  type CaptureFailure,
   entryScope,
   offersChoice,
+  type ProtectionHint,
+  type ScreenshotFailure,
   type ScreenshotWindow,
+  type VerifyResult,
   type WindowGuard
 } from './command-screenshot-types'
 
@@ -287,6 +291,9 @@ export function changeOptions(options: AppshotOptions, change: unknown): Appshot
   }
 }
 
+/** The helper's exit codes besides 0 (TargetCheck in command-screenshot-monitor-win.cs); any other end is no answer. */
+const VERIFY_EXITS: ReadonlyMap<unknown, VerifyResult> = new Map([[1, 'not-in-front'], [3, 'protected']])
+
 /**
  * The helper polls up to 400 ms for the exact target to be in front (after "Allow" the prompt
  * hides and Windows hands the foreground back); the rest of the budget is the helper's start.
@@ -294,12 +301,16 @@ export function changeOptions(options: AppshotOptions, change: unknown): Appshot
  * A browser keeps its window and process when its tab changes, so the helper also judges the window's
  * class again: it fails when the window became a password manager's or a system one since the chord. A
  * sensitive SITE is not probed again: a switch to one after the probe is still captured.
+ *
+ * It also reads again whether the app blocks screenshots of the window, which it may have started to do since
+ * the chord; that answer wins, in front or not.
  */
-export function verifyForeground(helper: string, target: ScreenshotWindow): Promise<boolean> {
+export function verifyForeground(helper: string, target: ScreenshotWindow): Promise<VerifyResult> {
   const args = ['--verify', String(target.windowId), String(target.pid), String(target.ownerPid), target.process!,
     windowGuard(target) ?? 'none', ...WINDOW_GUARD_ARGS]
   return new Promise(resolve => {
-    execFile(helper, args, { timeout: 2000, windowsHide: true, shell: false }, error => resolve(!error))
+    execFile(helper, args, { timeout: 2000, windowsHide: true, shell: false }, error =>
+      resolve(error ? (VERIFY_EXITS.get(error.code) ?? 'verify-failed') : 'ok'))
   })
 }
 
@@ -308,18 +319,31 @@ export function targetName({ app, process = '' }: ScreenshotWindow): string {
   return app || process.replace(/\.exe$/, '')
 }
 
+/** The apps, by exe, whose setting for screenshots Hermes can name. */
+const PROTECTION_HINTS: ReadonlyMap<string, ProtectionHint> = new Map([['signal.exe', 'signal']])
+
+/** What a target whose app blocks screenshots comes to. */
+export function protectedFailure(target: ScreenshotWindow): ScreenshotFailure {
+  const hint = PROTECTION_HINTS.get(target.process ?? '')
+  return { ok: false, reason: 'protected', app: targetName(target), ...(hint ? { hint } : {}) }
+}
+
 /**
  * `entry` is what the question was about (a sensitive-list entry, or a password manager's exe), so
  * "Always allow" stores exactly that; null when nothing was asked, or when the question was about an
  * unknown site or a password manager no exe identifies: that answer is never remembered.
  *
  * `not-in-front`: the person allowed it, but the target was not back in front in time. `blocked`: a
- * Windows sign-in, UAC or security prompt, which nobody can allow.
+ * Windows sign-in, UAC or security prompt, which nobody can allow. `protected`: the app blocks screenshots
+ * of the window, at the chord (nothing was asked) or since. `unavailable`: anything else that kept it from being
+ * captured. Those three carry the reason for desktop.log (`code`).
+ *
+ * `asked`: the person answered a question about it; absent when nothing was asked.
  */
 export type AppshotApproval =
-  | { decision: 'once' | 'always'; entry: string | null; scope: AppshotScope }
-  | { decision: 'not-in-front'; entry: string | null }
-  | { decision: 'cancelled' | 'unavailable' | 'blocked'; entry: string | null }
+  | { decision: 'once' | 'always'; entry: string | null; scope: AppshotScope; asked?: true }
+  | { decision: 'not-in-front' | 'protected' | 'unavailable'; entry: string | null; code: CaptureFailure }
+  | { decision: 'cancelled' | 'blocked'; entry: string | null }
 
 /**
  * Whether a chord's window may be captured only after the person agrees, or never. The helper already
@@ -390,12 +414,14 @@ function passwordQuestion(name: string, { allowedPasswordManagers, level }: Apps
  * Decides before a window is captured at all, at every level: the picture is covered too. In this order:
  * 1. a Windows sign-in, UAC or security prompt is `blocked`, even one whose owner could not be identified,
  *    and before anything the person allowed;
- * 2. a password manager asks unless its exe is always allowed, before any probe and whatever the sensitive
+ * 2. a window whose app blocks screenshots is `protected`: Windows would give no picture of it, so asking
+ *    would promise one, and its text is no substitute;
+ * 3. a password manager asks unless its exe is always allowed, before any probe and whatever the sensitive
  *    list says, and its scope is `minimal` either way;
- * 3. while a sensitive site still asks or is allowed with a stored scope, `probe` reads a known browser's address bar
+ * 4. while a sensitive site still asks or is allowed with a stored scope, `probe` reads a known browser's address bar
  *    (null when it can't), and a password manager's host there asks as its title would. With no such site there
  *    is no probe, so then nothing tells a vault whose tab title does not name it;
- * 4. anything else asks by the sensitive list (`sensitiveQuestion`).
+ * 5. anything else asks by the sensitive list (`sensitiveQuestion`).
  * The scope is the narrowest of what applies: the stored one of the process and of the site, and the answer's
  * when there was a question. An answer gives everything only when its question offered that, and then only what
  * the question's level named: an Always at `info` must not turn into the window's text once the level is raised.
@@ -404,14 +430,15 @@ export async function approveAppshot(
   target: ScreenshotWindow,
   options: AppshotOptions,
   confirm: (question: AppshotPrompt) => Promise<AppshotAnswer>,
-  verify: (target: ScreenshotWindow) => Promise<boolean>,
+  verify: (target: ScreenshotWindow) => Promise<VerifyResult>,
   probe: (target: ScreenshotWindow) => Promise<string | null> = async () => null
 ): Promise<AppshotApproval> {
   const guard = windowGuard(target)
   if (guard === 'system') {return { decision: 'blocked', entry: null }}
   const name = target.process
   if (!target.pid || !target.ownerPid || !name || !target.bounds || name === 'applicationframehost.exe')
-    {return { decision: 'unavailable', entry: null }}
+    {return { decision: 'unavailable', entry: null, code: 'unidentified' }}
+  if (target.protected) {return { decision: 'protected', entry: null, code: 'protected' }}
   const probed = !guard && BROWSERS.has(name) && grabPolicy(options).pending.some(site)
   const url = probed ? await probe(target) : undefined
   const vault = guard === 'password' || (!!url && isPasswordManagerName(urlHost(url)))
@@ -421,7 +448,10 @@ export async function approveAppshot(
   if (decision !== 'once' && decision !== 'always') {return { decision: 'cancelled', entry }}
   // Without the choice a stored `minimal` applies, or the level is "Screenshot only", which offered nothing more.
   const approved = !prompt ? scope : offersChoice(prompt) && answer?.scope === 'level' && prompt.level !== 'image' ? prompt.level : 'minimal'
-  if (await verify(target)) {return { decision, entry, scope: approved }}
-  // Never another window: after an answered prompt, say why nothing came instead of the generic notice.
-  return { decision: prompt ? 'not-in-front' : 'unavailable', entry }
+  const checked = await verify(target)
+  if (checked === 'ok') {return { decision, entry, scope: approved, ...(prompt ? { asked: true as const } : {}) }}
+  // Never another window: after an answered prompt, say why nothing came instead of the generic notice. Only what
+  // the check found: one that gave no answer blames no window.
+  const told = checked === 'protected' || (checked === 'not-in-front' && prompt) ? checked : 'unavailable'
+  return { decision: told, entry, code: checked }
 }
