@@ -779,12 +779,34 @@ describe('how much an allowed entry gives', () => {
     }
   })
 
-  it('still asks about an unreadable address while another site asks', async () => {
-    const { approve, confirm } = deciding(answer('once', 'level'))
-    const options = alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'web.whatsapp.com', 'minimal')
+  it.each([
+    ['minimal', { level: 'full', choice: false }],
+    ['info', { level: 'info', choice: true }],
+    // No limit: the question and the answer are the level's.
+    ['full', { level: 'full', choice: true }]
+  ] as const)('still asks about an unreadable address while another site asks, and gives no more than a site allowed at %s', async (cap, offered) => {
+    const options = alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'web.whatsapp.com', cap)
 
-    expect(await approve(browser, options)).toEqual({ decision: 'once', entry: null, scope: 'full' })
-    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Google Chrome', level: 'full', choice: true })
+    for (const decision of ['once', 'always'] as const) {
+      for (const url of [null, 'example.com/%E0%A4%A']) {
+        // "Everything", sent even where the card did not offer it.
+        const { approve, confirm, probe, verify } = deciding(answer(decision, 'level'))
+        probe.mockResolvedValue(url)
+
+        expect(await approve(browser, options)).toEqual({ decision, entry: null, scope: cap })
+        expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown-site', app: 'Google Chrome', ...offered })
+        expect(confirm).toHaveBeenCalledBefore(verify)
+      }
+    }
+  })
+
+  it.each(['minimal', 'info'] as const)('asks about the site an undecodable path is on, without the limit of another site allowed at %s', async cap => {
+    const { approve, confirm, probe } = deciding(answer('always', 'level'))
+    probe.mockResolvedValue('mail.google.com/%E0%A4%A')
+    const options = alwaysAllow(onlySites('web.whatsapp.com', 'mail.google.com'), 'web.whatsapp.com', cap)
+
+    expect(await approve(browser, options)).toEqual({ decision: 'always', entry: 'mail.google.com', scope: 'full' })
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ kind: 'sensitive', app: 'mail.google.com', level: 'full', choice: true })
   })
 
   it.each([

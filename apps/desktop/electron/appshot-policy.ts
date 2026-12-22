@@ -356,7 +356,7 @@ const pendingSites = (options: AppshotOptions) => asks(options).filter(site)
  *    plain chrome.exe or msedge.exe, and the window's own id is a hash that names no site;
  * 3. the process. Asked last, because allowing a browser never covers a site shown in it.
  * The stored scope is the narrowest of the process's and the site's it is on. When the address can't be read and
- * no site asks, it may be any of the sites with a stored scope, so theirs count too.
+ * matches no site that still asks, it may be any of the sites with a stored scope, so theirs count too.
  * Under `minimal` there is nothing to choose; under `info` everything means no more than that, and the card says so.
  * The URL is matched here and dropped: it is never logged, stored or put in the question.
  */
@@ -364,7 +364,7 @@ function sensitiveQuestion(target: ScreenshotWindow, name: string, options: Apps
   const pending = pendingSites(options)
   const matched = url ? matchSite(url, pending) : null
   const unreadable = url !== undefined && !(url && isPlainAddress(url))
-  const applying = limitedSites(options).filter(item => (unreadable && pending.length === 0) || (!!url && matchSite(url, [item]) !== null))
+  const applying = limitedSites(options).filter(item => (unreadable && !matched) || (!!url && matchSite(url, [item]) !== null))
   const scopes = [name, ...applying].map(item => entryScope(options, item))
   const scope = scopes.includes('minimal') ? 'minimal' : scopes.includes('info') ? 'info' : 'full'
   const level = scope === 'info' && options.level === 'full' ? 'info' : options.level

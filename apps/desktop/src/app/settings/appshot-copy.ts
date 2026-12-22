@@ -41,13 +41,13 @@ const en = {
   frontText:
     'Hermes captures just the focused window you pressed the keys in. Other windows, apps and browser tabs are never included.',
   neverTitle: 'Never read, even in front',
-  never: ['Password fields', 'Text in password managers', 'Sign-in and admin prompts (UAC)'] as Three,
+  never: ['Password fields', 'Text in password manager apps', 'Sign-in and admin prompts (UAC)'] as Three,
   secretsTitle: 'Keys and tokens are hidden',
   secretsText:
     'API keys, tokens and passwords in the window text, title and links are removed on this PC before anything is sent. The picture itself is not changed.',
   askFirst: 'Sensitive apps and sites ask first',
   askFirstText:
-    'Messengers and email apps, and their websites, ask before anything is captured, even the picture. So do password managers, and from them never more than the picture and the app name is attached.',
+    'Messengers and email apps, and their websites, ask before anything is captured, even the picture. So do password manager apps and the vaults Hermes recognizes in a browser, and from them never more than the picture and the app name is attached.',
   shortcut: 'Shortcut',
   capture: 'Capture',
   level: 'What an appshot includes',
@@ -73,7 +73,7 @@ const en = {
   new: 'New chat',
   timing: 'Automatic uses the last chat you used in the past 60 seconds. Otherwise it starts a new draft.',
   sensitive: 'Sensitive apps and sites',
-  ask: 'These apps and websites ask before anything is captured, even the picture. Turn on Always allow to skip the question for one of them: it then gives at most the screenshot and the app name, unless you choose more. Password managers ask too, and are listed here once you always allow them.',
+  ask: 'These apps and websites ask before anything is captured, even the picture. Turn on Always allow to skip the question for one of them: it then gives at most the screenshot and the app name, unless you choose more. Password manager apps and the vaults Hermes recognizes in a browser ask too. Once you always allow such an app, it is listed here.',
   allow: 'Always allow',
   alwaysFor: (app: string) => `Always allow for ${app}`,
   scopeFor: (app: string) => `What to attach for ${app}`,
@@ -84,15 +84,15 @@ const en = {
   addHint: 'An app’s .exe file name, as Task Manager shows it under Details, or a website address, like mail.example.com or example.com/mail.',
   invalid: 'Enter a program file name that ends in .exe, like example.exe, or a website address, like mail.example.com.',
   duplicate: (app: string) => `${app} is already on the list.`,
-  addPasswordManager: 'Password managers always ask first. Once you always allow one, it is listed here.',
+  addPasswordManager: 'Password manager apps always ask first. Once you always allow one, it is listed here.',
   add: 'Add',
   reset: 'Reset list and permissions',
-  empty: 'No sensitive apps or websites on the list. Password managers still ask first, unless you always allow them.',
+  empty: 'No sensitive apps or websites on the list. Password manager apps still ask first, unless you always allow them.',
   website: 'Website',
   passwordManagerRow: 'Password manager. Never more than the screenshot and the app name.',
   blocked: 'Protected apps',
   blockedDesc:
-    'Hermes never attaches text, titles or addresses from password managers, even after you allow them. Windows sign-in, admin (UAC) and security prompts are never captured, not even the picture. This cannot be changed.',
+    'Hermes never attaches text, titles or addresses from password manager apps or the vaults it recognizes in a browser, even after you allow them. Windows sign-in, admin (UAC) and security prompts are never captured, not even the picture. This cannot be changed.',
   learnMore: 'Learn more',
   learnMoreDesc: 'How Hermes reads a window and hides secrets',
   learnRead:
@@ -103,7 +103,7 @@ const en = {
     'The picture itself is never changed. Anything visible on screen is in it, so check it before you send.',
   learnAdmin: 'Apps running as administrator give only the picture.',
   learnSites:
-    'To spot a sensitive website, Hermes checks the address in the browsers it knows before it asks, even with Screenshot only. This check neither sends nor stores the address. If a website on the list still asks and Hermes can’t read the address, for example because a website is installed as an app, it asks every time and offers only Allow once.',
+    'To spot a sensitive website, Hermes checks the address in the browsers it knows before it asks, even with Screenshot only. This check neither sends nor stores the address. If a website on the list still asks and Hermes can’t read the address, for example because a website is installed as an app, it asks every time and offers only Allow once. If another website on the list is limited to the screenshot and app name, it then attaches no more than that. Hermes asks about a password manager’s vault in a browser when the tab title names a password manager it knows. It also goes by the address, but only while a website on the list still asks or is limited in what it attaches. A vault it doesn’t recognize this way is captured without this question.',
   consentTitle: (app: string) => `${app} is marked as sensitive`,
   consentScope: {
     image: 'An appshot takes only the picture of this window.',
@@ -183,13 +183,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes erfasst nur das aktive Fenster, in dem Sie die Tasten gedrückt haben. Andere Fenster, Apps und Browser-Tabs sind nie dabei.',
     neverTitle: 'Nie gelesen, auch im Vordergrund',
-    never: ['Passwortfelder', 'Text in Passwort-Managern', 'Anmelde- und Administratorabfragen (UAC)'],
+    never: ['Passwortfelder', 'Text in Passwort-Manager-Apps', 'Anmelde- und Administratorabfragen (UAC)'],
     secretsTitle: 'Schlüssel und Tokens werden ausgeblendet',
     secretsText:
       'API-Schlüssel, Tokens und Passwörter im Fenstertext, im Titel und in Links werden auf diesem PC entfernt, bevor etwas gesendet wird. Das Bild selbst wird nicht verändert.',
     askFirst: 'Sensible Apps und Websites fragen zuerst',
     askFirstText:
-      'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser. Passwort-Manager fragen ebenfalls nach, und von ihnen wird nie mehr als das Bild und der App-Name angehängt.',
+      'Messenger und E-Mail-Apps fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Das gilt auch für ihre Websites im Browser. Passwort-Manager-Apps und Passwort-Tresore, die Hermes im Browser erkennt, fragen ebenfalls nach, und von ihnen wird nie mehr als das Bild und der App-Name angehängt.',
     shortcut: 'Tastenkürzel',
     capture: 'Aufnahme',
     level: 'Was ein Appshot enthält',
@@ -216,7 +216,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     timing:
       'Automatisch verwendet den zuletzt in den vergangenen 60 Sekunden genutzten Chat. Sonst entsteht ein neuer Entwurf.',
     sensitive: 'Sensible Apps und Websites',
-    ask: 'Diese Apps und Websites fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Mit „Immer erlauben“ entfällt die Frage für einen Eintrag: Angehängt werden dann höchstens der Screenshot und der App-Name, außer Sie wählen mehr. Passwort-Manager fragen ebenfalls nach und stehen hier, sobald Sie sie immer erlauben.',
+    ask: 'Diese Apps und Websites fragen nach, bevor irgendetwas aufgenommen wird, auch das Bild. Mit „Immer erlauben“ entfällt die Frage für einen Eintrag: Angehängt werden dann höchstens der Screenshot und der App-Name, außer Sie wählen mehr. Passwort-Manager-Apps und Passwort-Tresore, die Hermes im Browser erkennt, fragen ebenfalls nach. Sobald Sie eine solche App immer erlauben, steht sie hier.',
     allow: 'Immer erlauben',
     alwaysFor: app => `Immer erlauben für ${app}`,
     scopeFor: app => `Was angehängt wird für ${app}`,
@@ -227,15 +227,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Der Name der .exe-Datei der App, wie ihn der Task-Manager unter „Details“ zeigt, oder die Adresse einer Website, zum Beispiel mail.example.com oder example.com/mail.',
     invalid: 'Geben Sie einen Dateinamen ein, der auf .exe endet (zum Beispiel example.exe), oder eine Website-Adresse wie mail.example.com.',
     duplicate: app => `${app} steht schon auf der Liste.`,
-    addPasswordManager: 'Passwort-Manager fragen immer zuerst nach. Sobald Sie einen immer erlauben, steht er hier.',
+    addPasswordManager: 'Passwort-Manager-Apps fragen immer zuerst nach. Sobald Sie eine immer erlauben, steht sie hier.',
     add: 'Hinzufügen',
     reset: 'Liste und Freigaben zurücksetzen',
-    empty: 'Keine sensiblen Apps oder Websites auf der Liste. Passwort-Manager fragen weiterhin nach, außer Sie erlauben sie immer.',
+    empty: 'Keine sensiblen Apps oder Websites auf der Liste. Passwort-Manager-Apps fragen weiterhin nach, außer Sie erlauben sie immer.',
     website: 'Website',
     passwordManagerRow: 'Passwort-Manager. Nie mehr als der Screenshot und der App-Name.',
     blocked: 'Geschützte Apps',
     blockedDesc:
-      'Aus Passwort-Managern hängt Hermes nie Text, Titel oder Adressen an, auch nicht, nachdem Sie sie erlaubt haben. Anmelde-, Administrator- (UAC) und Sicherheitsabfragen von Windows werden nie aufgenommen, auch nicht als Bild. Das lässt sich nicht ändern.',
+      'Aus Passwort-Manager-Apps und aus Passwort-Tresoren, die es im Browser erkennt, hängt Hermes nie Text, Titel oder Adressen an, auch nicht, nachdem Sie sie erlaubt haben. Anmelde-, Administrator- (UAC) und Sicherheitsabfragen von Windows werden nie aufgenommen, auch nicht als Bild. Das lässt sich nicht ändern.',
     learnMore: 'Mehr erfahren',
     learnMoreDesc: 'Wie Hermes ein Fenster liest und Geheimnisse verbirgt',
     learnRead:
@@ -246,7 +246,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Das Bild selbst wird nie verändert. Was auf dem Bildschirm zu sehen ist, ist auch im Bild. Prüfen Sie es deshalb vor dem Senden.',
     learnAdmin: 'Apps, die als Administrator laufen, liefern nur das Bild.',
     learnSites:
-      'Um eine sensible Website zu erkennen, prüft Hermes in den Browsern, die es kennt, vor der Frage die Adresse, auch bei „Nur Screenshot“. Diese Prüfung sendet und speichert die Adresse nicht. Fragt noch eine Website auf der Liste nach und kann Hermes die Adresse nicht lesen, zum Beispiel bei einer als App installierten Website, fragt es jedes Mal nach und bietet nur „Einmal erlauben“ an.',
+      'Um eine sensible Website zu erkennen, prüft Hermes in den Browsern, die es kennt, vor der Frage die Adresse, auch bei „Nur Screenshot“. Diese Prüfung sendet und speichert die Adresse nicht. Fragt noch eine Website auf der Liste nach und kann Hermes die Adresse nicht lesen, zum Beispiel bei einer als App installierten Website, fragt es jedes Mal nach und bietet nur „Einmal erlauben“ an. Ist eine andere Website auf der Liste auf Screenshot und App-Name begrenzt, wird auch dann höchstens das angehängt. Bei einem Passwort-Tresor im Browser fragt Hermes nach, wenn der Tab-Titel einen Passwort-Manager nennt, den es kennt. Nach der Adresse richtet es sich dabei nur, solange auf der Liste eine Website steht, die noch nachfragt oder von der nicht alles angehängt werden darf. Einen Tresor, den es so nicht erkennt, nimmt es ohne diese Frage auf.',
     consentTitle: app => `${app} ist als sensibel markiert`,
     consentScope: {
       image: 'Ein Appshot nimmt nur das Bild dieses Fensters auf.',
@@ -323,13 +323,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes captura solo la ventana activa en la que pulsaste las teclas. Nunca incluye otras ventanas, apps ni pestañas del navegador.',
     neverTitle: 'Nunca se lee, ni siquiera en primer plano',
-    never: ['Campos de contraseña', 'Texto de los gestores de contraseñas', 'Avisos de inicio de sesión y de administrador (UAC)'],
+    never: ['Campos de contraseña', 'Texto de las apps de gestión de contraseñas', 'Avisos de inicio de sesión y de administrador (UAC)'],
     secretsTitle: 'Las claves y los tokens se ocultan',
     secretsText:
       'Las claves de API, los tokens y las contraseñas del texto de la ventana, del título y de los enlaces se eliminan en tu PC antes de enviar nada. La imagen en sí no se modifica.',
     askFirst: 'Las apps y webs sensibles preguntan antes',
     askFirstText:
-      'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen. Los gestores de contraseñas también, y de ellos nunca se adjunta más que la imagen y el nombre de la app.',
+      'Las apps de mensajería y correo, y sus webs, preguntan antes de capturar nada, ni siquiera la imagen. Las apps de gestión de contraseñas y las bóvedas que Hermes reconoce en un navegador también, y de ellas nunca se adjunta más que la imagen y el nombre de la app.',
     shortcut: 'Atajo',
     capture: 'Captura',
     level: 'Qué incluye un Appshot',
@@ -355,7 +355,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Nuevo chat',
     timing: 'Automático usa el último chat utilizado en los últimos 60 segundos. Si no hay ninguno, crea un borrador.',
     sensitive: 'Apps y webs sensibles',
-    ask: 'Estas apps y webs preguntan antes de capturar nada, ni siquiera la imagen. Activa Permitir siempre para que una de ellas deje de preguntar: entonces da como máximo la captura y el nombre de la app, salvo que elijas más. Los gestores de contraseñas también preguntan y aparecen aquí cuando los permites siempre.',
+    ask: 'Estas apps y webs preguntan antes de capturar nada, ni siquiera la imagen. Activa Permitir siempre para que una de ellas deje de preguntar: entonces da como máximo la captura y el nombre de la app, salvo que elijas más. Las apps de gestión de contraseñas y las bóvedas que Hermes reconoce en un navegador también preguntan. Cuando permites siempre una de esas apps, aparece aquí.',
     allow: 'Permitir siempre',
     alwaysFor: app => `Permitir siempre para ${app}`,
     scopeFor: app => `Qué se adjunta para ${app}`,
@@ -366,15 +366,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'El nombre del archivo .exe de la app, como aparece en Detalles del Administrador de tareas, o la dirección de una web, como mail.example.com o example.com/mail.',
     invalid: 'Escribe un nombre de archivo que termine en .exe, por ejemplo example.exe, o la dirección de una web, como mail.example.com.',
     duplicate: app => `${app} ya está en la lista.`,
-    addPasswordManager: 'Los gestores de contraseñas siempre preguntan antes. Cuando permites uno siempre, aparece aquí.',
+    addPasswordManager: 'Las apps de gestión de contraseñas siempre preguntan antes. Cuando permites una siempre, aparece aquí.',
     add: 'Añadir',
     reset: 'Restablecer lista y permisos',
-    empty: 'No hay apps ni webs sensibles en la lista. Los gestores de contraseñas siguen preguntando antes, salvo que los permitas siempre.',
+    empty: 'No hay apps ni webs sensibles en la lista. Las apps de gestión de contraseñas siguen preguntando antes, salvo que las permitas siempre.',
     website: 'Sitio web',
     passwordManagerRow: 'Gestor de contraseñas. Nunca más que la captura y el nombre de la app.',
     blocked: 'Apps protegidas',
     blockedDesc:
-      'Hermes nunca adjunta texto, títulos ni direcciones de los gestores de contraseñas, ni siquiera después de que los permitas. Los avisos de inicio de sesión, de administrador (UAC) y de seguridad de Windows no se capturan nunca, ni siquiera como imagen. Esto no se puede cambiar.',
+      'Hermes nunca adjunta texto, títulos ni direcciones de las apps de gestión de contraseñas ni de las bóvedas que reconoce en un navegador, ni siquiera después de que las permitas. Los avisos de inicio de sesión, de administrador (UAC) y de seguridad de Windows no se capturan nunca, ni siquiera como imagen. Esto no se puede cambiar.',
     learnMore: 'Más información',
     learnMoreDesc: 'Cómo lee Hermes una ventana y oculta secretos',
     learnRead:
@@ -385,7 +385,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'La imagen nunca se modifica. Lo que se ve en pantalla está en ella, así que revísala antes de enviar.',
     learnAdmin: 'Las apps que se ejecutan como administrador solo dan la imagen.',
     learnSites:
-      'Para reconocer una web sensible, Hermes mira la dirección en los navegadores que conoce antes de preguntar, incluso con Solo captura. Esta comprobación no envía ni guarda la dirección. Si alguna web de la lista sigue preguntando y Hermes no puede leer la dirección, por ejemplo porque la web está instalada como app, pregunta cada vez y solo ofrece Permitir una vez.',
+      'Para reconocer una web sensible, Hermes mira la dirección en los navegadores que conoce antes de preguntar, incluso con Solo captura. Esta comprobación no envía ni guarda la dirección. Si alguna web de la lista sigue preguntando y Hermes no puede leer la dirección, por ejemplo porque la web está instalada como app, pregunta cada vez y solo ofrece Permitir una vez. Si otra web de la lista está limitada a la captura y el nombre de la app, tampoco entonces se adjunta más que eso. Hermes pregunta por la bóveda de un gestor de contraseñas en un navegador cuando el título de la pestaña nombra un gestor que conoce. También se guía por la dirección, pero solo mientras alguna web de la lista siga preguntando o tenga limitado lo que se adjunta. Una bóveda que no reconoce así se captura sin esta pregunta.',
     consentTitle: app => `${app} está marcada como sensible`,
     consentScope: {
       image: 'Un Appshot toma solo la imagen de esta ventana.',
@@ -462,13 +462,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes ne capture que la fenêtre active dans laquelle vous avez appuyé sur les touches. Les autres fenêtres, applis et onglets du navigateur n’en font jamais partie.',
     neverTitle: 'Jamais lu, même au premier plan',
-    never: ['Les champs de mot de passe', 'Le texte des gestionnaires de mots de passe', 'Les invites de connexion et d’administrateur (UAC)'],
+    never: ['Les champs de mot de passe', 'Le texte des applis de gestion de mots de passe', 'Les invites de connexion et d’administrateur (UAC)'],
     secretsTitle: 'Les clés et les jetons sont masqués',
     secretsText:
       'Les clés d’API, jetons et mots de passe présents dans le texte de la fenêtre, le titre et les liens sont supprimés sur votre PC avant tout envoi. L’image elle-même n’est pas modifiée.',
     askFirst: 'Les applis et sites sensibles demandent d’abord',
     askFirstText:
-      'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image. Les gestionnaires de mots de passe aussi, et jamais plus que leur image et le nom de l’appli n’est joint.',
+      'Les messageries et les applis de courriel, ainsi que leurs sites web, demandent avant toute capture, même de l’image. Les applis de gestion de mots de passe et les coffres que Hermes reconnaît dans un navigateur aussi, et jamais plus que leur image et le nom de l’appli n’est joint.',
     shortcut: 'Raccourci',
     capture: 'Capture',
     level: 'Contenu d’un Appshot',
@@ -495,7 +495,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     timing:
       'Le mode automatique choisit la dernière discussion utilisée dans les 60 dernières secondes. Sinon, il crée un brouillon.',
     sensitive: 'Applis et sites sensibles',
-    ask: 'Ces applis et sites web demandent avant toute capture, même de l’image. Activez Toujours autoriser pour que l’un d’eux ne demande plus : il donne alors au plus la capture et le nom de l’appli, sauf si vous choisissez davantage. Les gestionnaires de mots de passe demandent aussi et apparaissent ici une fois que vous les autorisez toujours.',
+    ask: 'Ces applis et sites web demandent avant toute capture, même de l’image. Activez Toujours autoriser pour que l’un d’eux ne demande plus : il donne alors au plus la capture et le nom de l’appli, sauf si vous choisissez davantage. Les applis de gestion de mots de passe et les coffres que Hermes reconnaît dans un navigateur demandent aussi. Une fois que vous autorisez toujours une de ces applis, elle apparaît ici.',
     allow: 'Toujours autoriser',
     alwaysFor: app => `Toujours autoriser pour ${app}`,
     scopeFor: app => `Ce qui est joint pour ${app}`,
@@ -506,15 +506,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Le nom du fichier .exe de l’appli, tel qu’il apparaît dans l’onglet Détails du Gestionnaire des tâches, ou l’adresse d’un site, comme mail.example.com ou example.com/mail.',
     invalid: 'Saisissez un nom de fichier se terminant par .exe, par exemple example.exe, ou l’adresse d’un site, comme mail.example.com.',
     duplicate: app => `${app} est déjà dans la liste.`,
-    addPasswordManager: 'Les gestionnaires de mots de passe demandent toujours d’abord. Une fois que vous en autorisez un toujours, il apparaît ici.',
+    addPasswordManager: 'Les applis de gestion de mots de passe demandent toujours d’abord. Une fois que vous en autorisez une toujours, elle apparaît ici.',
     add: 'Ajouter',
     reset: 'Réinitialiser la liste et les autorisations',
-    empty: 'Aucune appli ni aucun site sensible dans la liste. Les gestionnaires de mots de passe demandent encore avant, sauf si vous les autorisez toujours.',
+    empty: 'Aucune appli ni aucun site sensible dans la liste. Les applis de gestion de mots de passe demandent encore avant, sauf si vous les autorisez toujours.',
     website: 'Site web',
     passwordManagerRow: 'Gestionnaire de mots de passe. Jamais plus que la capture et le nom de l’appli.',
     blocked: 'Applis protégées',
     blockedDesc:
-      'Hermes ne joint jamais le texte, le titre ni l’adresse d’un gestionnaire de mots de passe, même après votre autorisation. Les invites de connexion, d’administrateur (UAC) et de sécurité de Windows ne sont jamais capturées, pas même en image. Ce réglage ne peut pas être modifié.',
+      'Hermes ne joint jamais le texte, le titre ni l’adresse d’une appli de gestion de mots de passe ou d’un coffre qu’il reconnaît dans un navigateur, même après votre autorisation. Les invites de connexion, d’administrateur (UAC) et de sécurité de Windows ne sont jamais capturées, pas même en image. Ce réglage ne peut pas être modifié.',
     learnMore: 'En savoir plus',
     learnMoreDesc: 'Comment Hermes lit une fenêtre et masque les secrets',
     learnRead:
@@ -525,7 +525,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'L’image elle-même n’est jamais modifiée. Tout ce qui est visible à l’écran s’y trouve : vérifiez-la avant l’envoi.',
     learnAdmin: 'Les applis exécutées en tant qu’administrateur ne donnent que l’image.',
     learnSites:
-      'Pour repérer un site sensible, Hermes vérifie l’adresse dans les navigateurs qu’il connaît avant de demander, même avec Capture seule. Cette vérification n’envoie pas l’adresse et ne la conserve pas. Si un site de la liste demande encore et que Hermes ne peut pas lire l’adresse, par exemple parce qu’un site est installé comme appli, il demande à chaque fois et propose seulement Autoriser une fois.',
+      'Pour repérer un site sensible, Hermes vérifie l’adresse dans les navigateurs qu’il connaît avant de demander, même avec Capture seule. Cette vérification n’envoie pas l’adresse et ne la conserve pas. Si un site de la liste demande encore et que Hermes ne peut pas lire l’adresse, par exemple parce qu’un site est installé comme appli, il demande à chaque fois et propose seulement Autoriser une fois. Si un autre site de la liste est limité à la capture et au nom de l’appli, rien de plus n’est joint dans ce cas non plus. Pour le coffre d’un gestionnaire de mots de passe dans un navigateur, Hermes demande lorsque le titre de l’onglet nomme un gestionnaire qu’il connaît. Il se fie aussi à l’adresse, mais seulement tant qu’un site de la liste demande encore ou que ce qui en est joint est limité. Un coffre qu’il ne reconnaît pas ainsi est capturé sans cette question.',
     consentTitle: app => `${app} est marquée comme sensible`,
     consentScope: {
       image: 'Un Appshot prend seulement l’image de cette fenêtre.',
@@ -602,13 +602,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes снимает только активное окно, в котором вы нажали клавиши. Другие окна, приложения и вкладки браузера никогда не попадают в снимок.',
     neverTitle: 'Не читается даже в активном окне',
-    never: ['Поля паролей', 'Текст в менеджерах паролей', 'Запросы входа и прав администратора (UAC)'],
+    never: ['Поля паролей', 'Текст в приложениях-менеджерах паролей', 'Запросы входа и прав администратора (UAC)'],
     secretsTitle: 'Ключи и токены скрываются',
     secretsText:
       'Ключи API, токены и пароли в тексте окна, заголовке и ссылках удаляются на вашем ПК, прежде чем что-либо будет отправлено. Само изображение не изменяется.',
     askFirst: 'Конфиденциальные приложения и сайты спрашивают заранее',
     askFirstText:
-      'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением. Менеджеры паролей тоже спрашивают, и от них никогда не прикрепляется ничего, кроме изображения и названия приложения.',
+      'Мессенджеры и почтовые приложения, а также их сайты, спрашивают перед любым снимком, даже перед изображением. Приложения-менеджеры паролей и хранилища паролей, которые Hermes распознаёт в браузере, тоже спрашивают, и от них никогда не прикрепляется ничего, кроме изображения и названия приложения.',
     shortcut: 'Сочетание клавиш',
     capture: 'Снимок',
     level: 'Содержимое Appshot',
@@ -634,7 +634,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'Новый чат',
     timing: 'Автоматически выбирается последний чат, открытый за последние 60 секунд. Иначе создаётся новый черновик.',
     sensitive: 'Конфиденциальные приложения и сайты',
-    ask: 'Эти приложения и сайты спрашивают перед любым снимком, даже перед изображением. Включите «Разрешать всегда», чтобы приложение или сайт больше не спрашивали: тогда прикрепляется не более чем снимок и название приложения, если вы не выберете больше. Менеджеры паролей тоже спрашивают и появляются здесь, когда вы разрешаете их всегда.',
+    ask: 'Эти приложения и сайты спрашивают перед любым снимком, даже перед изображением. Включите «Разрешать всегда», чтобы приложение или сайт больше не спрашивали: тогда прикрепляется не более чем снимок и название приложения, если вы не выберете больше. Приложения-менеджеры паролей и хранилища паролей, которые Hermes распознаёт в браузере, тоже спрашивают. Когда вы разрешите такое приложение всегда, оно появится здесь.',
     allow: 'Разрешать всегда',
     alwaysFor: app => `Разрешать всегда для ${app}`,
     scopeFor: app => `Что прикрепить: ${app}`,
@@ -645,15 +645,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'Имя файла .exe приложения, как на вкладке «Подробности» диспетчера задач, или адрес сайта, например mail.example.com или example.com/mail.',
     invalid: 'Введите имя файла, оканчивающееся на .exe, например example.exe, или адрес сайта, например mail.example.com.',
     duplicate: app => `${app} уже в списке.`,
-    addPasswordManager: 'Менеджеры паролей всегда спрашивают заранее. Когда вы разрешите один из них всегда, он появится здесь.',
+    addPasswordManager: 'Приложения-менеджеры паролей всегда спрашивают заранее. Когда вы разрешите одно из них всегда, оно появится здесь.',
     add: 'Добавить',
     reset: 'Сбросить список и разрешения',
-    empty: 'В списке нет конфиденциальных приложений и сайтов. Менеджеры паролей по-прежнему спрашивают заранее, если вы не разрешили их всегда.',
+    empty: 'В списке нет конфиденциальных приложений и сайтов. Приложения-менеджеры паролей по-прежнему спрашивают заранее, если вы не разрешили их всегда.',
     website: 'Сайт',
     passwordManagerRow: 'Менеджер паролей. Ничего, кроме снимка и названия приложения.',
     blocked: 'Защищённые приложения',
     blockedDesc:
-      'Hermes никогда не прикрепляет текст, заголовки и адреса из менеджеров паролей, даже после вашего разрешения. Запросы входа, прав администратора (UAC) и безопасности Windows никогда не снимаются, даже как изображение. Это нельзя изменить.',
+      'Hermes никогда не прикрепляет текст, заголовки и адреса из приложений-менеджеров паролей и из хранилищ паролей, которые он распознаёт в браузере, даже после вашего разрешения. Запросы входа, прав администратора (UAC) и безопасности Windows никогда не снимаются, даже как изображение. Это нельзя изменить.',
     learnMore: 'Подробнее',
     learnMoreDesc: 'Как Hermes читает окно и скрывает секреты',
     learnRead:
@@ -664,7 +664,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       'Само изображение никогда не изменяется. Всё, что видно на экране, попадёт в него, поэтому проверьте его перед отправкой.',
     learnAdmin: 'Приложения, запущенные от имени администратора, дают только изображение.',
     learnSites:
-      'Чтобы распознать конфиденциальный сайт, Hermes перед вопросом проверяет адрес в известных ему браузерах, даже в режиме «Только снимок». При этой проверке адрес не отправляется и не сохраняется. Если какой-либо сайт из списка ещё спрашивает, а адрес прочитать не удаётся, например когда сайт установлен как приложение, Hermes спрашивает каждый раз и предлагает только «Разрешить один раз».',
+      'Чтобы распознать конфиденциальный сайт, Hermes перед вопросом проверяет адрес в известных ему браузерах, даже в режиме «Только снимок». При этой проверке адрес не отправляется и не сохраняется. Если какой-либо сайт из списка ещё спрашивает, а адрес прочитать не удаётся, например когда сайт установлен как приложение, Hermes спрашивает каждый раз и предлагает только «Разрешить один раз». Если другой сайт из списка ограничен снимком и названием приложения, то и в этом случае прикрепляется не более этого. О хранилище паролей в браузере Hermes спрашивает, когда в заголовке вкладки указан известный ему менеджер паролей. Адрес он тоже учитывает, но только пока в списке есть сайт, который ещё спрашивает или для которого ограничено, что прикреплять. Хранилище, которое он так не распознал, снимается без этого вопроса.',
     consentTitle: app => `${app} отмечено как конфиденциальное`,
     consentScope: {
       image: 'Appshot сохранит только изображение этого окна.',
@@ -741,13 +741,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'Hermes が撮影するのは、キーを押したときの最前面のウィンドウだけです。他のウィンドウ、アプリ、ブラウザーのタブは含まれません。',
     neverTitle: '最前面でも読み取らないもの',
-    never: ['パスワード欄', 'パスワードマネージャーのテキスト', 'サインインと管理者（UAC）の確認画面'],
+    never: ['パスワード欄', 'パスワードマネージャーアプリのテキスト', 'サインインと管理者（UAC）の確認画面'],
     secretsTitle: 'キーとトークンは隠されます',
     secretsText:
       'ウィンドウのテキスト、タイトル、リンクに含まれる API キー、トークン、パスワードは、何かを送信する前にこの PC 上で削除されます。画像自体は加工されません。',
     askFirst: '機密アプリとサイトは事前に確認します',
     askFirstText:
-      'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。パスワードマネージャーでも確認し、画像とアプリ名以外が添付されることはありません。',
+      'メッセージアプリとメールアプリ（ブラウザーで開く Web 版を含む）では、画像も含めて何かを撮影する前に確認します。パスワードマネージャーアプリと、Hermes がブラウザーで認識したボールトでも確認し、画像とアプリ名以外が添付されることはありません。',
     shortcut: 'ショートカット',
     capture: '撮影',
     level: 'Appshot に含める内容',
@@ -772,7 +772,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新規チャット',
     timing: '自動では過去60秒間に最後に使ったチャットを選びます。なければ新しい下書きを作成します。',
     sensitive: '機密アプリとサイト',
-    ask: 'これらのアプリと Web サイトでは、画像も含めて何かを撮影する前に確認します。「常に許可」をオンにすると、その項目では確認しません。その場合、ほかを選ばない限り、添付されるのはスクリーンショットとアプリ名までです。パスワードマネージャーでも確認し、「常に許可」にしたものはここに表示されます。',
+    ask: 'これらのアプリと Web サイトでは、画像も含めて何かを撮影する前に確認します。「常に許可」をオンにすると、その項目では確認しません。その場合、ほかを選ばない限り、添付されるのはスクリーンショットとアプリ名までです。パスワードマネージャーアプリと、Hermes がブラウザーで認識したボールトでも確認します。「常に許可」にしたパスワードマネージャーアプリは、ここに表示されます。',
     allow: '常に許可',
     alwaysFor: app => `${app} を常に許可`,
     scopeFor: app => `${app} で添付する内容`,
@@ -783,15 +783,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'アプリの .exe ファイル名（タスク マネージャーの「詳細」タブで確認できます）、または Web サイトのアドレス（例: mail.example.com、example.com/mail）です。',
     invalid: '.exe で終わるファイル名（例: example.exe）か、Web サイトのアドレス（例: mail.example.com）を入力してください。',
     duplicate: app => `${app} はすでにリストにあります。`,
-    addPasswordManager: 'パスワードマネージャーは必ず事前に確認します。「常に許可」にすると、ここに表示されます。',
+    addPasswordManager: 'パスワードマネージャーアプリは必ず事前に確認します。「常に許可」にすると、ここに表示されます。',
     add: '追加',
     reset: 'リストと許可をリセット',
-    empty: 'リストに機密アプリや Web サイトはありません。パスワードマネージャーは、「常に許可」にしない限り、引き続き事前に確認します。',
+    empty: 'リストに機密アプリや Web サイトはありません。パスワードマネージャーアプリは、「常に許可」にしない限り、引き続き事前に確認します。',
     website: 'Web サイト',
     passwordManagerRow: 'パスワードマネージャー。スクリーンショットとアプリ名以外は添付されません。',
     blocked: '保護されたアプリ',
     blockedDesc:
-      'パスワードマネージャーのテキスト、タイトル、アドレスは、許可した後でも添付しません。Windows のサインイン・管理者（UAC）・セキュリティの確認画面は、画像も含めて一切撮影しません。この設定は変更できません。',
+      'パスワードマネージャーアプリと、Hermes がブラウザーで認識したボールトのテキスト、タイトル、アドレスは、許可した後でも添付しません。Windows のサインイン・管理者（UAC）・セキュリティの確認画面は、画像も含めて一切撮影しません。この設定は変更できません。',
     learnMore: '詳細',
     learnMoreDesc: 'Hermes がウィンドウを読み取り、機密情報を隠すしくみ',
     learnRead:
@@ -802,7 +802,7 @@ const COPY: Record<BundledLocale, typeof en> = {
       '画像自体は加工されません。画面に表示されているものはすべて画像に含まれるため、送信前に確認してください。',
     learnAdmin: '管理者として実行中のアプリからは画像のみ取得します。',
     learnSites:
-      '機密の Web サイトを見分けるため、Hermes は確認の前に、対応しているブラウザーのアドレスを調べます（「画像のみ」でも同様）。この照合でアドレスが送信されたり保存されたりすることはありません。リスト内にまだ確認する Web サイトがあり、アドレスを読み取れない場合（Web サイトをアプリとしてインストールしている場合など）は、毎回確認し、選べる許可は「今回のみ許可」だけです。',
+      '機密の Web サイトを見分けるため、Hermes は確認の前に、対応しているブラウザーのアドレスを調べます（「画像のみ」でも同様）。この照合でアドレスが送信されたり保存されたりすることはありません。リスト内にまだ確認する Web サイトがあり、アドレスを読み取れない場合（Web サイトをアプリとしてインストールしている場合など）は、毎回確認し、選べる許可は「今回のみ許可」だけです。リスト内の別の Web サイトがスクリーンショットとアプリ名だけに制限されている場合は、このときもそれ以外は添付されません。ブラウザーで開いたパスワードマネージャーのボールトについては、タブのタイトルに Hermes が知っているパスワードマネージャーの名前があれば確認します。アドレスでも判断しますが、リスト内に、まだ確認する Web サイトか、添付する内容が制限された Web サイトがある間だけです。この方法で認識できないボールトは、この確認なしで撮影されます。',
     consentTitle: app => `${app} は機密アプリに指定されています`,
     consentScope: {
       image: 'Appshot はこのウィンドウの画像だけを撮影します。',
@@ -877,13 +877,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontTitle: '仅最前面的窗口',
     frontText: 'Hermes 只截取你按下快捷键时最前面的那个窗口。其他窗口、应用和浏览器标签页都不会包含在内。',
     neverTitle: '即使在最前面也不读取',
-    never: ['密码字段', '密码管理器中的文本', '登录和管理员提示（UAC）'],
+    never: ['密码字段', '密码管理器应用中的文本', '登录和管理员提示（UAC）'],
     secretsTitle: '密钥和令牌会被隐藏',
     secretsText:
       '在发送任何内容之前，窗口文本、标题和链接中的 API 密钥、令牌和密码会在你的电脑上被移除。图片本身不会被修改。',
     askFirst: '敏感应用和网站会先询问',
     askFirstText:
-      '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。密码管理器也会先询问，并且最多只附加图片和应用名称。',
+      '聊天和邮件应用（包括它们的网页版）在截取任何内容之前都会先询问，包括图片。密码管理器应用，以及 Hermes 在浏览器中识别出的密码保险库，也会先询问，并且最多只附加图片和应用名称。',
     shortcut: '快捷键',
     capture: '截取',
     level: 'Appshot 包含的内容',
@@ -907,7 +907,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新建聊天',
     timing: '自动选择过去 60 秒内最近使用的聊天，否则创建新草稿。',
     sensitive: '敏感应用和网站',
-    ask: '这些应用和网站在截取任何内容之前都会先询问，包括图片。开启“始终允许”后，该项不再询问，并且最多只附加截图和应用名称，除非你选择更多。密码管理器也会先询问，始终允许后会列在这里。',
+    ask: '这些应用和网站在截取任何内容之前都会先询问，包括图片。开启“始终允许”后，该项不再询问，并且最多只附加截图和应用名称，除非你选择更多。密码管理器应用，以及 Hermes 在浏览器中识别出的密码保险库，也会先询问。始终允许某个密码管理器应用后，它会列在这里。',
     allow: '始终允许',
     alwaysFor: app => `始终允许 ${app}`,
     scopeFor: app => `${app} 的附加内容`,
@@ -918,15 +918,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: '应用的 .exe 文件名（可在任务管理器的“详细信息”中找到），或网站地址，例如 mail.example.com 或 example.com/mail。',
     invalid: '请输入以 .exe 结尾的文件名（例如 example.exe），或网站地址（例如 mail.example.com）。',
     duplicate: app => `${app} 已在列表中。`,
-    addPasswordManager: '密码管理器始终会先询问。将其设为始终允许后，会列在这里。',
+    addPasswordManager: '密码管理器应用始终会先询问。将其设为始终允许后，会列在这里。',
     add: '添加',
     reset: '重置列表和权限',
-    empty: '列表中没有敏感应用或网站。密码管理器仍会先询问，除非你始终允许它们。',
+    empty: '列表中没有敏感应用或网站。密码管理器应用仍会先询问，除非你始终允许它们。',
     website: '网站',
     passwordManagerRow: '密码管理器。最多只附加截图和应用名称。',
     blocked: '受保护的应用',
     blockedDesc:
-      'Hermes 从不附加密码管理器中的文本、标题或地址，即使你已允许。Windows 登录、管理员（UAC）和安全提示从不截取，连图片也不会。此设置无法更改。',
+      '对于密码管理器应用，以及在浏览器中识别出的密码保险库，Hermes 从不附加其中的文本、标题或地址，即使你已允许。Windows 登录、管理员（UAC）和安全提示从不截取，连图片也不会。此设置无法更改。',
     learnMore: '了解更多',
     learnMoreDesc: 'Hermes 如何读取窗口并隐藏机密',
     learnRead:
@@ -936,7 +936,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: '图片本身不会被修改。屏幕上可见的内容都会出现在图片中，请在发送前检查。',
     learnAdmin: '以管理员身份运行的应用只提供图片。',
     learnSites:
-      '为了识别敏感网站，Hermes 会在询问前检查它所识别的浏览器中的地址，即使选择了“仅截图”也是如此。这项检查不会发送或保存地址。如果列表中仍有需要询问的网站，而 Hermes 无法读取地址（例如网站已安装为应用），它每次都会询问，并且只提供“允许一次”。',
+      '为了识别敏感网站，Hermes 会在询问前检查它所识别的浏览器中的地址，即使选择了“仅截图”也是如此。这项检查不会发送或保存地址。如果列表中仍有需要询问的网站，而 Hermes 无法读取地址（例如网站已安装为应用），它每次都会询问，并且只提供“允许一次”。如果列表中另一个网站仅限附加截图和应用名称，此时也不会附加更多内容。对于浏览器中的密码保险库，当标签页标题中出现 Hermes 已知的密码管理器名称时，它会先询问。它也会根据地址判断，但仅限于列表中还有网站需要询问，或还有网站限制了附加内容的时候。未能以这种方式识别的保险库会直接截取，不会有这项询问。',
     consentTitle: app => `${app} 已被标记为敏感应用`,
     consentScope: {
       image: 'Appshot 只会截取此窗口的图片。',
@@ -1010,13 +1010,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontTitle: '僅限最前方的視窗',
     frontText: 'Hermes 只擷取你按下快速鍵時最前方的那個視窗。其他視窗、應用程式和瀏覽器分頁都不會包含在內。',
     neverTitle: '即使在最前方也不讀取',
-    never: ['密碼欄位', '密碼管理工具中的文字', '登入和系統管理員提示（UAC）'],
+    never: ['密碼欄位', '密碼管理應用程式中的文字', '登入和系統管理員提示（UAC）'],
     secretsTitle: '金鑰和權杖會被隱藏',
     secretsText:
       '在傳送任何內容之前，視窗文字、標題和連結中的 API 金鑰、權杖和密碼會在你的電腦上被移除。圖片本身不會被修改。',
     askFirst: '敏感應用程式和網站會先詢問',
     askFirstText:
-      '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。密碼管理工具也會先詢問，而且最多只附加圖片和應用程式名稱。',
+      '通訊和電子郵件應用程式（包括它們的網頁版）在擷取任何內容前都會先詢問，包括圖片。密碼管理應用程式，以及 Hermes 在瀏覽器中辨識出的密碼保險庫，也會先詢問，而且最多只附加圖片和應用程式名稱。',
     shortcut: '快速鍵',
     capture: '擷取',
     level: 'Appshot 包含的內容',
@@ -1040,7 +1040,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: '新增聊天',
     timing: '自動選擇過去 60 秒內最近使用的聊天，否則建立新草稿。',
     sensitive: '敏感應用程式和網站',
-    ask: '這些應用程式和網站在擷取任何內容前都會先詢問，包括圖片。開啟「一律允許」後，該項目就不再詢問，而且最多只附加截圖和應用程式名稱，除非你選擇更多。密碼管理工具也會先詢問，一律允許後會列在這裡。',
+    ask: '這些應用程式和網站在擷取任何內容前都會先詢問，包括圖片。開啟「一律允許」後，該項目就不再詢問，而且最多只附加截圖和應用程式名稱，除非你選擇更多。密碼管理應用程式，以及 Hermes 在瀏覽器中辨識出的密碼保險庫，也會先詢問。一律允許某個密碼管理應用程式後，它會列在這裡。',
     allow: '一律允許',
     alwaysFor: app => `一律允許 ${app}`,
     scopeFor: app => `${app} 的附加內容`,
@@ -1051,15 +1051,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: '應用程式的 .exe 檔名（可在工作管理員的「詳細資料」中找到），或網站網址，例如 mail.example.com 或 example.com/mail。',
     invalid: '請輸入以 .exe 結尾的檔名（例如 example.exe），或網站網址（例如 mail.example.com）。',
     duplicate: app => `${app} 已在清單中。`,
-    addPasswordManager: '密碼管理工具一律會先詢問。將其設為一律允許後，會列在這裡。',
+    addPasswordManager: '密碼管理應用程式一律會先詢問。將其設為一律允許後，會列在這裡。',
     add: '新增',
     reset: '重設清單和權限',
-    empty: '清單中沒有敏感應用程式或網站。密碼管理工具仍會先詢問，除非你一律允許它們。',
+    empty: '清單中沒有敏感應用程式或網站。密碼管理應用程式仍會先詢問，除非你一律允許它們。',
     website: '網站',
     passwordManagerRow: '密碼管理工具。最多只附加截圖和應用程式名稱。',
     blocked: '受保護的應用程式',
     blockedDesc:
-      'Hermes 從不附加密碼管理工具中的文字、標題或網址，即使你已允許。Windows 登入、系統管理員（UAC）和安全性提示一律不擷取，連圖片也不會。此設定無法變更。',
+      '對於密碼管理應用程式，以及在瀏覽器中辨識出的密碼保險庫，Hermes 從不附加其中的文字、標題或網址，即使你已允許。Windows 登入、系統管理員（UAC）和安全性提示一律不擷取，連圖片也不會。此設定無法變更。',
     learnMore: '深入了解',
     learnMoreDesc: 'Hermes 如何讀取視窗並隱藏機密',
     learnRead:
@@ -1069,7 +1069,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: '圖片本身不會被修改。螢幕上可見的內容都會出現在圖片中，請在傳送前檢查。',
     learnAdmin: '以系統管理員身分執行的應用程式只提供圖片。',
     learnSites:
-      '為了辨識敏感網站，Hermes 會在詢問前檢查它所認得的瀏覽器中的網址，即使選擇「僅截圖」也一樣。這項檢查不會傳送或儲存網址。如果清單中仍有需要詢問的網站，而 Hermes 無法讀取網址（例如網站已安裝為應用程式），它每次都會詢問，而且只提供「允許一次」。',
+      '為了辨識敏感網站，Hermes 會在詢問前檢查它所認得的瀏覽器中的網址，即使選擇「僅截圖」也一樣。這項檢查不會傳送或儲存網址。如果清單中仍有需要詢問的網站，而 Hermes 無法讀取網址（例如網站已安裝為應用程式），它每次都會詢問，而且只提供「允許一次」。如果清單中另一個網站僅限附加截圖和應用程式名稱，此時也不會附加更多內容。對於瀏覽器中的密碼保險庫，當分頁標題中出現 Hermes 已知的密碼管理工具名稱時，它會先詢問。它也會根據網址判斷，但僅限於清單中還有網站需要詢問，或還有網站限制了附加內容的時候。未能以這種方式辨識的保險庫會直接擷取，不會有這項詢問。',
     consentTitle: app => `${app} 已標記為敏感應用程式`,
     consentScope: {
       image: 'Appshot 只會擷取此視窗的圖片。',
@@ -1144,13 +1144,13 @@ const COPY: Record<BundledLocale, typeof en> = {
     frontText:
       'يلتقط Hermes النافذة الأمامية التي ضغطت فيها المفاتيح فقط. لا تُضمَّن أبدًا النوافذ الأخرى أو التطبيقات الأخرى أو علامات تبويب المتصفح.',
     neverTitle: 'لا يُقرأ أبدًا، حتى في المقدمة',
-    never: ['حقول كلمات المرور', 'النص في مديري كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول (UAC)'],
+    never: ['حقول كلمات المرور', 'النص في تطبيقات إدارة كلمات المرور', 'مطالبات تسجيل الدخول والمسؤول (UAC)'],
     secretsTitle: 'تُخفى المفاتيح والرموز المميزة',
     secretsText:
       'تُزال مفاتيح API والرموز المميزة وكلمات المرور الموجودة في نص النافذة وعنوانها وروابطها على جهازك قبل إرسال أي شيء. لا تُعدَّل الصورة نفسها.',
     askFirst: 'التطبيقات والمواقع الحساسة تسأل أولًا',
     askFirstText:
-      'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة. وكذلك مديرو كلمات المرور، ولا يُرفق منهم أبدًا أكثر من الصورة واسم التطبيق.',
+      'تسأل تطبيقات المراسلة والبريد ومواقعها على الويب قبل التقاط أي شيء، حتى الصورة. وكذلك تطبيقات إدارة كلمات المرور وخزائن كلمات المرور التي يتعرّف عليها Hermes في المتصفح، ولا يُرفق منها أبدًا أكثر من الصورة واسم التطبيق.',
     shortcut: 'الاختصار',
     capture: 'الالتقاط',
     level: 'محتوى Appshot',
@@ -1175,7 +1175,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     new: 'محادثة جديدة',
     timing: 'يختار الوضع التلقائي آخر محادثة استخدمتها خلال 60 ثانية، وإلا ينشئ مسودة جديدة.',
     sensitive: 'تطبيقات ومواقع حساسة',
-    ask: 'تسأل هذه التطبيقات والمواقع قبل التقاط أي شيء، حتى الصورة. فعّل «السماح دائمًا» ليتوقف أحدها عن السؤال: عندها لا يُرفق أكثر من لقطة الشاشة واسم التطبيق، ما لم تختر المزيد. ويسأل مديرو كلمات المرور أيضًا، ويظهرون هنا بعد أن تسمح بهم دائمًا.',
+    ask: 'تسأل هذه التطبيقات والمواقع قبل التقاط أي شيء، حتى الصورة. فعّل «السماح دائمًا» ليتوقف أحدها عن السؤال: عندها لا يُرفق أكثر من لقطة الشاشة واسم التطبيق، ما لم تختر المزيد. وتسأل أيضًا تطبيقات إدارة كلمات المرور وخزائن كلمات المرور التي يتعرّف عليها Hermes في المتصفح. وعندما تسمح بأحد هذه التطبيقات دائمًا، يظهر هنا.',
     allow: 'السماح دائمًا',
     alwaysFor: app => `السماح دائمًا لـ ${app}`,
     scopeFor: app => `ما يُرفق لـ ${app}`,
@@ -1186,15 +1186,15 @@ const COPY: Record<BundledLocale, typeof en> = {
     addHint: 'اسم ملف ‎.exe الخاص بالتطبيق كما يظهر في «التفاصيل» في إدارة المهام، أو عنوان موقع مثل mail.example.com أو example.com/mail.',
     invalid: 'أدخل اسم ملف ينتهي بـ ‎.exe، مثل example.exe، أو عنوان موقع مثل mail.example.com.',
     duplicate: app => `${app} موجود في القائمة بالفعل.`,
-    addPasswordManager: 'يسأل مديرو كلمات المرور أولًا دائمًا. وعندما تسمح بأحدهم دائمًا، يظهر هنا.',
+    addPasswordManager: 'تسأل تطبيقات إدارة كلمات المرور أولًا دائمًا. وعندما تسمح بأحدها دائمًا، يظهر هنا.',
     add: 'إضافة',
     reset: 'إعادة ضبط القائمة والأذونات',
-    empty: 'لا توجد تطبيقات أو مواقع حساسة في القائمة. ما زال مديرو كلمات المرور يسألون أولًا، ما لم تسمح بهم دائمًا.',
+    empty: 'لا توجد تطبيقات أو مواقع حساسة في القائمة. ما زالت تطبيقات إدارة كلمات المرور تسأل أولًا، ما لم تسمح بها دائمًا.',
     website: 'موقع ويب',
     passwordManagerRow: 'مدير كلمات مرور. لا يُرفق أبدًا أكثر من لقطة الشاشة واسم التطبيق.',
     blocked: 'التطبيقات المحمية',
     blockedDesc:
-      'لا يُرفق Hermes أبدًا النص أو العناوين أو الروابط من مديري كلمات المرور، حتى بعد أن تسمح بهم. لا تُلتقط أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان في Windows، ولا حتى كصورة. لا يمكن تغيير ذلك.',
+      'لا يُرفق Hermes أبدًا النص أو العناوين أو الروابط من تطبيقات إدارة كلمات المرور أو من خزائن كلمات المرور التي يتعرّف عليها في المتصفح، حتى بعد أن تسمح بها. لا تُلتقط أبدًا مطالبات تسجيل الدخول والمسؤول (UAC) والأمان في Windows، ولا حتى كصورة. لا يمكن تغيير ذلك.',
     learnMore: 'معرفة المزيد',
     learnMoreDesc: 'كيف يقرأ Hermes النافذة ويخفي الأسرار',
     learnRead:
@@ -1204,7 +1204,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     learnPicture: 'لا تُعدَّل الصورة نفسها أبدًا. كل ما يظهر على الشاشة يكون فيها، لذا راجعها قبل الإرسال.',
     learnAdmin: 'التطبيقات التي تعمل بصلاحيات المسؤول تعطي الصورة فقط.',
     learnSites:
-      'لكي يتعرّف Hermes على موقع حساس، يفحص العنوان في المتصفحات التي يعرفها قبل السؤال، حتى مع «صورة فقط». لا يرسل هذا الفحص العنوان ولا يحفظه. وإذا بقي في القائمة موقع يسأل وتعذّرت قراءة العنوان، مثلًا لأن الموقع مثبّت كتطبيق، يسأل Hermes في كل مرة ولا يعرض سوى «السماح مرة واحدة».',
+      'لكي يتعرّف Hermes على موقع حساس، يفحص العنوان في المتصفحات التي يعرفها قبل السؤال، حتى مع «صورة فقط». لا يرسل هذا الفحص العنوان ولا يحفظه. وإذا بقي في القائمة موقع يسأل وتعذّرت قراءة العنوان، مثلًا لأن الموقع مثبّت كتطبيق، يسأل Hermes في كل مرة ولا يعرض سوى «السماح مرة واحدة». وإذا كان موقع آخر في القائمة مقصورًا على لقطة الشاشة واسم التطبيق، فلا يُرفق حينها أكثر من ذلك أيضًا. أما خزنة كلمات المرور في المتصفح، فيسأل Hermes عنها عندما يذكر عنوان علامة التبويب مدير كلمات مرور يعرفه. ويعتمد كذلك على عنوان الويب، لكن فقط ما دام في القائمة موقع ما زال يسأل أو موقع قُيِّد ما يُرفق منه. أما الخزنة التي لا يتعرّف عليها بهذه الطريقة، فتُلتقط دون هذا السؤال.',
     consentTitle: app => `${app} مُعلَّم كتطبيق حساس`,
     consentScope: {
       image: 'يلتقط Appshot صورة هذه النافذة فقط.',
