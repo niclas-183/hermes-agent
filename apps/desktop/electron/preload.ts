@@ -242,6 +242,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
           getSettings: () => ipcRenderer.invoke('hermes:screenshot:settings:get'),
           setEnabled: enabled => ipcRenderer.invoke('hermes:screenshot:settings:set', enabled),
           setChord: chord => ipcRenderer.invoke('hermes:screenshot:settings:chord', chord),
+          setShortcut: shortcut => ipcRenderer.invoke('hermes:screenshot:settings:shortcut', shortcut),
+          recordShortcut: recording => ipcRenderer.invoke('hermes:screenshot:settings:record', recording),
           changeOptions: change => ipcRenderer.invoke('hermes:screenshot:settings:options', change),
           prompt: () => ipcRenderer.invoke('hermes:screenshot:prompt'),
           decide: (choice, scope) => ipcRenderer.send('hermes:screenshot:decide', choice, scope),

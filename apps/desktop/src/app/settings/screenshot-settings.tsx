@@ -11,18 +11,20 @@ import { AppWindow, ImageIcon, Keyboard } from '@/lib/icons'
 import { isWindowsPlatform } from '@/lib/platform'
 import { requestRoute } from '@/store/recovery-requests'
 
-import type { ScreenshotChord, ScreenshotStatus } from '../../../electron/command-screenshot-types'
+import type { ScreenshotStatus, ScreenshotTrigger } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
 import {
   AppshotExplainer,
   AppshotGroup,
-  appshotKeyLabel,
+  appshotKeys,
   AppshotLimits,
   AppshotSettings,
   AppshotsUnavailable,
-  ShutterSoundRow
+  ShutterSoundRow,
+  WRAPPING_SEGMENTS
 } from './appshot-settings'
+import { AppshotShortcutRow, useAppshotShortcut } from './appshot-shortcut-row'
 import { ListRow, SettingsContent, ToggleRow } from './primitives'
 import { SettingsLinkRow, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
@@ -124,9 +126,9 @@ function useScreenshotStatus(api: ScreenshotApi | undefined) {
 
 type StatusState = ReturnType<typeof useScreenshotStatus>
 
-/** On/off, the Windows chord and the live listener status. */
+/** On/off, what takes an appshot on Windows (a chord or the person's own shortcut) and the live listener status. */
 function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
   const s = t.settings.screenshot
   const { busy, error, refresh, status, write } = state
 
@@ -147,9 +149,26 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
   // Failed reads/writes need reconciliation; permission recovery needs a restart.
   const retryEnabled = status?.enabled && error !== 'loadFailed' && error !== 'saveFailed' ? true : undefined
 
-  const chooseChord = (chord: ScreenshotChord) => {
-    if (chord !== status?.chord) {
-      void write(() => api.setChord(chord))
+  // Chosen here, but not in use before a shortcut is recorded and main could register it.
+  const [recorder, setRecorder] = useState(false)
+  const custom = useAppshotShortcut(api, status, write)
+  const customShown = recorder || status?.trigger === 'custom' || status?.shortcutIssue !== undefined
+
+  const chooseTrigger = (trigger: ScreenshotTrigger) => {
+    if (trigger === 'custom') {
+      setRecorder(true)
+
+      if (status?.shortcut && status.trigger !== 'custom') {
+        custom.choose(status.shortcut)
+      }
+    } else {
+      setRecorder(false)
+      custom.forget()
+
+      // Also for the chord that stood in for a shortcut: now it is the choice.
+      if (trigger !== status?.chord || status.trigger === 'custom' || status.shortcutIssue) {
+        void write(() => api.setChord(trigger))
+      }
     }
   }
 
@@ -166,21 +185,24 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
       {status?.chord && (
         <ListRow
           action={
-            <SegmentedControl
+            <SegmentedControl<ScreenshotTrigger>
+              className={WRAPPING_SEGMENTS}
               disabled={busy}
-              onChange={chooseChord}
+              onChange={chooseTrigger}
               options={[
                 { id: 'alt', label: s.chordAlt },
-                { id: 'ctrl', label: s.chordCtrl }
+                { id: 'ctrl', label: s.chordCtrl },
+                { id: 'custom', label: appshotCopy(locale).customShortcut }
               ]}
-              sizing="content"
-              value={status.chord}
+              radioLabel={s.chordTitle}
+              value={customShown ? 'custom' : status.chord}
             />
           }
           description={s.chordDesc}
           title={s.chordTitle}
         />
       )}
+      {status?.chord && customShown && <AppshotShortcutRow api={api} disabled={busy} shortcut={custom} status={status} />}
       <ListRow
         action={
           busy ? (
@@ -232,12 +254,12 @@ export function AppshotShortcutLink() {
   }
 
   const s = t.settings.screenshot
-  const keyLabel = status && appshotKeyLabel(locale, status)
+  const keys = status && appshotKeys(locale, status)
 
   return (
     <SettingsLinkRow
       description={status && !status.enabled ? s.disabled : undefined}
-      meta={keyLabel && <KbdGroup keys={[keyLabel, keyLabel]} />}
+      meta={keys && <KbdGroup keys={keys} />}
       onClick={() => requestRoute(`${SETTINGS_ROUTE}?tab=appshots`)}
       title={s.enabledTitle}
     />

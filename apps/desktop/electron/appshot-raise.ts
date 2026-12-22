@@ -7,6 +7,8 @@
  * When Hermes is still not in front shortly after, the appshot falls back to the background
  * path: a taskbar flash, and the renderer's "attached" notice.
  */
+import type { Event, Input, WebContents } from 'electron'
+
 import type { NativeRaiseResult } from './command-screenshot-monitor'
 import type { AppshotOptions, AppshotPresentation } from './command-screenshot-types'
 
@@ -15,6 +17,7 @@ export const APPSHOT_RAISE_WINDOW_MS = 3000
 const FOCUS_CHECK_MS = 300
 const FOCUS_POLL_MS = 30
 const FLASH_MS = 2000
+const HELD_KEY_MS = 3000
 
 /** The part of a BrowserWindow the raise touches. */
 export interface RaiseWindow {
@@ -46,6 +49,33 @@ export interface AppshotRaise {
 /** The native raise runs only for "Bring Hermes forward", and only right after the person's own chord. */
 export function mayRaiseForAppshot(after: AppshotOptions['after'], chordAt: number | undefined, now: number): boolean {
   return after === 'forward' && chordAt !== undefined && now >= chordAt && now - chordAt <= APPSHOT_RAISE_WINDOW_MS
+}
+
+const MODIFIERS: ReadonlySet<string> = new Set(['Alt', 'AltGraph', 'Control', 'Meta', 'Shift'])
+
+/**
+ * The custom shortcut's own key may still be down when Hermes comes forward, and its repeats must not type or send
+ * anything there. Until it is let go, or for HELD_KEY_MS when that happened before Hermes could see it, no repeat
+ * reaches the page; a new press does.
+ */
+export function ignoreHeldKey(contents: Pick<WebContents, 'on' | 'removeListener'>) {
+  const onInput = (event: Pick<Event, 'preventDefault'>, input: Pick<Input, 'type' | 'key' | 'isAutoRepeat'>) => {
+    if (input.type === 'keyDown' && input.isAutoRepeat) {
+      event.preventDefault()
+    } else if (input.type === 'keyUp' && !MODIFIERS.has(input.key)) {
+      stop()
+    }
+  }
+
+  const timer = setTimeout(() => stop(), HELD_KEY_MS)
+  timer.unref?.()
+
+  const stop = () => {
+    clearTimeout(timer)
+    contents.removeListener('before-input-event', onInput)
+  }
+
+  contents.on('before-input-event', onInput)
 }
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))

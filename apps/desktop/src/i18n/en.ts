@@ -1336,7 +1336,7 @@ export const en: Translations = {
       enabledDescWindows:
         "Applies only to this PC. The shortcut can't see your keys while an app running as administrator is in front.",
       chordTitle: 'Shortcut keys',
-      chordDesc: 'Which pair of keys to press together. Choose Ctrl if both Alt keys open menus in your apps.',
+      chordDesc: 'What to press for an appshot. Choose Ctrl or a custom shortcut if both Alt keys open menus in your apps.',
       chordAlt: 'Both Alt keys',
       chordCtrl: 'Both Ctrl keys',
       statusTitle: 'Appshot shortcut status',

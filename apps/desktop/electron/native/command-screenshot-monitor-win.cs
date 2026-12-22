@@ -10,7 +10,9 @@
 // prompt it also reports, content-free, whether the person moved on (ConsentWatch).
 // Right after a chord it may bring Hermes's own window forward, when main asks
 // (RaiseGate), and it turns off Windows' open transition on main's overlay windows
-// (StillWindow).
+// (StillWindow). A custom shortcut is registered by main, which only says that it was pressed
+// (ShortcutFire); from there it is captured exactly as a chord is. For one with Alt the
+// helper injects its only key, which means nothing to any app (MenuMask).
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -83,10 +85,12 @@ internal sealed class ConsentWatch
         return (buttonFlags & ButtonDownFlags) != 0;
     }
 
+    // pressed: a new key-down. The repeats of a key that was already down when the prompt came, a custom
+    // shortcut's own above all, say nothing about the person, and neither does its release.
     // foreground: the root of the window in front when the key arrived.
-    internal string Key(int key, bool down, long foreground)
+    internal string Key(int key, bool pressed, long foreground)
     {
-        if (!Active || !down || Modifier(key) || foreground == prompt || keySent) return null;
+        if (!Active || !pressed || Modifier(key) || foreground == prompt || keySent) return null;
         keySent = true;
         return KeyEvent;
     }
@@ -191,11 +195,49 @@ internal sealed class RaiseGate
     }
 }
 
+// Main's "fire": the person pressed the custom shortcut main registered (RegisterHotKey, through Electron).
+// Main has dropped a held key's repeats already. The helper does not look for the press in Raw Input: whether a
+// key RegisterHotKey consumed shows up there is not documented, and with Sticky Keys its modifiers are up by then.
+internal static class ShortcutFire
+{
+    // Main's line; the trigger on policy and capture lines.
+    internal const string Line = "fire", Trigger = "custom";
+
+    // Under a chord it is a press from before the person changed the trigger: ignored. Without a policy main
+    // decides, as it does for a chord.
+    internal static bool Counts(GrabPolicy policy)
+    {
+        return policy == null || policy.Chord == Trigger;
+    }
+}
+
+// RegisterHotKey keeps the shortcut's own key from the app in front, which then sees Alt go down and up alone
+// and opens its menu bar. A key in between prevents that. VK 0xE8 is unassigned: no keyboard sends it and no app
+// acts on it, which is why AutoHotkey uses it for the same purpose. It counts only while Alt is still down, so
+// it is sent before anything else. Windows keeps it from an elevated window (UIPI), whose menu may then open.
+internal static class MenuMask
+{
+    // Alt: VK_MENU, either one.
+    internal const int Key = 0xE8, Alt = 0x12;
+    // KEYEVENTF_KEYUP.
+    private const uint KeyUp = 2;
+
+    [DllImport("user32.dll", EntryPoint = "keybd_event")]
+    private static extern void SendKey(byte key, byte scanCode, uint flags, UIntPtr extra);
+
+    internal static void Send()
+    {
+        SendKey((byte)Key, 0, 0, UIntPtr.Zero);
+        SendKey((byte)Key, 0, KeyUp, UIntPtr.Zero);
+    }
+}
+
 // Main's "policy <gen>\t<chord>\t<hermesPid>\t<pending>\t<browsers>": the chord the person set
-// ("alt" or "ctrl"), Hermes's own process id, the sensitive entries that still ask plus the allowed
-// sites that may give less than the level says (exe names and site entries, '|'-joined, lower case)
-// and the browsers whose address bar is checked for such a site. gen > 0 numbers it; capture lines
-// echo it. Never changed once parsed: the input thread hands the same instance to a chord's worker.
+// ("alt" or "ctrl", or "custom" for main's own shortcut, which skips both chords), Hermes's own
+// process id, the sensitive entries that still ask plus the allowed sites that may give less than the
+// level says (exe names and site entries, '|'-joined, lower case) and the browsers whose address bar is
+// checked for such a site. gen > 0 numbers it; capture lines echo it. Never changed once parsed: the
+// input thread hands the same instance to a chord's worker.
 internal sealed class GrabPolicy
 {
     internal const string Prefix = "policy ";
@@ -237,7 +279,7 @@ internal sealed class GrabPolicy
         uint hermesPid;
         if (parts.Length != 5 ||
             !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out generation) || generation <= 0 ||
-            (parts[1] != "alt" && parts[1] != "ctrl") ||
+            (parts[1] != "alt" && parts[1] != "ctrl" && parts[1] != ShortcutFire.Trigger) ||
             !uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out hermesPid) || hermesPid == 0)
             return null;
         List<string> pending = Entries(parts[3]);
@@ -1140,15 +1182,25 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
 
     public void Key(int key, bool down, bool synthetic)
     {
+        // The helper's own: no gesture and no answer to a prompt.
+        if (key == MenuMask.Key) return;
         int tick = GetMessageTime();
         int delta = unchecked(tick - lastTick);
         lastTick = tick;
         if (delta > 0) clock += delta;
         long now = clock;
         if (down) gesture.Prune(KeyDown, now);
+        bool repeat = gesture.Down(key);
         int chord = gesture.Update(key, down, synthetic, now);
         if (chord != 0) Capture(chord == 1 ? "alt" : "ctrl", tick, now);
-        if (consent.Active) Report(consent.Key(key, down, Root(GetForegroundWindow())));
+        if (consent.Active) Report(consent.Key(key, down && !repeat, Root(GetForegroundWindow())));
+    }
+
+    // The custom shortcut was pressed: the same capture as a chord's, timed at main's line.
+    private void Fire()
+    {
+        if (KeyDown(MenuMask.Alt)) MenuMask.Send();
+        Capture(ShortcutFire.Trigger, Environment.TickCount, CommandTime());
     }
 
     // The clock as of a stdin line: the last input's time plus the ticks since, read
@@ -1166,9 +1218,10 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
             Report(consent.Mouse(buttonFlags, Root(GetForegroundWindow()), RootUnderCursor()));
     }
 
-    // Main's still line for each overlay window, its raise line after an appshot, its policy
-    // lines for the early grab, and its watch/unwatch lines for the sensitive-app prompt. The
-    // foreground hook lives only while a watch does; out of context, it calls back on this thread.
+    // Main's still line for each overlay window, its raise line after an appshot, its fire line for
+    // the custom shortcut, its policy lines for the early grab, and its watch/unwatch lines for the
+    // sensitive-app prompt. The foreground hook lives only while a watch does; out of context, it calls
+    // back on this thread.
     public void Command(string line)
     {
         long window;
@@ -1182,6 +1235,11 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         if (WindowCommand.Parse(line, StillWindow.Verb, out window, out pid))
         {
             RawInputMonitor.Emit(StillWindow.Line(Still(window, pid)));
+            return;
+        }
+        if (line == ShortcutFire.Line)
+        {
+            if (ShortcutFire.Counts(gate.Policy)) Fire();
             return;
         }
         if (gate.Command(line))
@@ -1255,7 +1313,7 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
     // for the duration of the call: the widely used and reliable way. It runs only within
     // RaiseGate.WindowMs of the person's own chord, exactly the user-initiated case the
     // foreground lock is meant to allow. No synthetic keys (Alt would open menus), no
-    // SendInput, no lock-timeout change, no LockSetForegroundWindow; SetFocus is left to
+    // SendInput for it, no lock-timeout change, no LockSetForegroundWindow; SetFocus is left to
     // Electron's focus() on its own thread.
     private static string Raise(long windowId, uint pid)
     {
@@ -1314,7 +1372,8 @@ internal sealed class CommandScreenshotInput : IRawInputListener, IRawInputComma
         return DwmGetWindowFlag(window, 14, out cloaked, 4) == 0 && cloaked != 0;
     }
 
-    // inputTick: the chord's key, by GetMessageTime; now: the same on this listener's clock, for
+    // inputTick: the chord's key, by GetMessageTime (for the custom shortcut, main's line); now: the
+    // same on this listener's clock, for
     // RaiseGate, which counts a chord that had a target and was not skipped. Only the cheap identification runs here, on
     // the input thread; whatever needs a read or a grab goes to the chord's worker, which sends the
     // capture line then.

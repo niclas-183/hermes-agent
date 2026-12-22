@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -20,7 +21,8 @@ import {
   verifyForeground,
   windowGuard
 } from './appshot-policy'
-import { raiseForAppshot } from './appshot-raise'
+import { ignoreHeldKey, raiseForAppshot } from './appshot-raise'
+import { type AppshotGlobalShortcut, createAppshotShortcut, windowsAccelerator } from './appshot-shortcut'
 import { createAppshotTiming } from './appshot-timing'
 import { createScreenshotCapture } from './command-screenshot-capture'
 import {
@@ -43,12 +45,14 @@ import {
   type AppshotOptions,
   type AppshotPresentation,
   type AppshotScope,
+  type AppshotShortcutIssue,
   type CaptureFailure,
   entryScope,
   type ScreenshotChord,
   type ScreenshotFailure,
   type ScreenshotStatus,
   type ScreenshotTextResult,
+  type ScreenshotTrigger,
   type ScreenshotWindow
 } from './command-screenshot-types'
 import { sendToEveryWindow } from './presence'
@@ -65,6 +69,12 @@ const TEXT_JOBS_MAX = 4
  * the raise three frames at 60 Hz, never more.
  */
 const RAISE_AFTER_FLASH_MAX_MS = 50
+/**
+ * Chromium registers a global shortcut without MOD_NOREPEAT, so a held one fires again on every repeat. Windows'
+ * keyboard settings leave about 1 s at most before the first repeat, and less between the others: only a longer gap
+ * since the last firing is a new press. The cost: a second press that comes sooner is ignored.
+ */
+const SHORTCUT_HELD_MS = 1_100
 
 /** Failures of the frame itself, after its target passed the last check: that it is behind another window by now did not cause them. */
 const FRAME_FAILURES: ReadonlySet<CaptureFailure> = new Set(['no-frame', 'timeout', 'error'])
@@ -122,6 +132,7 @@ function decodePng(png: Uint8Array) {
 interface ChordSeen {
   id: string
   at: number
+  trigger?: ScreenshotTrigger
   /** The subscribed Hermes window the request went to: the only one `capture` accepts this id from. */
   recipient: BrowserWindow
   bounds: unknown
@@ -150,6 +161,8 @@ export function installCommandScreenshot({
   confirm,
   verify = verifyForeground,
   log,
+  globalShortcut,
+  quickEntryShortcut,
   platform = process.platform,
   overlay: overlayDeps,
   decodeImage = decodePng
@@ -161,6 +174,10 @@ export function installCommandScreenshot({
   verify?: typeof verifyForeground
   /** desktop.log: window-text skips, never the text. */
   log: (line: string) => void
+  /** Electron's, for the custom shortcut (Windows). */
+  globalShortcut: AppshotGlobalShortcut
+  /** Quick Entry's shortcut while it is turned on: never an appshot's too. */
+  quickEntryShortcut: () => string | null
   /** The OS whose gesture and capture path to install; tests pass one instead of faking `process.platform`. */
   platform?: NodeJS.Platform
   /** The Windows capture overlay's window, screen and image seams; defaults to Electron's. */
@@ -226,6 +243,13 @@ export function installCommandScreenshot({
   let lastRecipient: BrowserWindow | null = null
   let enabled = false
   let chord: ScreenshotChord = 'alt'
+  // The person's choice; `activeTrigger` is what takes an appshot, a chord when the shortcut cannot be registered.
+  let custom = false
+  let shortcut: string | null = null
+  let shortcutIssue: AppshotShortcutIssue | undefined
+  let lastShortcutAt = -Infinity
+  // The latest press with no helper to capture for it: its request only fetches why nothing was attached.
+  let unserved: string | undefined
   let options = readOptions()
   let lifetime = new AbortController()
   // Windows only: the flash and the raise main started for the latest image.
@@ -257,6 +281,8 @@ export function installCommandScreenshot({
     const saved = JSON.parse(readFileSync(configPath, 'utf8'))
     enabled = saved.enabled === true
     chord = saved.chord === 'ctrl' ? 'ctrl' : 'alt'
+    shortcut = windowsAccelerator(saved.shortcut)
+    custom = saved.trigger === 'custom' && shortcut !== null
     options = readOptions(saved)
   } catch {
     // Missing or malformed device preference must never opt the user in.
@@ -293,13 +319,45 @@ export function installCommandScreenshot({
   // and a change would then wait on, or fail with, a helper that is starting, hung or gone.
   const sendPolicy = () => {
     if (windows) {
-      monitor.policy(policyGeneration, { ...grabPolicy(options), chord, hermesPid: process.pid })
+      monitor.policy(policyGeneration, { ...grabPolicy(options), chord: activeTrigger(), hermesPid: process.pid })
     }
   }
 
   const changePolicy = () => {
     policyGeneration += 1
     sendPolicy()
+  }
+
+  const shortcutKeys = createAppshotShortcut({ globalShortcut, quickEntryShortcut, onTrigger: onShortcut })
+
+  /** Exactly one at any time: a chord only counts while the shortcut is not registered, and the other way round. */
+  function activeTrigger(): ScreenshotTrigger {
+    return shortcutKeys.registered() ? 'custom' : chord
+  }
+
+  /** Holds the shortcut only while it is the choice and appshots are on. When it cannot, the chord takes over, unsaved. */
+  function applyTrigger() {
+    const held = windows && enabled && custom ? shortcut : null
+    const reason = shortcutKeys.apply(held)
+    shortcutIssue = held && reason ? { reason, shortcut: held } : undefined
+  }
+
+  /** The custom shortcut captures nothing itself: the helper takes it from here as it does a chord. */
+  function onShortcut() {
+    const since = Date.now() - lastShortcutAt
+    lastShortcutAt = Date.now()
+
+    if (disposed || !enabled || since < SHORTCUT_HELD_MS || monitor.fire()) {
+      return
+    }
+
+    logFailure('helper-unavailable')
+    const recipient = chatWindow()
+
+    if (recipient) {
+      unserved = randomUUID()
+      sendRequest(recipient, unserved)
+    }
   }
 
   function checkTarget(target: ScreenshotWindow) {
@@ -427,7 +485,7 @@ export function installCommandScreenshot({
     if (!('scope' in approval)) {return { ok: false, reason: approval.decision } as const}
     if (approval.decision === 'always' && entry) {
       const next = alwaysAllow(options, entry, approval.scope)
-      save({ enabled, chord, ...next })
+      save(next)
       options = next
       changePolicy()
       publish()
@@ -482,9 +540,12 @@ export function installCommandScreenshot({
     })
   }
 
-  const save = (next: { enabled: boolean; chord: ScreenshotChord } & AppshotOptions) => {
+  /** Everything as it is now but `next`. The person's own trigger, also while a chord stands in for the shortcut. */
+  const save = (next: Partial<AppshotOptions> & { enabled?: boolean; chord?: ScreenshotChord; custom?: boolean; shortcut?: string }) => {
+    const { custom: own, shortcut: keys, ...rest } = { enabled, chord, custom, shortcut, ...options, ...next }
+    const trigger = { ...(own ? { trigger: 'custom' } : {}), ...(keys ? { shortcut: keys } : {}) }
     mkdirSync(path.dirname(configPath), { recursive: true })
-    writeFileSync(`${configPath}.tmp`, JSON.stringify(savedOptions(next)), { mode: 0o600 })
+    writeFileSync(`${configPath}.tmp`, JSON.stringify({ ...savedOptions(rest), ...trigger }), { mode: 0o600 })
     renameSync(`${configPath}.tmp`, configPath)
   }
 
@@ -495,7 +556,16 @@ export function installCommandScreenshot({
       : monitorState === 'ready' && !hasScreenPermission()
         ? 'screen-permission'
         : monitorState,
-    ...(windows ? { chord, appshots: options, blocked: WINDOW_TEXT_DENIED_NAMES } : {})
+    ...(windows
+      ? {
+          chord,
+          trigger: (enabled ? shortcutKeys.registered() : custom) ? ('custom' as const) : ('chord' as const),
+          ...(shortcut ? { shortcut } : {}),
+          ...(shortcutIssue ? { shortcutIssue } : {}),
+          appshots: options,
+          blocked: WINDOW_TEXT_DENIED_NAMES
+        }
+      : {})
   })
 
   const trustedWindow = (event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null => {
@@ -522,6 +592,20 @@ export function installCommandScreenshot({
     sendToEveryWindow(BrowserWindow.getAllWindows(), 'hermes:screenshot:status', status())
   }
 
+  // Retain the last Hermes chat window when another application takes focus.
+  // Closing it cancels this destination; never silently pick another chat.
+  const chatWindow = () => {
+    const focused = BrowserWindow.getFocusedWindow()
+    const recipient = focused && recipients.has(focused.webContents.id) ? focused : lastRecipient
+
+    return recipient && !recipient.isDestroyed() && recipients.has(recipient.webContents.id) ? recipient : null
+  }
+
+  const sendRequest = (recipient: BrowserWindow, requestId: string) => {
+    const { destination, after } = options
+    recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
+  }
+
   const start = (requestPermission = false) => {
     const current = ++generation
     // Before the helper may write into it: the grab directory exists and holds nothing old.
@@ -533,9 +617,10 @@ export function installCommandScreenshot({
         }
 
         // Hermes's own window is never a capture target; on Windows the helper
-        // reports both chords and the setting picks one without a restart. A
+        // reports both chords (and the custom shortcut main tells it about) and the
+        // setting picks one without a restart. A
         // Windows capture without a pid cannot prove it is not Hermes's own.
-        if (window.pid === process.pid || window.ownerPid === process.pid || (windows && (window.pid === undefined || window.chord !== chord))) {
+        if (window.pid === process.pid || window.ownerPid === process.pid || (windows && (window.pid === undefined || window.chord !== activeTrigger()))) {
           return
         }
 
@@ -544,12 +629,9 @@ export function installCommandScreenshot({
           return
         }
 
-        // Retain the last Hermes chat window when another application takes focus.
-        // Closing it cancels this destination; never silently pick another chat.
-        const focused = BrowserWindow.getFocusedWindow()
-        const recipient = focused && recipients.has(focused.webContents.id) ? focused : lastRecipient
+        const recipient = chatWindow()
 
-        if (!recipient || recipient.isDestroyed() || !recipients.has(recipient.webContents.id)) {
+        if (!recipient) {
           return
         }
 
@@ -559,14 +641,13 @@ export function installCommandScreenshot({
           presentation = undefined
           stillLogged = false
           overlay?.cancel()
-          chordSeen = { id: requestId, at: Date.now(), recipient, bounds: window.bounds, browser: BROWSERS.has(window.process ?? ''), app: window.app }
+          chordSeen = { id: requestId, at: Date.now(), trigger: window.chord, recipient, bounds: window.bounds, browser: BROWSERS.has(window.process ?? ''), app: window.app }
 
           if (windows) {
             beginAppshot(requestId, window, recipient)
           }
 
-          const { destination, after } = options
-          recipient.webContents.send('hermes:screenshot:request', requestId, ...(windows ? [{ destination, after }] : []))
+          sendRequest(recipient, requestId)
         }
       },
       result => {
@@ -657,11 +738,12 @@ export function installCommandScreenshot({
     }
 
     // Persist first: a failed authoritative write must not leave a live monitor.
-    save({ enabled: value, chord, ...options })
+    save({ enabled: value })
     enabled = value
     generation += 1
     clearCaptures()
     monitor.stop()
+    applyTrigger()
 
     if (enabled) {
       start(true)
@@ -688,13 +770,65 @@ export function installCommandScreenshot({
     }
 
     // The helper reports both chords; main filters, so no restart is needed. Its gate learns the chord.
-    save({ enabled, chord: value, ...options })
+    save({ chord: value, custom: false })
     clearCaptures()
     chord = value
+    custom = false
+    applyTrigger()
     changePolicy()
     publish()
 
     return status()
+  })
+  // Hermes's own key bindings live in the page, which refuses those before it asks (screenshot-settings.tsx).
+  handle('settings:shortcut', (_event, value) => {
+    if (!windows || typeof value !== 'string') {
+      throw new Error('Screenshot shortcut must be an accelerator, on Windows')
+    }
+
+    shortcutKeys.record(null)
+    const before = activeTrigger()
+    const next = windowsAccelerator(value)
+    let refused = next ? shortcutKeys.refusal(next) : ('invalid' as const)
+
+    // Turned off, nothing may be held: whether another app has it shows when appshots are turned on.
+    if (next && !refused && enabled) {
+      refused = shortcutKeys.apply(next)
+      // What worked before goes on, and stays what is saved.
+      if (refused) {applyTrigger()}
+    }
+
+    if (!next || refused) {
+      shortcutIssue = { reason: refused ?? 'invalid', ...(next ? { shortcut: next } : {}) }
+      if (activeTrigger() !== before) {changePolicy()}
+      publish()
+
+      return status()
+    }
+
+    try {
+      save({ custom: true, shortcut: next })
+    } catch (error) {
+      applyTrigger()
+      if (activeTrigger() !== before) {changePolicy()}
+      throw error
+    }
+
+    clearCaptures()
+    custom = true
+    shortcut = next
+    shortcutIssue = undefined
+    changePolicy()
+    publish()
+
+    return status()
+  })
+  handle('settings:record', (event, value) => {
+    if (!windows || typeof value !== 'boolean') {
+      throw new Error('Screenshot shortcut recording must be a boolean, on Windows')
+    }
+
+    shortcutKeys.record(value ? trustedWindow(event) : null)
   })
   handle('settings:options', (_event, value) => {
     if (!windows) {
@@ -702,7 +836,7 @@ export function installCommandScreenshot({
     }
 
     const next = changeOptions(options, value)
-    save({ enabled, chord, ...next })
+    save(next)
     clearCaptures()
     options = next
     changePolicy()
@@ -756,6 +890,8 @@ export function installCommandScreenshot({
         overlay?.cancel(id)
         timing?.flightDone(id)
       }
+      // A chord's modifiers type nothing; the shortcut's own key may still be down (Ctrl+Alt+Enter would send the draft).
+      if (seen?.trigger === 'custom') {ignoreHeldKey(win.webContents)}
       // Only Windows ever has a presentation. HWNDs carry 32 significant bits.
       const presented = await raiseForAppshot({
         win,
@@ -788,6 +924,13 @@ export function installCommandScreenshot({
 
   handle('capture', async (event, requestId, motion) => {
     const owner = event.sender.id
+
+    // The person pressed the shortcut, but no helper was there to look at any window. Already logged.
+    if (unserved !== undefined && requestId === unserved) {
+      unserved = undefined
+      return { ok: false, reason: 'unavailable', code: 'helper-unavailable' } as const
+    }
+
     let result = await capture.take(owner, requestId, lifetime.signal)
     if (windows && typeof requestId === 'string') {
       const job = textJobs.get(requestId)
@@ -877,6 +1020,7 @@ export function installCommandScreenshot({
   const dispose = () => {
     disposed = true
     clearCaptures()
+    shortcutKeys.dispose()
     monitor.stop()
     grabs?.dispose()
     recipients.forEach(unsubscribe => unsubscribe())
@@ -891,6 +1035,7 @@ export function installCommandScreenshot({
   app.once('will-quit', dispose)
 
   if (enabled) {
+    applyTrigger()
     start()
   }
 

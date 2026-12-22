@@ -22,6 +22,20 @@ const en = {
   explainerLead: (key: string) =>
     `Press both ${key} keys at once and Hermes attaches the window in front to your draft. Nothing is sent until you send it.`,
   keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+  // The custom shortcut (Windows): `use` is what Hermes already uses the keys for.
+  customShortcut: 'Custom shortcut',
+  customShortcutDesc:
+    'Select the keys, then press the shortcut you want. It needs at least one modifier key, such as Ctrl.',
+  customShortcutLead: (keys: string) =>
+    `Press ${keys} and Hermes attaches the window in front to your draft. Nothing is sent until you send it.`,
+  stillActive: (keys: string) => `Still active: ${keys}.`,
+  takenByHermes: (use: string) => `Hermes already uses this shortcut for “${use}” — pick a different one.`,
+  keyUnsupported: 'Hermes can’t use this key in a shortcut. Pick a different one.',
+  altGrWarning:
+    'On keyboards with an AltGr key, such as German ones, this combination can type a character. While it is your appshot shortcut, you can’t type that character in any app.',
+  shiftWarning:
+    'This combination types a character, such as a capital letter. While it is your appshot shortcut, you can’t type that character in any app.',
+  windowsKey: 'Windows can’t give Hermes a shortcut with the Windows key. Pick one with Ctrl, Alt or Shift.',
   summary: {
     image: 'Right now an appshot is just the picture, like a normal screenshot.',
     info: 'Beyond the picture, Hermes also reads which app and page the window shows.',
@@ -151,6 +165,8 @@ const en = {
   tooLong: 'The appshot took too long, so nothing was attached. Try again.',
   expired: 'This appshot request was no longer valid, so nothing was attached. Try again.',
   notAttached: 'Hermes took the picture but couldn’t attach it to a draft. Try again.',
+  helperUnavailable:
+    'Hermes’s appshot helper isn’t running, so nothing was attached. Check its status in the Appshots settings and try again.',
   failureCode: (code: string) => `Code: ${code}`,
   // Why the picture came without its window text, or with only some of it.
   textTooLate: 'The window text took too long, so only the picture was attached.',
@@ -193,6 +209,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerLead: key =>
       `Drücken Sie beide ${key}-Tasten gleichzeitig, und Hermes hängt das Fenster im Vordergrund an Ihren Entwurf. Gesendet wird erst, wenn Sie es senden.`,
     keys: { alt: 'Alt', ctrl: 'Strg', command: '⌘' },
+    customShortcut: 'Eigenes Tastaturkürzel',
+    customShortcutDesc:
+      'Klicken Sie auf die Tasten und drücken Sie dann das gewünschte Tastaturkürzel. Es braucht mindestens eine Zusatztaste, zum Beispiel Strg.',
+    customShortcutLead: keys =>
+      `Drücken Sie ${keys}, und Hermes hängt das Fenster im Vordergrund an Ihren Entwurf. Gesendet wird erst, wenn Sie es senden.`,
+    stillActive: keys => `Weiterhin aktiv: ${keys}.`,
+    takenByHermes: use => `Hermes verwendet dieses Tastaturkürzel bereits für „${use}“ — wählen Sie ein anderes.`,
+    keyUnsupported: 'Diese Taste kann Hermes in einem Tastaturkürzel nicht verwenden. Wählen Sie eine andere.',
+    altGrWarning:
+      'Auf Tastaturen mit AltGr-Taste, zum Beispiel deutschen, kann diese Kombination ein Zeichen eingeben. Solange sie Ihr Appshot-Tastaturkürzel ist, können Sie dieses Zeichen in keiner App eingeben.',
+    shiftWarning:
+      'Mit dieser Kombination geben Sie ein Zeichen ein, zum Beispiel einen Großbuchstaben. Solange sie Ihr Appshot-Tastaturkürzel ist, können Sie dieses Zeichen in keiner App eingeben.',
+    windowsKey: 'Windows kann Hermes kein Tastaturkürzel mit der Windows-Taste geben. Wählen Sie eines mit Strg, Alt oder Shift.',
     summary: {
       image: 'Im Moment ist ein Appshot nur das Bild, wie ein normaler Screenshot.',
       info: 'Neben dem Bild liest Hermes auch, welche App und welche Seite das Fenster zeigt.',
@@ -321,6 +350,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'Der Appshot hat zu lange gedauert, daher wurde nichts angehängt. Versuchen Sie es erneut.',
     expired: 'Diese Appshot-Anforderung war nicht mehr gültig, daher wurde nichts angehängt. Versuchen Sie es erneut.',
     notAttached: 'Hermes hat das Bild aufgenommen, konnte es aber an keinen Entwurf anhängen. Versuchen Sie es erneut.',
+    helperUnavailable:
+      'Das Appshot-Hilfsprogramm von Hermes läuft nicht, daher wurde nichts angehängt. Prüfen Sie den Status in den Appshot-Einstellungen und versuchen Sie es erneut.',
     failureCode: code => `Code: ${code}`,
     textTooLate: 'Der Fenstertext hat zu lange gebraucht, daher wurde nur das Bild angehängt.',
     textContextChanged: 'Die Verbindung, der Agent oder die Appshot-Einstellung hat sich geändert, bevor der Fenstertext bereit war. Daher wurde nur das Bild angehängt.',
@@ -357,6 +388,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerLead: key =>
       `Pulsa las dos teclas ${key} a la vez y Hermes adjunta la ventana activa a tu borrador. No se envía nada hasta que lo envíes tú.`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: 'Atajo propio',
+    customShortcutDesc:
+      'Selecciona las teclas y pulsa el atajo que quieras. Necesita al menos una tecla modificadora, como Ctrl.',
+    customShortcutLead: keys =>
+      `Pulsa ${keys} y Hermes adjunta la ventana activa a tu borrador. No se envía nada hasta que lo envíes tú.`,
+    stillActive: keys => `Sigue activo: ${keys}.`,
+    takenByHermes: use => `Hermes ya usa este atajo para «${use}» — elige uno diferente.`,
+    keyUnsupported: 'Hermes no puede usar esta tecla en un atajo. Elige otra.',
+    altGrWarning:
+      'En los teclados con tecla AltGr, como los alemanes, esta combinación puede escribir un carácter. Mientras sea tu atajo de Appshot, no podrás escribir ese carácter en ninguna app.',
+    shiftWarning:
+      'Esta combinación escribe un carácter, por ejemplo una mayúscula. Mientras sea tu atajo de Appshot, no podrás escribir ese carácter en ninguna app.',
+    windowsKey: 'Windows no puede dar a Hermes un atajo con la tecla Windows. Elige uno con Ctrl, Alt o Shift.',
     summary: {
       image: 'Ahora mismo un Appshot es solo la imagen, como una captura normal.',
       info: 'Además de la imagen, Hermes lee qué app y qué página muestra la ventana.',
@@ -484,6 +528,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'El Appshot tardó demasiado, así que no se adjuntó nada. Inténtalo de nuevo.',
     expired: 'Esta solicitud de Appshot ya no era válida, así que no se adjuntó nada. Inténtalo de nuevo.',
     notAttached: 'Hermes tomó la imagen, pero no pudo adjuntarla a un borrador. Inténtalo de nuevo.',
+    helperUnavailable:
+      'El componente de Hermes que toma los Appshots no está en marcha, así que no se adjuntó nada. Comprueba su estado en los ajustes de Appshots e inténtalo de nuevo.',
     failureCode: code => `Código: ${code}`,
     textTooLate: 'El texto de la ventana tardó demasiado, así que solo se adjuntó la imagen.',
     textContextChanged: 'La conexión, el agente o el ajuste de los Appshots cambió antes de que el texto de la ventana estuviera listo, así que solo se adjuntó la imagen.',
@@ -520,6 +566,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerLead: key =>
       `Appuyez sur les deux touches ${key} en même temps : Hermes joint la fenêtre active à votre brouillon. Rien n’est envoyé tant que vous ne l’envoyez pas.`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: 'Raccourci personnalisé',
+    customShortcutDesc:
+      'Sélectionnez les touches, puis appuyez sur le raccourci voulu. Il faut au moins une touche modificateur, comme Ctrl.',
+    customShortcutLead: keys =>
+      `Appuyez sur ${keys} : Hermes joint la fenêtre active à votre brouillon. Rien n’est envoyé tant que vous ne l’envoyez pas.`,
+    stillActive: keys => `Toujours actif : ${keys}.`,
+    takenByHermes: use => `Hermes utilise déjà ce raccourci pour « ${use} » — choisissez-en un autre.`,
+    keyUnsupported: 'Hermes ne peut pas utiliser cette touche dans un raccourci. Choisissez-en une autre.',
+    altGrWarning:
+      'Sur les claviers dotés d’une touche AltGr, comme les claviers français ou allemands, cette combinaison peut saisir un caractère. Tant qu’elle est votre raccourci Appshot, vous ne pouvez saisir ce caractère dans aucune application.',
+    shiftWarning:
+      'Cette combinaison saisit un caractère, par exemple une majuscule. Tant qu’elle est votre raccourci Appshot, vous ne pouvez saisir ce caractère dans aucune application.',
+    windowsKey: 'Windows ne peut pas donner à Hermes un raccourci avec la touche Windows. Choisissez-en un avec Ctrl, Alt ou Shift.',
     summary: {
       image: 'Pour l’instant, un Appshot n’est que l’image, comme une capture normale.',
       info: 'En plus de l’image, Hermes lit quelle appli et quelle page la fenêtre affiche.',
@@ -648,6 +707,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'L’Appshot a pris trop de temps, donc rien n’a été joint. Réessayez.',
     expired: 'Cette demande d’Appshot n’était plus valide, donc rien n’a été joint. Réessayez.',
     notAttached: 'Hermes a pris l’image, mais n’a pas pu la joindre à un brouillon. Réessayez.',
+    helperUnavailable:
+      'Le composant de Hermes qui prend les Appshots ne fonctionne pas, donc rien n’a été joint. Vérifiez son état dans les réglages Appshots et réessayez.',
     failureCode: code => `Code : ${code}`,
     textTooLate: 'Le texte de la fenêtre a pris trop de temps : seule l’image a été jointe.',
     textContextChanged: 'La connexion, l’agent ou le réglage des Appshots a changé avant que le texte de la fenêtre soit prêt : seule l’image a été jointe.',
@@ -684,6 +745,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerLead: key =>
       `Нажмите обе клавиши ${key} одновременно, и Hermes прикрепит активное окно к черновику. Ничего не отправляется, пока вы сами не отправите.`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: 'Своё сочетание',
+    customShortcutDesc:
+      'Выберите поле с клавишами и нажмите нужное сочетание. В нём должна быть хотя бы одна модифицирующая клавиша, например Ctrl.',
+    customShortcutLead: keys =>
+      `Нажмите ${keys}, и Hermes прикрепит активное окно к черновику. Ничего не отправляется, пока вы сами не отправите.`,
+    stillActive: keys => `По-прежнему действует: ${keys}.`,
+    takenByHermes: use => `Hermes уже использует это сочетание для «${use}» — выберите другое.`,
+    keyUnsupported: 'Hermes не может использовать эту клавишу в сочетании. Выберите другую.',
+    altGrWarning:
+      'На клавиатурах с клавишей AltGr, например немецких, это сочетание может вводить символ. Пока оно назначено для Appshot, этот символ нельзя ввести ни в одном приложении.',
+    shiftWarning:
+      'Это сочетание вводит символ, например заглавную букву. Пока оно назначено для Appshot, этот символ нельзя ввести ни в одном приложении.',
+    windowsKey: 'Windows не может выделить Hermes сочетание с клавишей Windows. Выберите сочетание с Ctrl, Alt или Shift.',
     summary: {
       image: 'Сейчас Appshot — это только изображение, как обычный снимок экрана.',
       info: 'Помимо изображения Hermes узнаёт, какое приложение и какую страницу показывает окно.',
@@ -811,6 +885,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'Appshot занял слишком много времени, поэтому ничего не прикреплено. Повторите попытку.',
     expired: 'Этот запрос Appshot уже недействителен, поэтому ничего не прикреплено. Повторите попытку.',
     notAttached: 'Hermes сделал снимок, но не смог прикрепить его к черновику. Повторите попытку.',
+    helperUnavailable:
+      'Компонент Hermes, который делает Appshot, не запущен, поэтому ничего не прикреплено. Проверьте его состояние в настройках Appshots и повторите попытку.',
     failureCode: code => `Код: ${code}`,
     textTooLate: 'Чтение текста окна заняло слишком много времени, поэтому прикреплён только снимок.',
     textContextChanged: 'Подключение, агент или настройка Appshot изменились до того, как текст окна был готов, поэтому прикреплён только снимок.',
@@ -847,6 +923,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerLead: key =>
       `両方の ${key} キーを同時に押すと、Hermes が最前面のウィンドウを下書きに添付します。送信するまで何も送られません。`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: 'カスタムショートカット',
+    customShortcutDesc:
+      'キーの表示を選択してから、使いたいショートカットを押してください。Ctrl などの修飾キーが 1 つ以上必要です。',
+    customShortcutLead: keys =>
+      `${keys} を押すと、Hermes が最前面のウィンドウを下書きに添付します。送信するまで何も送られません。`,
+    stillActive: keys => `現在も有効: ${keys}`,
+    takenByHermes: use => `このショートカットは Hermes が「${use}」に使用しています。別のものを選んでください。`,
+    keyUnsupported: 'このキーは Hermes のショートカットに使えません。別のキーを選んでください。',
+    altGrWarning:
+      'ドイツ語配列など AltGr キーのあるキーボードでは、この組み合わせで文字を入力することがあります。Appshot のショートカットにしている間は、どのアプリでもその文字を入力できません。',
+    shiftWarning:
+      'この組み合わせは大文字などの文字の入力に使われます。Appshot のショートカットにしている間は、どのアプリでもその文字を入力できません。',
+    windowsKey: 'Windows では、Windows キーを含むショートカットを Hermes に割り当てられません。Ctrl、Alt、Shift のいずれかを使ってください。',
     summary: {
       image: '現在の設定では、Appshot は通常のスクリーンショットと同じく画像だけです。',
       info: '画像に加えて、ウィンドウがどのアプリのどのページかを読み取ります。',
@@ -973,6 +1062,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'Appshot に時間がかかりすぎたため、何も添付されていません。もう一度お試しください。',
     expired: 'この Appshot の要求は無効になっていたため、何も添付されていません。もう一度お試しください。',
     notAttached: '画像は撮影しましたが、下書きに添付できませんでした。もう一度お試しください。',
+    helperUnavailable:
+      'Appshot を撮影する Hermes のコンポーネントが動作していないため、何も添付されていません。Appshot の設定で状態を確認してから、もう一度お試しください。',
     failureCode: code => `コード: ${code}`,
     textTooLate: 'ウィンドウのテキストに時間がかかりすぎたため、画像だけを添付しました。',
     textContextChanged: 'ウィンドウのテキストの準備ができる前に、接続、エージェント、または Appshot の設定が変わったため、画像だけを添付しました。',
@@ -1008,6 +1099,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerTitleMac: '附加你正在使用的窗口',
     explainerLead: key => `同时按下两个 ${key} 键，Hermes 会把最前面的窗口附加到草稿。在你发送之前，不会发送任何内容。`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: '自定义快捷键',
+    customShortcutDesc:
+      '点击按键显示处，然后按下你想用的快捷键。至少需要一个修饰键，例如 Ctrl。',
+    customShortcutLead: keys =>
+      `按下 ${keys}，Hermes 会把最前面的窗口附加到草稿。在你发送之前，不会发送任何内容。`,
+    stillActive: keys => `仍然有效：${keys}。`,
+    takenByHermes: use => `Hermes 已将此快捷键用于“${use}”，请换一个。`,
+    keyUnsupported: 'Hermes 无法在快捷键中使用此按键，请换一个。',
+    altGrWarning:
+      '在带有 AltGr 键的键盘（例如德语键盘）上，此组合可能用于输入字符。将它用作 Appshot 快捷键期间，你无法在任何应用中输入该字符。',
+    shiftWarning:
+      '此组合用于输入字符，例如大写字母。将它用作 Appshot 快捷键期间，你无法在任何应用中输入该字符。',
+    windowsKey: 'Windows 无法为 Hermes 分配包含 Windows 键的快捷键。请选择使用 Ctrl、Alt 或 Shift 的快捷键。',
     summary: {
       image: '当前设置下，Appshot 只是图片，和普通截图一样。',
       info: '除了图片，Hermes 还会读取窗口显示的是哪个应用和哪个页面。',
@@ -1131,6 +1235,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: '此次 Appshot 耗时过长，因此未附加任何内容。请重试。',
     expired: '此 Appshot 请求已失效，因此未附加任何内容。请重试。',
     notAttached: 'Hermes 已截取图片，但无法将其附加到草稿。请重试。',
+    helperUnavailable:
+      'Hermes 的 Appshot 辅助程序未在运行，因此未附加任何内容。请在 Appshot 设置中查看其状态，然后重试。',
     failureCode: code => `代码：${code}`,
     textTooLate: '窗口文本耗时过长，因此只附加了图片。',
     textContextChanged: '窗口文本准备好之前，连接、智能体或 Appshot 设置发生了变化，因此只附加了图片。',
@@ -1165,6 +1271,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerTitleMac: '附加你正在使用的視窗',
     explainerLead: key => `同時按下兩個 ${key} 鍵，Hermes 會把最前方的視窗附加到草稿。在你傳送之前，不會傳送任何內容。`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: '自訂快速鍵',
+    customShortcutDesc:
+      '點一下按鍵顯示處，然後按下你想用的快速鍵。至少需要一個修飾鍵，例如 Ctrl。',
+    customShortcutLead: keys =>
+      `按下 ${keys}，Hermes 會把最前方的視窗附加到草稿。在你傳送之前，不會傳送任何內容。`,
+    stillActive: keys => `仍然有效：${keys}。`,
+    takenByHermes: use => `Hermes 已將此快速鍵用於「${use}」，請換一個。`,
+    keyUnsupported: 'Hermes 無法在快速鍵中使用此按鍵，請換一個。',
+    altGrWarning:
+      '在有 AltGr 鍵的鍵盤（例如德文鍵盤）上，此組合可能用來輸入字元。將它用作 Appshot 快速鍵期間，你無法在任何應用程式中輸入該字元。',
+    shiftWarning:
+      '此組合用來輸入字元，例如大寫字母。將它用作 Appshot 快速鍵期間，你無法在任何應用程式中輸入該字元。',
+    windowsKey: 'Windows 無法為 Hermes 指派包含 Windows 鍵的快速鍵。請選擇使用 Ctrl、Alt 或 Shift 的快速鍵。',
     summary: {
       image: '目前的設定下，Appshot 只有圖片，和一般截圖相同。',
       info: '除了圖片，Hermes 也會讀取視窗顯示的是哪個應用程式和哪個頁面。',
@@ -1288,6 +1407,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: '此次 Appshot 耗時過長，因此未附加任何內容。請重試。',
     expired: '此 Appshot 要求已失效，因此未附加任何內容。請重試。',
     notAttached: 'Hermes 已擷取圖片，但無法將其附加到草稿。請重試。',
+    helperUnavailable:
+      'Hermes 的 Appshot 輔助程式未在執行，因此未附加任何內容。請在 Appshot 設定中查看其狀態，然後重試。',
     failureCode: code => `代碼：${code}`,
     textTooLate: '視窗文字耗時過長，因此只附加了圖片。',
     textContextChanged: '視窗文字準備好之前，連線、代理或 Appshot 設定已變更，因此只附加了圖片。',
@@ -1322,6 +1443,19 @@ const COPY: Record<BundledLocale, typeof en> = {
     explainerTitleMac: 'أرفق النافذة التي تعمل فيها',
     explainerLead: key => `اضغط مفتاحَي ${key} معًا، وسيرفق Hermes النافذة الأمامية بمسودتك. لا يُرسل شيء حتى ترسله أنت.`,
     keys: { alt: 'Alt', ctrl: 'Ctrl', command: '⌘' },
+    customShortcut: 'اختصار مخصص',
+    customShortcutDesc:
+      'حدّد المفاتيح ثم اضغط الاختصار الذي تريده. يلزم مفتاح تعديل واحد على الأقل، مثل Ctrl.',
+    customShortcutLead: keys =>
+      `اضغط ${keys}، وسيرفق Hermes النافذة الأمامية بمسودتك. لا يُرسل شيء حتى ترسله أنت.`,
+    stillActive: keys => `لا يزال نشطًا: ${keys}.`,
+    takenByHermes: use => `يستخدم Hermes هذا الاختصار بالفعل من أجل «${use}» — اختر اختصارًا مختلفًا.`,
+    keyUnsupported: 'لا يستطيع Hermes استخدام هذا المفتاح في اختصار. اختر مفتاحًا آخر.',
+    altGrWarning:
+      'على لوحات المفاتيح التي بها مفتاح AltGr، مثل الألمانية، قد تكتب هذه التركيبة رمزًا. ما دامت اختصار Appshot لديك، لن تتمكن من كتابة ذلك الرمز في أي تطبيق.',
+    shiftWarning:
+      'تكتب هذه التركيبة رمزًا، مثل حرف كبير. ما دامت اختصار Appshot لديك، لن تتمكن من كتابة ذلك الرمز في أي تطبيق.',
+    windowsKey: 'لا يستطيع Windows منح Hermes اختصارًا يتضمن مفتاح Windows. اختر اختصارًا مع Ctrl أو Alt أو Shift.',
     summary: {
       image: 'حاليًا، Appshot هو الصورة فقط، مثل لقطة شاشة عادية.',
       info: 'إلى جانب الصورة، يقرأ Hermes أيضًا التطبيق والصفحة اللذين تعرضهما النافذة.',
@@ -1447,6 +1581,8 @@ const COPY: Record<BundledLocale, typeof en> = {
     tooLong: 'استغرق Appshot وقتًا طويلًا، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
     expired: 'لم يعد طلب Appshot هذا صالحًا، لذا لم يُرفق أي شيء. حاول مرة أخرى.',
     notAttached: 'التقط Hermes الصورة لكن تعذّر إرفاقها بمسودة. حاول مرة أخرى.',
+    helperUnavailable:
+      'مكوّن Hermes الذي يلتقط Appshot لا يعمل، لذا لم يُرفق أي شيء. تحقق من حالته في إعدادات Appshots ثم حاول مرة أخرى.',
     failureCode: code => `الرمز: ${code}`,
     textTooLate: 'استغرق نص النافذة وقتًا طويلًا، لذا أُرفقت الصورة فقط.',
     textContextChanged: 'تغيّر الاتصال أو الوكيل أو إعداد Appshot قبل أن يصبح نص النافذة جاهزًا، لذا أُرفقت الصورة فقط.',

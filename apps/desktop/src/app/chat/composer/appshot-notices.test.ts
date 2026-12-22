@@ -44,6 +44,13 @@ describe('why an appshot attached nothing', () => {
     ['no-source', NO_PICTURE],
     ['no-frame', NO_PICTURE],
     ['timeout', TOO_LONG],
+    [
+      'helper-unavailable',
+      [
+        'Hermes’s appshot helper isn’t running, so nothing was attached. Check its status in the Appshots settings and try again.',
+        'Das Appshot-Hilfsprogramm von Hermes läuft nicht, daher wurde nichts angehängt. Prüfen Sie den Status in den Appshot-Einstellungen und versuchen Sie es erneut.'
+      ]
+    ],
     ['error', GENERIC],
     ['verify-failed', GENERIC],
     ['prompt-failed', GENERIC]

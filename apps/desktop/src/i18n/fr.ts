@@ -1770,7 +1770,7 @@ export const frOverrides = {
         "Limité à ce PC. Le raccourci ne détecte aucune touche tant qu'une application exécutée en tant qu'administrateur est au premier plan.",
       chordTitle: 'Touches du raccourci',
       chordDesc:
-        'La paire de touches à presser simultanément. Choisissez Ctrl si les deux touches Alt ouvrent des menus dans vos applications.',
+        'Les touches à presser pour un Appshot. Choisissez Ctrl ou un raccourci personnalisé si les deux touches Alt ouvrent des menus dans vos applications.',
       chordAlt: 'Les deux touches Alt',
       chordCtrl: 'Les deux touches Ctrl',
       statusTitle: 'État du raccourci Appshot',

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { GRAB_FAILURES, type GrabMessage } from './appshot-grab'
 import type { GrabPolicy } from './appshot-policy'
 import { WINDOW_GUARD_ARGS } from './command-screenshot-text'
-import type { ConsentEvent, ScreenshotChord, ScreenshotWindow, WindowGuard } from './command-screenshot-types'
+import type { ConsentEvent, ScreenshotTrigger, ScreenshotWindow, WindowGuard } from './command-screenshot-types'
 import { NativeGestureMonitor, type NativeGestureOptions, type NativeGestureStatus } from './native-gesture-monitor'
 
 export interface CommandScreenshotCapture extends ScreenshotWindow {
@@ -46,6 +46,7 @@ const CONSENT_EVENTS: ReadonlySet<unknown> = new Set<ConsentEvent>(['key', 'outs
 const RAISED_REASONS: ReadonlySet<unknown> = new Set<RaisedReason>(['ok', 'stale', 'window', 'refused'])
 const STILL_CODE = /^(?:ok|window|0x[0-9A-F]{8})$/
 const GRAB_FAILURE_CODES: ReadonlySet<unknown> = new Set(GRAB_FAILURES)
+const TRIGGERS: ReadonlySet<unknown> = new Set<ScreenshotTrigger>(['alt', 'ctrl', 'custom'])
 const GATES: ReadonlySet<unknown> = new Set(['allowed', 'consent', 'protected', 'skip'])
 // "<32 hex>.png"; the exact form is checked where the name is joined (appshot-grab.ts).
 const GRAB_NAME_MAX = 64
@@ -154,7 +155,7 @@ function parseCapture(message: Record<string, unknown>): CommandScreenshotCaptur
     windowId,
     width,
     height,
-    ...(chord === 'alt' || chord === 'ctrl' ? { chord } : {}),
+    ...(isTrigger(chord) ? { chord } : {}),
     ...(typeof pid === 'number' ? { pid } : {}),
     ...(typeof ownerPid === 'number' ? { ownerPid } : {}),
     ...(typeof process === 'string' ? { process: process.toLowerCase() } : {}),
@@ -175,6 +176,8 @@ const CONTROL_CHAR = /\p{Cc}/u
 const isAppName = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= APP_NAME_MAX && /\S/.test(value) && !CONTROL_CHAR.test(value)
 
+const isTrigger = (value: unknown): value is ScreenshotTrigger => TRIGGERS.has(value)
+
 const isGuard = (value: unknown): value is WindowGuard => value === 'password' || value === 'system'
 
 const isWindowHandle = (value: number) => Number.isInteger(value) && value > 0 && value <= 0xffffffff
@@ -190,7 +193,7 @@ function windowsFieldsValid(message: Record<string, unknown>): boolean {
   const rectSent = x !== undefined || y !== undefined
 
   return (
-    (chord === undefined || chord === 'alt' || chord === 'ctrl') &&
+    (chord === undefined || isTrigger(chord)) &&
     (guard === undefined || isGuard(guard)) &&
     (pid === undefined || (isInteger(pid) && pid > 0 && pid <= 0xffffffff)) &&
     (ownerPid === undefined || (isInteger(ownerPid) && ownerPid > 0 && ownerPid <= 0xffffffff)) &&
@@ -230,18 +233,27 @@ export class CommandScreenshotMonitor {
 
   /**
    * Windows: the early-grab gate's policy, `policy <gen>\t<chord>\t<hermesPid>\t<pending>\t<browsers>`
-   * (GrabGate in command-screenshot-monitor-win.cs): the chord the person set and Hermes's own pid,
-   * which the gate skips. Sent after every start and on every chord or options change; until the
+   * (GrabGate in command-screenshot-monitor-win.cs): the chord the person set (`custom`: neither,
+   * main's own shortcut takes it, see `fire`) and Hermes's own pid, which the gate skips. Sent after every start and on every chord or options change; until the
    * helper has one, it never grabs early. False when nothing was sent.
    */
-  policy(gen: number, { chord, hermesPid, pending, browsers }: GrabPolicy & { chord: ScreenshotChord; hermesPid: number }): boolean {
+  policy(gen: number, { chord, hermesPid, pending, browsers }: GrabPolicy & { chord: ScreenshotTrigger; hermesPid: number }): boolean {
     const platform = this.options.platform ?? process.platform
 
-    if (platform !== 'win32' || !Number.isSafeInteger(gen) || gen <= 0 || (chord !== 'alt' && chord !== 'ctrl') || !isWindowHandle(hermesPid)) {
+    if (platform !== 'win32' || !Number.isSafeInteger(gen) || gen <= 0 || !isTrigger(chord) || !isWindowHandle(hermesPid)) {
       return false
     }
 
     return this.monitor.send(`policy ${gen}\t${chord}\t${hermesPid}\t${pending.join('|')}\t${browsers.join('|')}`)
+  }
+
+  /**
+   * Windows: the custom shortcut was pressed. The helper takes it from there exactly as it does a chord it detected
+   * itself (`Capture` in command-screenshot-monitor-win.cs), and its capture line says `custom`. False when nothing
+   * was sent: no ready helper, or not Windows.
+   */
+  fire(): boolean {
+    return (this.options.platform ?? process.platform) === 'win32' && this.monitor.send('fire')
   }
 
   /** Only explicit user intent may pass requestPermission=true (opens the macOS prompt; Windows ignores it). */

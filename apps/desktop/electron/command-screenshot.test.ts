@@ -30,6 +30,7 @@ const electron = vi.hoisted(() => ({
   extractWindowText: vi.fn<(options: { windowId: number }) => Promise<WindowTextResult>>(),
   readSiteUrl: vi.fn<(options: { target: { windowId: number } }) => Promise<string | null>>(),
   raise: vi.fn<(hwnd: number, pid: number) => Promise<string>>(),
+  fire: vi.fn<() => boolean>(() => true),
   view: {
     mainFrame: {},
     session: { setDisplayMediaRequestHandler: vi.fn() },
@@ -79,6 +80,9 @@ vi.mock('./command-screenshot-monitor', () => ({
       electron.onStatus = onStatus
     }
     stop() {}
+    fire() {
+      return electron.fire()
+    }
     raise(hwnd: number, pid: number) {
       return electron.raise(hwnd, pid)
     }
@@ -183,6 +187,34 @@ function overlayFake({ animations = false } = {}) {
   return { deps, windows, scripts, answer: (next: () => Promise<unknown>) => (page = next), displayChanged: () => displayChange.forEach(listener => listener()) }
 }
 
+/** Electron's globalShortcut: `taken` are other apps'. A test presses a key combination as Windows would report it. */
+function shortcutsFake() {
+  const held = new Map<string, () => void>()
+  const taken = new Set<string>()
+  let suspended = false
+
+  return {
+    held,
+    taken,
+    isSuspended: () => suspended,
+    press: (accelerator: string) => suspended || held.get(accelerator)?.(),
+    isRegistered: (accelerator: string) => held.has(accelerator),
+    register: vi.fn((accelerator: string, callback: () => void) => {
+      if (suspended || taken.has(accelerator)) {return false}
+      held.set(accelerator, callback)
+
+      return true
+    }),
+    unregister: vi.fn((accelerator: string) => void held.delete(accelerator)),
+    setSuspended: (value: boolean) => {
+      suspended = value
+    }
+  }
+}
+
+let shortcuts = shortcutsFake()
+const quickEntryShortcut = vi.fn<() => string | null>(() => null)
+
 function installOnWindows(
   saved: object = { enabled: true, chord: 'alt' },
   platformName: NodeJS.Platform = 'win32',
@@ -197,6 +229,8 @@ function installOnWindows(
   const dispose = installCommandScreenshot({
     rendererUrl,
     log,
+    globalShortcut: shortcuts,
+    quickEntryShortcut,
     platform: platformName,
     verify,
     confirm,
@@ -220,6 +254,7 @@ afterEach(() => {
   electron.onStill = null
   electron.policies = []
   electron.window = null
+  shortcuts = shortcutsFake()
   electron.extractWindowText.mockReset()
   electron.readSiteUrl.mockReset()
   electron.raise.mockReset()
@@ -297,7 +332,7 @@ function chord(
     name?: string
     seq: number
     gen?: number
-    key?: 'alt' | 'ctrl'
+    key?: 'alt' | 'ctrl' | 'custom'
     pid?: number
   }
 ): string {
@@ -2126,5 +2161,321 @@ describe('Windows window whose app blocks screen capture', () => {
     // The other notice says "after you allowed it", which nobody did.
     expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: false, reason: 'unavailable', code: 'not-in-front' })
     expect(otherLines()).toEqual([failedLine('not-in-front')])
+  })
+})
+
+describe('Windows custom shortcut', () => {
+  const SHORTCUT = 'Control+Shift+K'
+  const CUSTOM = { enabled: true, chord: 'alt', trigger: 'custom', shortcut: SHORTCUT }
+  const saved = () => JSON.parse(readFileSync(path.join(configDir, 'screenshot.json'), 'utf8'))
+  const held = () => [...shortcuts.held.keys()]
+  const failures = () => otherLines().filter(line => line.includes('capture failed'))
+
+  // Which of the three triggers gets a request through, each tried the way it reaches main.
+  const live = (sender: EventEmitter & { send: ReturnType<typeof vi.fn> }) =>
+    (['alt', 'ctrl', 'custom'] as const).filter((key, index) => {
+      const before = sender.send.mock.calls.length
+      // Hermes's own request window is 5 s: a request nobody captured blocks the next one that long.
+      vi.setSystemTime(Date.now() + 6_000)
+      chord(sender, { key, gate: 'consent', seq: 100 + index })
+
+      return sender.send.mock.calls.length > before
+    })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    quickEntryShortcut.mockReset().mockReturnValue(null)
+    electron.fire.mockReset().mockReturnValue(true)
+  })
+
+  it('leaves a settings file from before custom shortcuts as it is: the same chord, nothing registered', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    installOnWindows({ enabled: true, chord: 'ctrl', level: 'full' })
+    const { event, sender } = subscribe()
+    ready()
+
+    expect(await invoke('settings:get', event)).toMatchObject({ chord: 'ctrl', trigger: 'chord', appshots: { level: 'full' } })
+    expect(shortcuts.register).not.toHaveBeenCalled()
+    expect(live(sender)).toEqual(['ctrl'])
+    await invoke('settings:options', event, { level: 'info' })
+    expect(saved()).not.toHaveProperty('trigger')
+    expect(saved()).not.toHaveProperty('shortcut')
+  })
+
+  it('registers the shortcut, then the next one in its place, and gives it back for a chord', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    installOnWindows()
+    const { event, sender } = subscribe()
+    ready()
+    expect(live(sender)).toEqual(['alt'])
+
+    // However it is spelled, one name per key combination.
+    expect(await invoke('settings:shortcut', event, 'shift+CmdOrCtrl+k')).toMatchObject({ trigger: 'custom', shortcut: SHORTCUT })
+    expect(held()).toEqual([SHORTCUT])
+    expect(electron.policies.at(-1)![1].chord).toBe('custom')
+    expect(live(sender)).toEqual(['custom'])
+
+    expect(await invoke('settings:shortcut', event, 'Alt+F9')).toMatchObject({ shortcut: 'Alt+F9' })
+    expect(held()).toEqual(['Alt+F9'])
+    expect(saved()).toMatchObject({ chord: 'alt', trigger: 'custom', shortcut: 'Alt+F9' })
+
+    // Kept for the next time, but no longer held.
+    expect(await invoke('settings:chord', event, 'ctrl')).toMatchObject({ trigger: 'chord', chord: 'ctrl', shortcut: 'Alt+F9' })
+    expect(held()).toEqual([])
+    expect(electron.policies.at(-1)![1].chord).toBe('ctrl')
+    expect(live(sender)).toEqual(['ctrl'])
+    expect(saved()).not.toHaveProperty('trigger')
+  })
+
+  it('restores a saved shortcut at launch, holds it only while appshots are on, and releases it on quit', async () => {
+    const dispose = installOnWindows(CUSTOM)
+    const { event } = subscribe()
+    expect(held()).toEqual([SHORTCUT])
+
+    expect(await invoke('settings:set', event, false)).toMatchObject({ trigger: 'custom', shortcut: SHORTCUT })
+    expect(held()).toEqual([])
+    await invoke('settings:set', event, true)
+    expect(held()).toEqual([SHORTCUT])
+    dispose()
+    expect(held()).toEqual([])
+  })
+
+  it('registers nothing while appshots are off, not even a new choice', async () => {
+    installOnWindows({ ...CUSTOM, enabled: false })
+    const { event } = subscribe()
+    expect(await invoke('settings:shortcut', event, 'Alt+Shift+P')).toMatchObject({ trigger: 'custom', shortcut: 'Alt+Shift+P' })
+    await invoke('settings:chord', event, 'alt')
+    expect(shortcuts.register).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['another app has it', 'Alt+Shift+P', 'taken'],
+    ['Quick Entry has it, however it is spelled', 'Control+Shift+Space', 'quick-entry'],
+    ['the HUD takes it once it opens', 'Control+Shift+G', 'hud'],
+    ['it has no modifier', 'K', 'invalid'],
+    ['its key is reserved', 'Control+Escape', 'invalid'],
+    // Electron registers it without the Windows key: Alt+S would be gone from every app.
+    ['Windows would drop its Windows key', 'Command+Alt+S', 'windows-key']
+  ])('keeps the trigger that worked, live and on disk, when %s', async (_why, wanted, reason) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    shortcuts.taken.add('Alt+Shift+P')
+    quickEntryShortcut.mockReturnValue('CommandOrControl+Shift+Space')
+    installOnWindows({ enabled: true, chord: 'ctrl' })
+    const { event, sender } = subscribe()
+    ready()
+    const before = saved()
+
+    expect(await invoke('settings:shortcut', event, wanted)).toMatchObject({ trigger: 'chord', chord: 'ctrl', shortcutIssue: { reason } })
+    expect(held()).toEqual([])
+    expect(live(sender)).toEqual(['ctrl'])
+    expect(saved()).toEqual(before)
+
+    // The same from a custom shortcut that works.
+    await invoke('settings:shortcut', event, SHORTCUT)
+    const working = saved()
+    expect(await invoke('settings:shortcut', event, wanted)).toMatchObject({ trigger: 'custom', shortcut: SHORTCUT, shortcutIssue: { reason } })
+    expect(held()).toEqual([SHORTCUT])
+    expect(electron.policies.at(-1)![1].chord).toBe('custom')
+    expect(live(sender)).toEqual(['custom'])
+    expect(saved()).toEqual(working)
+  })
+
+  it("leaves Quick Entry's keys free while Quick Entry is off", async () => {
+    installOnWindows()
+    expect(await invoke('settings:shortcut', subscribe().event, 'Control+Shift+Space')).toMatchObject({ trigger: 'custom' })
+    expect(held()).toEqual(['Control+Shift+Space'])
+  })
+
+  it.each([
+    ['is taken', SHORTCUT, 'taken'],
+    ['has the Windows key', 'Super+Alt+S', 'windows-key']
+  ])('falls back to the saved chord for the run when the saved shortcut %s, and keeps the file', async (_why, shortcut, reason) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    shortcuts.taken.add(SHORTCUT)
+    installOnWindows({ ...CUSTOM, chord: 'ctrl', shortcut })
+    const { event, sender } = subscribe()
+    ready()
+
+    expect(await invoke('settings:get', event)).toMatchObject({
+      trigger: 'chord',
+      chord: 'ctrl',
+      shortcut,
+      shortcutIssue: { reason, shortcut }
+    })
+    expect(held()).toEqual([])
+    expect(electron.policies.at(-1)![1].chord).toBe('ctrl')
+    expect(live(sender)).toEqual(['ctrl'])
+    // Another setting saved meanwhile does not turn the stand-in into the choice.
+    await invoke('settings:options', event, { level: 'full' })
+    expect(saved()).toMatchObject({ trigger: 'custom', shortcut, level: 'full' })
+  })
+
+  it('keeps the old shortcut when the new one cannot be saved', async () => {
+    installOnWindows(CUSTOM)
+    const { event } = subscribe()
+    mkdirSync(path.join(configDir, 'screenshot.json.tmp'))
+    await expect(invoke('settings:shortcut', event, 'Alt+Shift+P')).rejects.toThrow()
+    expect(held()).toEqual([SHORTCUT])
+    expect(await invoke('settings:get', event)).toMatchObject({ trigger: 'custom', shortcut: SHORTCUT })
+
+    // Another app took it in the meantime: the chord stands in, and the helper hears of it.
+    shortcuts.taken.add(SHORTCUT)
+    await expect(invoke('settings:shortcut', event, 'Alt+Shift+P')).rejects.toThrow()
+    expect(held()).toEqual([])
+    expect(electron.policies.at(-1)![1].chord).toBe('alt')
+  })
+
+  it('only tells the helper: main asks for nothing until its capture line comes', async () => {
+    installOnWindows(CUSTOM)
+    const { event, sender } = subscribe()
+    ready()
+    shortcuts.press(SHORTCUT)
+    expect(electron.fire).toHaveBeenCalledOnce()
+    expect(sender.send).not.toHaveBeenCalled()
+    expect(electron.getSources).not.toHaveBeenCalled()
+
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    const requestId = chord(sender, { key: 'custom', gate: 'consent', seq: 1 })
+    expect(await invoke('capture', event, requestId)).toMatchObject({ ok: true, png })
+  })
+
+  it.each([
+    ['a sensitive app', { name: 'signal.exe' }, 'sensitive'],
+    ['a password manager', { name: 'keepassxc.exe', guard: 'password' as const }, 'password']
+  ])('asks before %s is captured, as for a chord', async (_name, line, kind) => {
+    installOnWindows(CUSTOM)
+    const { event, sender } = subscribe()
+    ready()
+    shortcuts.press(SHORTCUT)
+    confirm.mockResolvedValueOnce(answered('cancel'))
+    const requestId = chord(sender, { key: 'custom', gate: 'consent', seq: 1, ...line })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'cancelled' })
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0]![3]).toMatchObject({ kind })
+    expect(electron.getSources).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a Windows security prompt', { guard: 'system' as const }, { reason: 'blocked' }],
+    ['a window whose app blocks screenshots', { protected: true as const, gate: 'protected' as const }, { reason: 'protected' }]
+  ])('never captures %s', async (_name, line, failure) => {
+    installOnWindows(CUSTOM)
+    const { event, sender } = subscribe()
+    ready()
+    const requestId = chord(sender, { key: 'custom', gate: 'consent', seq: 1, ...line })
+    expect(await invoke('capture', event, requestId)).toMatchObject({ ok: false, ...failure })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(electron.getSources).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the slowest repeat Windows offers', 1_000, 400],
+    ['the usual one', 500, 33]
+  ])('asks the helper once for a held shortcut with %s, and again for a new press', (_name, first, interval) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    installOnWindows(CUSTOM)
+    ready()
+
+    // Windows fires the hotkey again for every repeat (Chromium registers it without MOD_NOREPEAT).
+    for (const wait of [0, first, ...Array.from({ length: 100 }, () => interval)]) {
+      vi.advanceTimersByTime(wait)
+      shortcuts.press(SHORTCUT)
+    }
+
+    expect(electron.fire).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(1_100)
+    shortcuts.press(SHORTCUT)
+    expect(electron.fire).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the held key out of the window it raised until it is let go, and nothing after a chord', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    primeImageCapture()
+    electron.extractWindowText.mockResolvedValue(notepad)
+    electron.raise.mockResolvedValue('ok')
+    installOnWindows({ ...CUSTOM, shortcut: 'Control+Alt+Enter' })
+    const { event, sender } = subscribe()
+    ready()
+
+    // Whether the page gets the key.
+    const arrives = (type: 'keyDown' | 'keyUp', key: string, isAutoRepeat = false) => {
+      const preventDefault = vi.fn()
+      sender.emit('before-input-event', { preventDefault }, { type, key, isAutoRepeat })
+
+      return preventDefault.mock.calls.length === 0
+    }
+
+    const appshot = async (key: 'alt' | 'custom', seq: number) => {
+      vi.setSystemTime(Date.now() + 6_000)
+      const requestId = chord(sender, { key, gate: 'consent', seq })
+      expect(await invoke('capture', event, requestId)).toMatchObject({ ok: true })
+      expect(await invoke('present', event, requestId)).toBe('front')
+    }
+
+    await appshot('custom', 1)
+    expect(arrives('keyUp', 'Control')).toBe(true)
+    expect(arrives('keyDown', 'Enter', true)).toBe(false)
+    expect(arrives('keyDown', 'Enter', true)).toBe(false)
+    // A press of the person's own, and everything once the key was up.
+    expect(arrives('keyDown', 'Enter')).toBe(true)
+    expect(arrives('keyUp', 'Enter')).toBe(true)
+    expect(arrives('keyDown', 'Backspace', true)).toBe(true)
+    expect(sender.listenerCount('before-input-event')).toBe(0)
+
+    // It was let go before Hermes came forward.
+    await appshot('custom', 2)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(arrives('keyDown', 'Backspace', true)).toBe(true)
+    expect(sender.listenerCount('before-input-event')).toBe(0)
+
+    await invoke('settings:chord', event, 'alt')
+    await appshot('alt', 3)
+    expect(arrives('keyDown', 'Enter', true)).toBe(true)
+  })
+
+  it('captures nothing without a helper and says why, once however long it is held', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    electron.fire.mockReturnValue(false)
+    installOnWindows(CUSTOM)
+    const { event, sender } = subscribe()
+
+    // The slowest repeat Windows offers: 1 s before the first, then two a second.
+    for (const wait of [0, 1_000, 500, 500]) {
+      vi.advanceTimersByTime(wait)
+      shortcuts.press(SHORTCUT)
+    }
+
+    expect(sender.send).toHaveBeenCalledExactlyOnceWith('hermes:screenshot:request', expect.any(String), expect.any(Object))
+    const requestId = sender.send.mock.calls[0]![1]
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'unavailable', code: 'helper-unavailable' })
+    expect(failures()).toEqual(['[screenshot] appshot capture failed: helper-unavailable'])
+    expect(electron.getSources).not.toHaveBeenCalled()
+    // Its answer is given once; the id opens nothing.
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: false, reason: 'expired' })
+  })
+
+  it('lets held shortcuts through while a new one is recorded, until it is set or the window is left', async () => {
+    installOnWindows(CUSTOM)
+    const { event, win } = subscribe()
+    await invoke('settings:record', event, true)
+    expect(shortcuts.isSuspended()).toBe(true)
+    // The one in use can be recorded again.
+    expect(await invoke('settings:shortcut', event, SHORTCUT)).toMatchObject({ trigger: 'custom', shortcut: SHORTCUT })
+    expect(shortcuts.isSuspended()).toBe(false)
+
+    await invoke('settings:record', event, true)
+    win.close()
+    expect(shortcuts.isSuspended()).toBe(false)
+    await expect(invoke('settings:record', event, 'yes')).rejects.toThrow()
+  })
+
+  it('stays out of macOS', async () => {
+    installOnWindows(CUSTOM, 'darwin')
+    const { event } = subscribe()
+    expect(await invoke('settings:get', event)).toEqual({ enabled: true, state: 'disabled' })
+    await expect(invoke('settings:shortcut', event, SHORTCUT)).rejects.toThrow()
+    await expect(invoke('settings:record', event, true)).rejects.toThrow()
+    expect(shortcuts.register).not.toHaveBeenCalled()
   })
 })

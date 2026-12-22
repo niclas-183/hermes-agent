@@ -50,7 +50,8 @@ const CODE_NOTICES: ReadonlyMap<string, (c: AppshotCopy) => string> = new Map<
   // Too late, replaced, or dropped by a settings change: main does not say which.
   ['expired', c => c.expired],
   ['no-draft', c => c.notAttached],
-  ['attach-failed', c => c.notAttached]
+  ['attach-failed', c => c.notAttached],
+  ['helper-unavailable', c => c.helperUnavailable]
 ])
 
 /** The notice for a code; null for a cancelled capture, which is the person's own answer. */

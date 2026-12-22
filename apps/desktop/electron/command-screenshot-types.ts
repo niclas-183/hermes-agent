@@ -1,4 +1,14 @@
 export type ScreenshotChord = 'alt' | 'ctrl'
+/** What takes an appshot: one of the two chords, or on Windows the person's own shortcut. */
+export type ScreenshotTrigger = ScreenshotChord | 'custom'
+/**
+ * Why a custom shortcut could not be registered: `taken`: another app or Windows has it; `quick-entry` and `hud`:
+ * Hermes's own global shortcuts; `windows-key`: Electron cannot register that key. `shortcut`: the one refused, absent when it was not one at all.
+ */
+export interface AppshotShortcutIssue {
+  reason: 'invalid' | 'taken' | 'quick-entry' | 'hud' | 'windows-key'
+  shortcut?: string
+}
 
 export type AppshotDecision = 'once' | 'always' | 'cancel'
 export interface AppshotOptions {
@@ -82,8 +92,14 @@ export interface AppshotPromptSize {
 export interface ScreenshotStatus {
   enabled: boolean
   state: 'disabled' | 'starting' | 'ready' | 'input-permission' | 'screen-permission' | 'unavailable'
-  /** Windows only: which pair of modifier keys forms the gesture. */
+  /** Windows only: which pair of modifier keys forms the gesture, unless `trigger` is `custom`. */
   chord?: ScreenshotChord
+  /** Windows only: what takes an appshot now. While appshots are off, what would. */
+  trigger?: 'chord' | 'custom'
+  /** Windows only: the custom shortcut, an Electron accelerator. Kept while a chord is the trigger. */
+  shortcut?: string
+  /** Windows only: the custom shortcut last asked for is not in use; `trigger` says what is. */
+  shortcutIssue?: AppshotShortcutIssue
   /** Presence is the Windows helper capability. */
   appshots?: AppshotOptions
   blocked?: readonly string[]
@@ -99,8 +115,8 @@ export interface ScreenshotWindow {
   windowId: number
   width: number
   height: number
-  /** Windows helper only: the chord that fired, checked against the setting in main. */
-  chord?: ScreenshotChord
+  /** Windows helper only: the chord that fired, or `custom` for main's own shortcut; checked against the setting in main. */
+  chord?: ScreenshotTrigger
   /** The window owner's process id, so main can skip Hermes's own windows. */
   pid?: number
   /** Resolved app PID (different from the top-level PID for UWP). */
@@ -133,7 +149,8 @@ export type VerifyResult = 'ok' | 'not-in-front' | 'protected' | 'verify-failed'
 /**
  * Why a selected window's capture came to nothing, for desktop.log: `unidentified`: nobody could say whose window
  * it is, so nothing was tried; `no-source`: Windows did not list the window; `no-frame`: it was listed but gave no
- * picture; the check's own answers; the question's own ends (`AppshotAnswer`); `error`: anything else that threw.
+ * picture; the check's own answers; the question's own ends (`AppshotAnswer`); `helper-unavailable`: the custom
+ * shortcut was pressed while the Windows helper was not running; `error`: anything else that threw.
  */
 export type CaptureFailure =
   | 'unidentified'
@@ -141,6 +158,7 @@ export type CaptureFailure =
   | 'no-frame'
   | 'timeout'
   | 'cancelled'
+  | 'helper-unavailable'
   | 'error'
   | Exclude<VerifyResult, 'ok'>
   | Exclude<AppshotAnswer['decision'], AppshotDecision>
@@ -230,6 +248,13 @@ export interface ScreenshotApi {
   getSettings(): Promise<ScreenshotStatus>
   setEnabled(enabled: boolean): Promise<ScreenshotStatus>
   setChord(chord: ScreenshotChord): Promise<ScreenshotStatus>
+  /**
+   * Windows: makes `shortcut` (an Electron accelerator) what takes an appshot, if it can be registered. Otherwise
+   * nothing changes, and the status says why (`shortcutIssue`).
+   */
+  setShortcut(shortcut: string): Promise<ScreenshotStatus>
+  /** Windows: while true, Hermes's global shortcuts let their keys through to the recorder; the window's blur ends it. */
+  recordShortcut(recording: boolean): Promise<void>
   changeOptions(change: AppshotChange): Promise<ScreenshotStatus>
   prompt(): Promise<AppshotPrompt | null>
   /** `scope`: what an Allow covers; main takes a missing one as `minimal`. */

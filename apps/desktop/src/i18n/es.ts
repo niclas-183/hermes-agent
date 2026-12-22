@@ -1764,7 +1764,7 @@ export const esOverrides = {
       enabledDescWindows:
         'Se aplica solo a este PC. Mientras una app ejecutada como administrador está en primer plano, el atajo no detecta teclas.',
       chordTitle: 'Teclas del atajo',
-      chordDesc: 'Qué par de teclas pulsar a la vez. Elige Ctrl si las dos teclas Alt abren menús en tus apps.',
+      chordDesc: 'Qué pulsar para un Appshot. Elige Ctrl o un atajo propio si las dos teclas Alt abren menús en tus apps.',
       chordAlt: 'Las dos teclas Alt',
       chordCtrl: 'Las dos teclas Ctrl',
       statusTitle: 'Estado del atajo de Appshot',

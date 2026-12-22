@@ -390,6 +390,24 @@ describe('appshot consent window', () => {
     expect(await prompt.answer()).toEqual({ decision: 'once', scope: 'minimal' })
   })
 
+  it('lets a held shortcut key press nothing in the prompt, and a new press of it through', async () => {
+    const prompt = open()
+    prompt.fit()
+    prompt.window.focused = true
+    const preventDefault = vi.fn()
+    const press = (key: string, isAutoRepeat: boolean) => {
+      preventDefault.mockClear()
+      prompt.window.webContents.emit('before-input-event', { preventDefault }, { key, isAutoRepeat })
+
+      return preventDefault.mock.calls.length > 0
+    }
+
+    // Ctrl+Alt+Space, Ctrl let go first: the prompt's focused Cancel would take the repeats.
+    expect([press(' ', true), press('Enter', true)]).toEqual([true, true])
+    expect([press(' ', false), press('Enter', false), press('Tab', true)]).toEqual([false, false, false])
+    expect(await prompt.answer()).toBeUndefined()
+  })
+
   // `cancel` is the person's own answer; what the prompt itself ran into has its own name.
   const ENDINGS: [string, AppshotAnswer['decision'], (prompt: ReturnType<typeof open>) => void][] = [
     ['abort', 'cancel', prompt => prompt.controller.abort()],

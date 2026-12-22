@@ -249,6 +249,10 @@ export function createAppshotConsent(dependencies: Partial<ConsentDependencies> 
         if (input.key === 'Escape') {
           event.preventDefault()
           cancel()
+        } else if (input.isAutoRepeat && (input.key === ' ' || input.key === 'Enter')) {
+          // The custom shortcut's own key, still down when the prompt took focus (Ctrl+Alt+Space): its repeats
+          // must not press Cancel, which has the focus. Without a key-down here, its release presses nothing either.
+          event.preventDefault()
         }
       })
       window.once('blur', cancel)

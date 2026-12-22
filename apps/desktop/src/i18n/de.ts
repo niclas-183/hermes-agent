@@ -1761,7 +1761,7 @@ export const deOverrides = {
         'Gilt nur für diesen PC. Solange eine als Administrator ausgeführte App im Vordergrund ist, erkennt der Kurzbefehl keine Tasten.',
       chordTitle: 'Tasten für den Kurzbefehl',
       chordDesc:
-        'Welches Tastenpaar Sie gleichzeitig drücken. Wählen Sie Strg, wenn beide Alt-Tasten in Ihren Apps Menüs öffnen.',
+        'Was Sie für einen Appshot drücken. Wählen Sie Strg oder ein eigenes Tastaturkürzel, wenn beide Alt-Tasten in Ihren Apps Menüs öffnen.',
       chordAlt: 'Beide Alt-Tasten',
       chordCtrl: 'Beide Strg-Tasten',
       statusTitle: 'Status des Appshot-Kurzbefehls',

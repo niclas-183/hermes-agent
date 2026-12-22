@@ -1172,7 +1172,7 @@ export const jaOverrides = {
         'この PC にのみ適用されます。管理者として実行中のアプリが最前面にある間は、ショートカットはキー入力を検出できません。',
       chordTitle: 'ショートカットのキー',
       chordDesc:
-        '同時に押すキーの組み合わせです。左右の Alt キーでアプリのメニューが開く場合は Ctrl を選んでください。',
+        'Appshot を撮るときに押すキーです。左右の Alt キーでアプリのメニューが開く場合は、Ctrl またはカスタムショートカットを選んでください。',
       chordAlt: '左右の Alt キー',
       chordCtrl: '左右の Ctrl キー',
       statusTitle: 'Appshot のショートカットの状態',

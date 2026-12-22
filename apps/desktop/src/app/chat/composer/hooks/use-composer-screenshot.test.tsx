@@ -181,6 +181,8 @@ function bridge() {
       getSettings: vi.fn(),
       setEnabled: vi.fn(),
       setChord: vi.fn(),
+      setShortcut: vi.fn(),
+      recordShortcut: vi.fn(),
       changeOptions: vi.fn(),
       decide: vi.fn(),
       fit: vi.fn(),

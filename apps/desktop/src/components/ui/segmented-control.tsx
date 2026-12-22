@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 
 import type { IconComponent } from '@/lib/icons'
 import { cn } from '@/lib/utils'
@@ -19,7 +19,12 @@ interface SegmentedControlProps<T extends string> {
   /** `equal` (default) gives every option the widest option's width; `content`
    *  sizes each option to its own label, for filters with uneven labels/counts. */
   sizing?: 'equal' | 'content'
+  /** Names the choice and makes it a radio group: one tab stop, the arrow keys choose. Without it, toggle buttons. */
+  radioLabel?: string
 }
+
+/** How far each arrow key moves in a radio group. */
+const ARROW_STEPS: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowLeft: -1, ArrowUp: -1 }
 
 /**
  * Grouped one-row toggle used for small mutually-exclusive choices
@@ -31,11 +36,29 @@ export function SegmentedControl<T extends string>({
   disabled = false,
   onChange,
   options,
+  radioLabel,
   sizing = 'equal',
   value
 }: SegmentedControlProps<T>) {
+  const radio = radioLabel !== undefined
+
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = ARROW_STEPS[event.key]
+
+    if (!step || disabled) {
+      return
+    }
+
+    event.preventDefault()
+    const count = options.length
+    const next = (options.findIndex(({ id }) => id === value) + step + count) % count
+    event.currentTarget.querySelectorAll('button')[next]?.focus()
+    onChange(options[next].id)
+  }
+
   return (
     <div
+      aria-label={radioLabel}
       className={cn(
         'inline-grid w-fit grid-flow-col gap-0.5 rounded-[5px] bg-(--ui-bg-tertiary) p-0.5',
         sizing === 'equal' ? 'auto-cols-fr' : 'auto-cols-max',
@@ -43,20 +66,24 @@ export function SegmentedControl<T extends string>({
         className
       )}
       data-slot="segmented-control"
+      onKeyDown={radio ? move : undefined}
+      role={radio ? 'radiogroup' : undefined}
     >
       {options.map(({ id, label, icon: Icon }) => {
         const active = value === id
 
         return (
           <button
-            aria-pressed={active}
+            // A radio keeps its focus while a choice is being saved: a real `disabled` would drop it.
+            {...(radio
+              ? { 'aria-checked': active, 'aria-disabled': disabled || undefined, role: 'radio', tabIndex: active ? 0 : -1 }
+              : { 'aria-pressed': active, disabled })}
             className={cn(
-              'flex items-center justify-center gap-1 rounded-[3px] px-2.5 py-0.5 text-[0.6875rem] font-medium transition-colors hover:transition-none disabled:cursor-default',
+              'flex items-center justify-center gap-1 rounded-[3px] px-2.5 py-0.5 text-[0.6875rem] font-medium transition-colors hover:transition-none disabled:cursor-default aria-disabled:cursor-default',
               active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
-            disabled={disabled}
             key={id}
-            onClick={() => onChange(id)}
+            onClick={() => (radio && disabled ? undefined : onChange(id))}
             type="button"
           >
             {Icon && <Icon className="size-3" />}

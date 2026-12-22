@@ -205,18 +205,18 @@ describe('ScreenshotSettings', () => {
       expect(screen.queryByText(copy.chordTitle)).toBeNull()
 
       await act(async () => emit({ enabled: true, state: 'ready', chord: 'alt' }))
-      const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+      const pressed = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked')
       expect(screen.getByText(copy.chordTitle)).toBeTruthy()
       expect(pressed(copy.chordAlt)).toBe('true')
       api.setChord.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'ctrl' })
-      await click(screen.getByRole('button', { name: copy.chordCtrl }))
+      await click(screen.getByRole('radio', { name: copy.chordCtrl }))
       expect(api.setChord).toHaveBeenCalledExactlyOnceWith('ctrl')
       expect(pressed(copy.chordCtrl)).toBe('true')
       expect(api.setEnabled).not.toHaveBeenCalled()
 
       // An unconfirmed write keeps the last confirmed chord and says so.
       api.setChord.mockRejectedValueOnce(new Error('Unconfirmed write'))
-      await click(screen.getByRole('button', { name: copy.chordAlt }))
+      await click(screen.getByRole('radio', { name: copy.chordAlt }))
       expect(api.setChord).toHaveBeenLastCalledWith('alt')
       expect(screen.getByText(copy.saveFailed)).toBeTruthy()
       expect(pressed(copy.chordCtrl)).toBe('true')

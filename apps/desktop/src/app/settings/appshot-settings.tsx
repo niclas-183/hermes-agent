@@ -34,6 +34,8 @@ import {
   ShieldLock,
   X
 } from '@/lib/icons'
+import { acceleratorTokens } from '@/lib/keybinds/accelerator'
+import { cn } from '@/lib/utils'
 import { $appshotShutterSound, setAppshotShutterSound } from '@/store/appshot-sound'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -54,7 +56,7 @@ const CAPTION =
   'text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)'
 // Long localized option labels wrap between words inside their segment instead of overflowing a
 // narrow pane; each segment keeps its longest word's width, so no label breaks mid-word.
-const WRAPPING_SEGMENTS = 'w-full [&_button]:min-h-7 [&_button]:whitespace-normal'
+export const WRAPPING_SEGMENTS = 'w-full [&_button]:min-h-7 [&_button]:whitespace-normal'
 
 type Level = AppshotOptions['level']
 type After = AppshotOptions['after']
@@ -279,7 +281,7 @@ const FRONT: Record<After, 'hermes' | 'app'> = { forward: 'hermes', background: 
  *  Hermes window's composer and becomes the chip while Hermes comes forward (or, in the background,
  *  the chip appears and Hermes pulses), and the chip shows what the level reads. Paused or under
  *  reduced motion it rests on that composed scene. */
-function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: string; level: Level }) {
+function AppshotDemo({ after, keys, level }: { after: After; keys: readonly string[]; level: Level }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
   const [paused, setPaused] = useState(false)
@@ -306,10 +308,14 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
         key={`${level}-${after}-${resizes}`}
       >
         <HermesMock level={level} />
-        <div className="flex justify-center gap-2" data-demo-keys="">
-          {[0, 1].map(side => (
-            <Kbd className="h-8 min-w-12 px-3 text-sm" data-demo-key="" key={side}>
-              {keyLabel}
+        <div className={cn('flex justify-center', keys.length > 2 ? 'gap-1' : 'gap-2')} data-demo-keys="">
+          {keys.map((key, index) => (
+            <Kbd
+              className={cn('h-8 text-sm', keys.length > 2 ? 'min-w-8 px-1.5' : 'min-w-12 px-3')}
+              data-demo-key=""
+              key={`${key}-${index}`}
+            >
+              {key}
             </Kbd>
           ))}
         </div>
@@ -339,25 +345,44 @@ function AppshotDemo({ after, keyLabel, level }: { after: After; keyLabel: strin
 }
 
 /** The key the gesture presses on both sides: the chord main reports (Windows), else Command (macOS). */
-export const appshotKeyLabel = (locale: string, status: ScreenshotStatus) =>
-  appshotCopy(locale).keys[status.chord ?? 'command']
+const chordKey = (locale: string, status: ScreenshotStatus) => appshotCopy(locale).keys[status.chord ?? 'command']
+
+/** The custom shortcut while it is what takes an appshot. */
+const activeShortcut = ({ shortcut, trigger }: ScreenshotStatus) => (trigger === 'custom' ? shortcut : undefined)
+
+/** The key caps of a custom shortcut, with Ctrl as this page calls it (German: Strg). */
+export function appshotCaps(locale: string, shortcut: string): string[] {
+  const { ctrl } = appshotCopy(locale).keys
+
+  return acceleratorTokens(shortcut).map(token => (token === 'Ctrl' ? ctrl : token))
+}
+
+/** The key caps of what takes an appshot. */
+export function appshotKeys(locale: string, status: ScreenshotStatus): string[] {
+  const shortcut = activeShortcut(status)
+  const key = chordKey(locale, status)
+
+  return shortcut ? appshotCaps(locale, shortcut) : [key, key]
+}
 
 /** What an appshot is, for the level main has confirmed. Without `appshots` (macOS) it is the picture. */
 export function AppshotExplainer({ status }: { status: ScreenshotStatus }) {
   const { locale } = useI18n()
   const c = appshotCopy(locale)
-  const keyLabel = appshotKeyLabel(locale, status)
+  const keys = appshotKeys(locale, status)
   const level = status.appshots?.level ?? 'image'
   const after = status.appshots?.after ?? 'forward'
 
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-4 py-4">
-      <AppshotDemo after={after} keyLabel={keyLabel} level={level} />
+      <AppshotDemo after={after} keys={keys} level={level} />
       <div className="min-w-0 flex-1 basis-64 space-y-3">
         <p className="text-[length:var(--conversation-text-font-size)] font-medium text-foreground">
           {status.appshots ? c.explainerTitle : c.explainerTitleMac}
         </p>
-        <p className={CAPTION}>{c.explainerLead(keyLabel)}</p>
+        <p className={CAPTION}>
+          {activeShortcut(status) ? c.customShortcutLead(keys.join('+')) : c.explainerLead(chordKey(locale, status))}
+        </p>
         <PartList
           className="grid gap-2 text-[length:var(--conversation-caption-font-size)] text-foreground"
           level={level}

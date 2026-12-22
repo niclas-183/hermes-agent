@@ -32,6 +32,12 @@ internal sealed class CommandScreenshotGesture
         return 0;
     }
 
+    // Whether the key was already down before this event: another key-down of it is auto-repeat.
+    internal bool Down(int key)
+    {
+        return key >= 0 && key < down.Length && down[key];
+    }
+
     // Returns 0 for nothing, 1 for the Alt chord, 2 for the Ctrl chord.
     internal int Update(int key, bool isDown, bool synthetic, long now)
     {

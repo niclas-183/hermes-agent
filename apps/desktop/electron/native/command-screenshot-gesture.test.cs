@@ -183,6 +183,21 @@ internal static class CommandScreenshotGestureTest
         Expect("another window in front is away", "away", Show(front.Foreground(Other)));
         Expect("the away event is sent once per watch", "none", Show(front.Foreground(Other)));
 
+        // As the helper calls it: a repeat is no press.
+        CommandScreenshotGesture held = new CommandScreenshotGesture();
+        held.Reset(new bool[256]);
+        held.Update(LCtrl, true, false, 0);
+        held.Update(Q, true, false, 10);
+        ConsentWatch shortcutHeld = Watching();
+        List<string> events = new List<string>();
+        foreach (bool isDown in new[] { true, true, false, true })
+        {
+            events.Add(Show(shortcutHeld.Key(Q, isDown && !held.Down(Q), Target)));
+            held.Update(Q, isDown, false, 20);
+        }
+        Expect("a shortcut's key still down when the prompt came never cancels, only a new press of it",
+            "none|none|none|key", string.Join("|", events));
+
         ConsentWatch ended = Watching();
         Expect("unwatch is accepted", "True", ended.Command("unwatch").ToString());
         Expect("after unwatch nothing is reported", "none|none|none",
@@ -522,6 +537,21 @@ internal static class CommandScreenshotGestureTest
         Expect("an unlisted browser is not read", "allowed read 0", Decide(policy, "msedge.exe", never));
         Expect("no sensitive site still asks: no read", "allowed read 0",
             Decide(Parsed("policy 4\talt\t500\tsignal.exe\tchrome.exe"), "chrome.exe", never));
+        GrabPolicy custom = Parsed("policy 5\tcustom\t500\tsignal.exe\t");
+        Expect("under a custom shortcut both chords are skipped", "skip read 0|skip read 0",
+            Decide(custom, "alt", App, App, "notepad.exe", null, never) + "|" +
+            Decide(custom, "ctrl", App, App, "notepad.exe", null, never));
+        Expect("the shortcut passes the same gate as a chord", "allowed|consent|consent|protected|skip",
+            string.Join("|", new[] {
+                GrabGate.Prefilter(custom, "custom", App, App, "notepad.exe", null, false) ?? "allowed",
+                GrabGate.Prefilter(custom, "custom", App, App, "signal.exe", null, false),
+                GrabGate.Prefilter(custom, "custom", App, App, "keepassxc.exe", WindowGuard.PasswordManager, false),
+                GrabGate.Prefilter(custom, "custom", App, App, "notepad.exe", null, true),
+                GrabGate.Prefilter(custom, "custom", Hermes, Hermes, "hermes.exe", null, false) }));
+        Expect("a shortcut's line counts under its own policy, or before any", "True|True|False",
+            ShortcutFire.Counts(custom) + "|" + ShortcutFire.Counts(null) + "|" + ShortcutFire.Counts(policy));
+        Expect("under a chord the shortcut is skipped", "skip read 0",
+            Decide(policy, "custom", App, App, "notepad.exe", null, never));
         Expect("an empty pending list", "allowed read 0", Decide(Parsed("policy 9\tctrl\t1\t\t"), "ctrl", App, App,
             "signal.exe", null, never));
 

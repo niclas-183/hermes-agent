@@ -426,12 +426,39 @@ test("Windows: hands the helper main's grab directory and its policy, never befo
   }
   assert.equal(monitor.policy(3, policy), true)
   assert.equal(monitor.policy(4, { chord: 'ctrl', hermesPid: 1, pending: [], browsers: [] }), true)
+  assert.equal(monitor.policy(5, { chord: 'custom', hermesPid: 1, pending: [], browsers: [] }), true)
   assert.deepEqual(written(), [
     'policy 3\talt\t4321\tsignal.exe|web.whatsapp.com|discord.com/channels\tchrome.exe|msedge.exe\n',
-    'policy 4\tctrl\t1\t\t\n'
+    'policy 4\tctrl\t1\t\t\n',
+    'policy 5\tcustom\t1\t\t\n'
   ])
   monitor.stop()
   child.emit('close', 0, null)
+})
+
+test("a custom shortcut's press goes to a ready Windows helper only, whose capture line says so", () => {
+  for (const platform of ['win32', 'darwin'] as const) {
+    const child = new FakeChild()
+    const write = vi.spyOn(child.stdin, 'write')
+    const captures: CommandScreenshotCapture[] = []
+    const monitor = new CommandScreenshotMonitor({ platform, appPath: '/Hermes', spawn: () => child })
+    monitor.start(
+      value => captures.push(value),
+      () => undefined
+    )
+    assert.equal(monitor.fire(), false)
+    child.stdout.write('{"type":"ready"}\n')
+    assert.equal(monitor.fire(), platform === 'win32')
+    assert.deepEqual(write.mock.calls.map(call => String(call[0])), platform === 'win32' ? ['fire\n'] : [])
+
+    for (const chord of ['custom', 'Custom', 'shift']) {
+      child.stdout.write(`${JSON.stringify({ type: 'capture', windowId: 9, width: 10, height: 20, pid: 7, chord })}\n`)
+    }
+    assert.deepEqual(captures.map(({ chord }) => chord), ['custom'])
+    monitor.stop()
+    assert.equal(monitor.fire(), false)
+    child.emit('close', 0, null)
+  }
 })
 
 test('Windows: starts the helper with every deny list by class, before it can report a chord', () => {
