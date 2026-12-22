@@ -113,7 +113,10 @@ const en = {
     label: 'What to attach',
     minimal: 'Screenshot and app name only',
     info: 'Screenshot, app name, window title and address',
-    full: 'Everything: also the window title, address, window text and links'
+    full: 'Everything: also the window title, address, window text and links',
+    /** Under `full`: what the window text can also hold, in a messenger or mail entry and anywhere else. */
+    hiddenMessages: 'Can include messages that aren’t visible right now.',
+    hiddenContent: 'Can include content that isn’t visible right now.'
   },
   consentAsk: 'Capture anyway?',
   unknownSiteTitle: 'Hermes couldn’t check which website this is',
@@ -256,7 +259,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: 'Was angehängt wird',
       minimal: 'Nur Screenshot und App-Name',
       info: 'Screenshot, App-Name, Fenstertitel und Adresse',
-      full: 'Alles: auch Fenstertitel, Adresse, Fenstertext und Links'
+      full: 'Alles: auch Fenstertitel, Adresse, Fenstertext und Links',
+      hiddenMessages: 'Kann auch Nachrichten enthalten, die gerade nicht zu sehen sind.',
+      hiddenContent: 'Kann auch Inhalte enthalten, die gerade nicht zu sehen sind.'
     },
     consentAsk: 'Trotzdem aufnehmen?',
     unknownSiteTitle: 'Hermes konnte nicht prüfen, welche Website das ist',
@@ -395,7 +400,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: 'Qué se adjunta',
       minimal: 'Solo captura y nombre de la app',
       info: 'Captura, nombre de la app, título de la ventana y dirección',
-      full: 'Todo: también el título de la ventana, la dirección, el texto y los enlaces'
+      full: 'Todo: también el título de la ventana, la dirección, el texto y los enlaces',
+      hiddenMessages: 'Puede incluir mensajes que ahora mismo no se ven.',
+      hiddenContent: 'Puede incluir contenido que ahora mismo no se ve.'
     },
     consentAsk: '¿Capturar de todos modos?',
     unknownSiteTitle: 'Hermes no pudo comprobar qué web es esta',
@@ -535,7 +542,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: 'Ce qui est joint',
       minimal: 'Capture et nom de l’appli uniquement',
       info: 'Capture, nom de l’appli, titre de la fenêtre et adresse',
-      full: 'Tout : aussi le titre de la fenêtre, l’adresse, le texte et les liens'
+      full: 'Tout : aussi le titre de la fenêtre, l’adresse, le texte et les liens',
+      hiddenMessages: 'Peut inclure des messages qui ne sont pas visibles en ce moment.',
+      hiddenContent: 'Peut inclure du contenu qui n’est pas visible en ce moment.'
     },
     consentAsk: 'Capturer quand même ?',
     unknownSiteTitle: 'Hermes n’a pas pu vérifier de quel site il s’agit',
@@ -674,7 +683,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: 'Что прикрепить',
       minimal: 'Только снимок и название приложения',
       info: 'Снимок, название приложения, заголовок окна и адрес',
-      full: 'Всё: также заголовок окна, адрес, текст окна и ссылки'
+      full: 'Всё: также заголовок окна, адрес, текст окна и ссылки',
+      hiddenMessages: 'Может включать сообщения, которых сейчас не видно.',
+      hiddenContent: 'Может включать содержимое, которого сейчас не видно.'
     },
     consentAsk: 'Всё равно сделать снимок?',
     unknownSiteTitle: 'Hermes не удалось проверить, какой это сайт',
@@ -812,7 +823,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: '添付する内容',
       minimal: 'スクリーンショットとアプリ名のみ',
       info: 'スクリーンショット、アプリ名、ウィンドウのタイトル、アドレス',
-      full: 'すべて: ウィンドウのタイトル、アドレス、テキスト、リンクも含む'
+      full: 'すべて: ウィンドウのタイトル、アドレス、テキスト、リンクも含む',
+      hiddenMessages: '今は表示されていないメッセージが含まれることもあります。',
+      hiddenContent: '今は表示されていない内容が含まれることもあります。'
     },
     consentAsk: 'それでも撮影しますか？',
     unknownSiteTitle: 'どの Web サイトか確認できませんでした',
@@ -946,7 +959,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: '附加内容',
       minimal: '仅截图和应用名称',
       info: '截图、应用名称、窗口标题和地址',
-      full: '全部：还包括窗口标题、地址、窗口文本和链接'
+      full: '全部：还包括窗口标题、地址、窗口文本和链接',
+      hiddenMessages: '可能包含当前看不到的消息。',
+      hiddenContent: '可能包含当前看不到的内容。'
     },
     consentAsk: '仍要截取吗？',
     unknownSiteTitle: 'Hermes 无法确认这是哪个网站',
@@ -1079,7 +1094,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: '附加內容',
       minimal: '僅截圖和應用程式名稱',
       info: '截圖、應用程式名稱、視窗標題和網址',
-      full: '全部：還包括視窗標題、網址、視窗文字和連結'
+      full: '全部：還包括視窗標題、網址、視窗文字和連結',
+      hiddenMessages: '可能包含目前看不到的訊息。',
+      hiddenContent: '可能包含目前看不到的內容。'
     },
     consentAsk: '仍要擷取嗎？',
     unknownSiteTitle: 'Hermes 無法確認這是哪個網站',
@@ -1214,7 +1231,9 @@ const COPY: Record<BundledLocale, typeof en> = {
       label: 'ما يُرفق',
       minimal: 'لقطة الشاشة واسم التطبيق فقط',
       info: 'لقطة الشاشة واسم التطبيق وعنوان النافذة والرابط',
-      full: 'كل شيء: أيضًا عنوان النافذة والرابط ونص النافذة والروابط'
+      full: 'كل شيء: أيضًا عنوان النافذة والرابط ونص النافذة والروابط',
+      hiddenMessages: 'قد يتضمن رسائل غير ظاهرة حاليًا.',
+      hiddenContent: 'قد يتضمن محتوى غير ظاهر حاليًا.'
     },
     consentAsk: 'هل تريد الالتقاط على أي حال؟',
     unknownSiteTitle: 'تعذّر على Hermes معرفة هذا الموقع',

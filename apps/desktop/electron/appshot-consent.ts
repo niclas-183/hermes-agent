@@ -60,9 +60,9 @@ const MAX_WIDTH = 420
  * and a title line or two more for a long site name. A taller card scrolls.
  */
 const MAX_HEIGHTS: Record<AppshotPrompt['kind'], number> = {
-  sensitive: 320,
+  sensitive: 370,
   // Also says why Hermes asks.
-  'unknown-site': 380,
+  'unknown-site': 400,
   // Says what is left out, and offers no choice.
   password: 340
 }

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 
 import { Button } from '@/components/ui/button'
 import { I18nProvider, useI18n } from '@/i18n'
-import { appshotAppName } from '@/lib/appshot-apps'
+import { appshotAppName, appshotHoldsMessages } from '@/lib/appshot-apps'
 import { ShieldLock } from '@/lib/icons'
 import { ThemeProvider } from '@/themes/context'
 
@@ -76,6 +76,8 @@ const CAPTION = 'text-[length:var(--conversation-caption-font-size)] leading-(--
 
 interface ScopeChoiceProps {
   level: 'info' | 'full'
+  /** Whether what the window text may hold out of sight is messages, as far as Hermes knows the app. */
+  messages: boolean
   value: AppshotPick
   onChange: (scope: AppshotPick) => void
 }
@@ -84,7 +86,7 @@ const CHOICE_ID = 'appshot-consent-choice'
 const pickId = (scope: AppshotPick) => `${CHOICE_ID}-${scope}`
 
 /** What to attach, in place of the scope line. Native radios: the arrow keys move, Tab enters and leaves the group. */
-function ScopeChoice({ level, value, onChange }: ScopeChoiceProps) {
+function ScopeChoice({ level, messages, value, onChange }: ScopeChoiceProps) {
   const { locale } = useI18n()
   const c = appshotCopy(locale).consentChoice
   const group = useId()
@@ -109,6 +111,10 @@ function ScopeChoice({ level, value, onChange }: ScopeChoiceProps) {
           </span>
           <span className="min-w-0" id={pickId(scope)}>
             {label}
+            {/* Inside the option's text, so its accessible name and each Allow's description say it too. */}
+            {scope === 'level' && level === 'full' && (
+              <span className="block text-(--ui-text-tertiary)">{messages ? c.hiddenMessages : c.hiddenContent}</span>
+            )}
           </span>
         </label>
       ))}
@@ -193,7 +199,12 @@ export function AppshotConsent({ prompt, decide, fit }: ConsentProps) {
             ))}
           </div>
           {offersChoice(prompt) && prompt.level !== 'image' && (
-            <ScopeChoice level={prompt.level} onChange={setScope} value={scope} />
+            <ScopeChoice
+              level={prompt.level}
+              messages={prompt.kind === 'sensitive' && appshotHoldsMessages(prompt.app)}
+              onChange={setScope}
+              value={scope}
+            />
           )}
           <p id="appshot-consent-ask">{ask}</p>
         </div>

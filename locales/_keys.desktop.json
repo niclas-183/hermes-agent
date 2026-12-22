@@ -3500,6 +3500,8 @@
     "redesign.appshots.capture",
     "redesign.appshots.consentAsk",
     "redesign.appshots.consentChoice.full",
+    "redesign.appshots.consentChoice.hiddenContent",
+    "redesign.appshots.consentChoice.hiddenMessages",
     "redesign.appshots.consentChoice.info",
     "redesign.appshots.consentChoice.label",
     "redesign.appshots.consentChoice.minimal",

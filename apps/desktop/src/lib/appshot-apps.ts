@@ -1,6 +1,7 @@
 // Main keys the sensitive list by lower-case process name or site entry (electron/appshot-policy.ts);
 // people know the product. Only the shipped defaults and the password managers main knows have a name
-// here; any other app shows its file name, and a site shows itself.
+// here; any other app shows its file name, and a site shows itself. Apart from the password managers,
+// every entry here is a messenger or mail app: `appshotHoldsMessages` relies on it.
 const PASSWORD_MANAGERS: Readonly<Record<string, string>> = {
   '1password.exe': '1Password',
   'bitwarden.exe': 'Bitwarden',
@@ -79,6 +80,10 @@ export function appshotAppName(entry: string): string {
 export function appshotSiteProduct(entry: string): string | undefined {
   return SITE_PRODUCTS[entry.toLowerCase()]
 }
+
+/** A messenger or mail entry main ships, app or site: its window text can hold messages. `entry` as main stores it. */
+export const appshotHoldsMessages = (entry: string): boolean =>
+  Object.hasOwn(SITE_PRODUCTS, entry) || (Object.hasOwn(APP_NAMES, entry) && !isAppshotPasswordManager(entry))
 
 /**
  * The lower-case entry main stores, or null when main would reject the input. A site may be typed

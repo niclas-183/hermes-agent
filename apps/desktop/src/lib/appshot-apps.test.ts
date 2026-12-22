@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import { readOptions } from '../../electron/appshot-policy'
 import { PASSWORD_MANAGER_PROCESSES } from '../../electron/command-screenshot-text'
 
-import { appshotAppName, appshotSiteProduct, isAppshotPasswordManager, isAppshotSite, parseAppshotEntry } from './appshot-apps'
+import { appshotAppName, appshotHoldsMessages, appshotSiteProduct, isAppshotPasswordManager, isAppshotSite, parseAppshotEntry } from './appshot-apps'
 
 describe('appshotAppName', () => {
   it.each([
@@ -38,6 +39,19 @@ describe('appshotAppName', () => {
     expect(appshotSiteProduct('web.whatsapp.com')).toBe('WhatsApp Web')
     expect(appshotSiteProduct('proton.me/mail')).toBe('Proton Mail')
     expect(appshotSiteProduct('mail.example.com')).toBeUndefined()
+  })
+})
+
+describe('appshotHoldsMessages', () => {
+  it('is true for every messenger and mail entry main ships', () => {
+    const shipped = readOptions().sensitive
+
+    expect(shipped.length).toBeGreaterThan(0)
+    expect(shipped.filter(entry => !appshotHoldsMessages(entry))).toEqual([])
+  })
+
+  it.each(['notes.exe', 'mail.example.com', 'keepassxc.exe'])('is false for %s', entry => {
+    expect(appshotHoldsMessages(entry)).toBe(false)
   })
 })
 

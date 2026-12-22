@@ -54,7 +54,7 @@ describe('AppshotConsent', () => {
     ['info', false, [c.consentScope.minimal]],
     ['full', false, [c.consentScope.minimal]],
     ['info', true, [c.consentChoice.label, c.consentChoice.minimal, c.consentChoice.info]],
-    ['full', true, [c.consentChoice.label, c.consentChoice.minimal, c.consentChoice.full]]
+    ['full', true, [c.consentChoice.label, c.consentChoice.minimal, c.consentChoice.full, c.consentChoice.hiddenMessages]]
   ] as const)('names the app and what it would attach at %s (choice: %s), with Cancel focused', async (level, choice, scope) => {
     const decide = await renderPrompt(level, undefined, undefined, { kind: 'sensitive', app: 'signal.exe', level, choice })
     const prompt = screen.getByRole('alertdialog', { name: c.consentTitle('Signal') })
@@ -82,7 +82,8 @@ describe('AppshotConsent', () => {
     expect(decide).toHaveBeenCalledExactlyOnceWith(...decision)
   })
 
-  const radio = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name })
+  /** By its label; at level full a hint follows it in the accessible name. */
+  const radio = (label: string) => screen.getByRole<HTMLInputElement>('radio', { name: name => name.startsWith(label) })
 
   it.each([
     ['info', c.once, 'once'],
@@ -253,9 +254,10 @@ describe('AppshotConsent', () => {
         .map(id => window.document.getElementById(id)?.textContent)
 
     const allows = [c.alwaysFor('Signal'), c.once]
+    const everything = level === 'full' ? c.consentChoice.full + c.consentChoice.hiddenMessages : c.consentChoice.info
     expect(allows.map(described)).toEqual(Array(2).fill([c.consentChoice.label, c.consentChoice.minimal]))
     fireEvent.click(radio(c.consentChoice[level]))
-    expect(allows.map(described)).toEqual(Array(2).fill([c.consentChoice.label, c.consentChoice[level]]))
+    expect(allows.map(described)).toEqual(Array(2).fill([c.consentChoice.label, everything]))
     fireEvent.click(radio(c.consentChoice.minimal))
     expect(allows.map(described)).toEqual(Array(2).fill([c.consentChoice.label, c.consentChoice.minimal]))
 
@@ -265,6 +267,33 @@ describe('AppshotConsent', () => {
     expect(screen.getByRole('button', { name: c.once }).getAttribute('aria-describedby')).toBeNull()
     const card = screen.getByRole('alertdialog').getAttribute('aria-describedby')!.split(' ')
     expect(card.map(id => window.document.getElementById(id)?.textContent)).toContain(c.consentScope.minimal)
+  })
+
+  it.each([
+    ['a messenger', { kind: 'sensitive', app: 'signal.exe' }, 'hiddenMessages', 'hiddenContent'],
+    ['a default site', { kind: 'sensitive', app: 'web.whatsapp.com' }, 'hiddenMessages', 'hiddenContent'],
+    ['an added app', { kind: 'sensitive', app: 'notes.exe' }, 'hiddenContent', 'hiddenMessages'],
+    ['an added site', { kind: 'sensitive', app: 'wiki.example.com' }, 'hiddenContent', 'hiddenMessages'],
+    ['an unknown site', { kind: 'unknown-site', app: 'Google Chrome' }, 'hiddenContent', 'hiddenMessages']
+  ] as const)('says with Everything, and only there, that the text of %s can hold more than is visible', async (_what, asked, hint, other) => {
+    const { [hint]: shown, [other]: otherHint, minimal, info } = c.consentChoice
+    const includesHint = (text: string) => text.includes(shown)
+    await renderPrompt('full', undefined, undefined, { ...asked, level: 'full', choice: true })
+
+    const everything = screen.getByRole<HTMLInputElement>('radio', { name: includesHint })
+    expect(everything.value).toBe('level')
+    expect(screen.getByRole('alertdialog').textContent).not.toContain(otherHint)
+
+    // Allow says it once that is what it attaches.
+    expect(screen.queryByRole('button', { name: c.once, description: includesHint })).toBeNull()
+    fireEvent.click(everything)
+    expect(screen.getByRole('button', { name: c.once, description: includesHint })).toBeTruthy()
+
+    // App info reads no window text.
+    cleanup()
+    await renderPrompt('info', undefined, undefined, { ...asked, level: 'info', choice: true })
+    expect(screen.getAllByRole('radio')).toEqual([minimal, info].map(name => screen.getByRole('radio', { name })))
+    expect(screen.getByRole('alertdialog').textContent).not.toContain(shown)
   })
 
   it('shows an app without a known name by its file name', async () => {
@@ -316,7 +345,8 @@ describe('AppshotConsent', () => {
     const prompt = screen.getByRole('alertdialog', { name: c.passwordTitle })
     const always = screen.getByRole('button', { name: c.alwaysFor('KeePassXC') })
 
-    expect(prompt.textContent).toContain(c.passwordReason.full)
+    // Every word of the card: its text is never read, so there is no hint about it either.
+    expect(prompt.textContent).toBe([c.passwordTitle, c.passwordReason.full, c.passwordAsk, c.cancel, c.allow, c.once].join(''))
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([c.cancel, c.allow, c.once])
     expect(prompt.ownerDocument.activeElement).toBe(screen.getByRole('button', { name: c.cancel }))
 
