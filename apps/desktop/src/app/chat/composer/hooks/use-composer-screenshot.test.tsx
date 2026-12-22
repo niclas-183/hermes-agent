@@ -112,10 +112,10 @@ function mount(target: string, surfaceId: string, key = 'draft-a', { owner, atta
   const attachImage = async (blob: Blob, isCurrent?: () => boolean, options?: ImageBlobOptions) => {
     const attached = await onAttach(blob, isCurrent, options)
 
-    if (attached && options?.appshotId) {
+    if (attached && options?.appshot) {
       ;(options.destination?.attachments() ?? scope.attachments).add({
-        appshot: { id: options.appshotId, part: 'image', ...(options.appshotApp ? { app: options.appshotApp } : {}) },
-        id: `image:${options.appshotId}`,
+        appshot: { ...options.appshot, part: 'image' },
+        id: `image:${options.appshot.id}`,
         kind: 'image',
         label: (blob as File).name,
         thumbnailUrl: THUMB
@@ -317,7 +317,7 @@ describe('screenshot composer routing', () => {
     capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium', text: true })
     land.mockReturnValueOnce(landing.promise)
     onAttach.mockImplementationOnce(async (_blob, _isCurrent, options) => {
-      entryAtAttach = $appshotEntries.get()[options!.appshotId!]
+      entryAtAttach = $appshotEntries.get()[options!.appshot!.id]
       expect(chipRoots()).toEqual([])
 
       return attached.promise
@@ -325,7 +325,7 @@ describe('screenshot composer routing', () => {
 
     await act(async () => listeners.forEach(listener => listener('request', forward)))
     await waitFor(() => expect(onAttach).toHaveBeenCalledOnce())
-    const id = onAttach.mock.calls[0]![2]!.appshotId!
+    const id = onAttach.mock.calls[0]![2]!.appshot!.id
     // Held before the image is in the draft, so the chip's first render is already invisible.
     expect(entryAtAttach).toBe('held')
 
@@ -364,7 +364,7 @@ describe('screenshot composer routing', () => {
 
     await act(async () => listeners.forEach(listener => listener('request', { ...forward, ...('after' in arrange ? { after: arrange.after } : {}) })))
     await waitFor(() => expect(present).toHaveBeenCalledOnce())
-    const id = onAttach.mock.calls[0]![2]!.appshotId
+    const id = onAttach.mock.calls[0]![2]!.appshot?.id
     await waitFor(() => expect(motion.fadeInAppshot).toHaveBeenCalledExactlyOnceWith(id))
     entries.off()
 
@@ -800,7 +800,7 @@ describe('screenshot window text', () => {
     fire('gesture')
 
     await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
-    const id = onAttach.mock.calls[0]![2]!.appshotId!
+    const id = onAttach.mock.calls[0]![2]!.appshot!.id
     expect($readingAppshots.get()[id]).toBe(true)
     expect(screen.getByRole('button', { name: /^Appshot from Helium/ }).textContent).toContain('Reading window text…')
 
@@ -826,7 +826,7 @@ describe('screenshot window text', () => {
     expect(screen.getByRole('button', { name: /^Appshot from Helium/ }).textContent).toContain('Screenshot only')
   })
 
-  it('tags the screenshot and its text with one appshot id, carried in the screenshot file name', async () => {
+  it('tags the screenshot and its text with one appshot id and capture time, carried in the screenshot file name', async () => {
     bridge()
     capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]) })
     captureText.mockResolvedValue({ ok: true, context: notepad, text: 'meeting notes', truncated: false, redactions: 0 })
@@ -835,18 +835,21 @@ describe('screenshot window text', () => {
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
     const [file, , imageOptions] = onAttach.mock.calls[0]!
-    const id = imageOptions?.appshotId
+    const id = imageOptions?.appshot?.id
     expect(id).toMatch(/^[0-9a-f]{8}$/)
-    expect((file as File).name).toBe(`appshot_${id}.png`)
+    const stamp = onAttachText.mock.calls[0]![1]?.appshot?.stamp
+    expect(stamp).toMatch(/^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/)
+    expect((file as File).name).toBe(`appshot_${stamp}_${id}.png`)
     expect(onAttachText.mock.calls[0]![1]?.appshot).toEqual({
       id,
+      stamp,
       read: { context: notepad, text: 'meeting notes', truncated: false, redactions: 0 }
     })
     expect(hook.scope.attachments.$attachments.get().map(attachment => attachment.appshot?.id)).toEqual([id])
 
     fire('next')
     await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(2))
-    expect(onAttach.mock.calls[1]![2]?.appshotId).not.toBe(id)
+    expect(onAttach.mock.calls[1]![2]?.appshot?.id).not.toBe(id)
   })
 
   it('drops window text whose screenshot was removed before the text arrived', async () => {
@@ -938,9 +941,9 @@ const attachTextTo = (scope: ComposerAttachmentScope) => async (_text: string, o
     return false
   }
 
-  const { id, read } = options.appshot
+  const { id, stamp, read } = options.appshot
   ;(options.destination?.attachments() ?? scope).add({
-    appshot: { id, part: 'text', read, removed: [], owned: true },
+    appshot: { id, stamp, part: 'text', read, removed: [], owned: true },
     id: `text:${id}`,
     kind: 'file',
     label: options.label ?? 'text'
@@ -960,7 +963,7 @@ async function appshotWithPendingText(route: Parameters<Parameters<ScreenshotApi
   await act(async () => listeners.forEach(listener => listener('request', route)))
   await waitFor(() => expect(land).toHaveBeenCalledOnce())
 
-  return { id: onAttach.mock.calls[0]![2]!.appshotId!, answer: (result: TextResult) => act(async () => read.resolve(result)) }
+  return { id: onAttach.mock.calls[0]![2]!.appshot!.id, answer: (result: TextResult) => act(async () => read.resolve(result)) }
 }
 
 describe('an appshot after the composer it began in is hidden or gone', () => {

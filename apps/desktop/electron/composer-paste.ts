@@ -7,8 +7,29 @@ export const COMPOSER_PASTES_DIRNAME = 'composer-pastes'
 /** An appshot's id (`src/lib/appshot.ts`): it names the window text file so a sent message can pair it with its screenshot. */
 export const APPSHOT_ID_RE = /^[0-9a-f]{8}$/
 
-// writeComposerPaste's own names: `pasted_content_…` or `<slug>_appshot_<id>_…`.
-const COMPOSER_PASTE_FILE_RE = /^(?:pasted_content|[a-z0-9-]+_appshot_[0-9a-f]{8})_[\w-]+\.txt$/
+const APPSHOT_STAMP = String.raw`\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])_(?:[01]\d|2[0-3])(?:-[0-5]\d){2}`
+
+/** When an appshot was captured, local time: `YYYY-MM-DD_HH-mm-ss`. */
+export const APPSHOT_STAMP_RE = new RegExp(`^${APPSHOT_STAMP}$`)
+
+/** The capture a window text file is named after. No `app`: none was known, or the person removed it. */
+export interface AppshotFileName {
+  app?: string
+  id: string
+  stamp: string
+}
+
+// Each removed part rewrites an appshot's file beside the one before it, so a handful is plenty.
+const MAX_APPSHOT_FILES = 99
+
+// What windowTextSlug makes: at most 40 chars, single dashes, none at either end.
+const APPSHOT_SLUG = '(?=[a-z0-9-]{1,40}_)[a-z0-9]+(?:-[a-z0-9]+)*'
+
+// writeComposerPaste's own names, nothing else: `pasted_content_…`, or `appshot_[<slug>_]<stamp>_<id>`
+// with `-2` up to `-99` (MAX_APPSHOT_FILES) behind it.
+const COMPOSER_PASTE_FILE_RE = new RegExp(
+  String.raw`^(?:pasted_content_[\w-]+|appshot_(?:${APPSHOT_SLUG}_)?${APPSHOT_STAMP}_[0-9a-f]{8}(?:-(?:[2-9]|[1-9]\d))?)\.txt$`
+)
 
 /** An appshot's window text file is named after its app (never the window title): ASCII, at most 40 chars. */
 function windowTextSlug(name: string): string {
@@ -20,6 +41,28 @@ function windowTextSlug(name: string): string {
     .replace(/^-|-$/g, '')
 
   return slug || 'window'
+}
+
+/**
+ * Write an appshot's window text under its own name, `-2`, `-3`, … once that is taken: a queued or
+ * sent message may still need the file a rewrite replaces, so no file is ever written over.
+ */
+async function writeAppshotText(dir: string, text: string, { app, id, stamp }: AppshotFileName): Promise<string> {
+  const name = ['appshot', ...(app === undefined ? [] : [windowTextSlug(app)]), stamp, id].join('_')
+
+  for (let copy = 1; ; copy += 1) {
+    const filePath = path.join(dir, copy === 1 ? `${name}.txt` : `${name}-${copy}.txt`)
+
+    try {
+      await fs.promises.writeFile(filePath, text, { encoding: 'utf8', flag: 'wx' })
+
+      return filePath
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST' || copy === MAX_APPSHOT_FILES) {
+        throw error
+      }
+    }
+  }
 }
 
 /**
@@ -36,18 +79,26 @@ function windowTextSlug(name: string): string {
 export async function writeComposerPaste(
   hermesHome: string,
   text: string,
-  appshot?: { app: string; id: string }
+  appshot?: AppshotFileName
 ): Promise<string> {
   if (appshot && !APPSHOT_ID_RE.test(appshot.id)) {
     throw Object.assign(new Error('savePastedText: invalid appshot id'), { code: 'invalid-appshot-id' })
   }
 
+  if (appshot && !APPSHOT_STAMP_RE.test(appshot.stamp)) {
+    throw Object.assign(new Error('savePastedText: invalid appshot stamp'), { code: 'invalid-appshot-stamp' })
+  }
+
   const dir = path.join(hermesHome, COMPOSER_PASTES_DIRNAME)
   await fs.promises.mkdir(dir, { recursive: true })
+
+  if (appshot) {
+    return writeAppshotText(dir, text, appshot)
+  }
+
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '')
   const random = crypto.randomBytes(3).toString('hex')
-  const prefix = appshot ? `${windowTextSlug(appshot.app)}_appshot_${appshot.id}` : 'pasted_content'
-  const filePath = path.join(dir, `${prefix}_${stamp}_${random}.txt`)
+  const filePath = path.join(dir, `pasted_content_${stamp}_${random}.txt`)
   await fs.promises.writeFile(filePath, text, 'utf8')
 
   return filePath

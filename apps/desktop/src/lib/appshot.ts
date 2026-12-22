@@ -4,11 +4,16 @@
  * the text as an `@file:` ref); this module is what lets the UI show them as
  * one chip:
  *
- * - an id per capture gesture (8 lower-case hex chars);
- * - file names that carry it, so a sent message can be grouped again from its
- *   refs alone: `appshot_<id>_<hex6>.png` (main appends the hex to the name the
- *   renderer passes) and `<app-slug>_appshot_<id>_<stamp>_<hex>.txt`
- *   (`electron/composer-paste.ts`);
+ * - an id (8 lower-case hex chars) and a local-time stamp per capture gesture;
+ * - file names that carry both, so a sent message can be grouped again from its
+ *   refs alone: `appshot_<stamp>_<id>_<hex6>.png` (main appends the hex to the
+ *   name the renderer passes; never the app) and
+ *   `appshot_[<app-slug>_]<stamp>_<id>[-<n>].txt` (`electron/composer-paste.ts`).
+ *   A text uploaded as bytes keeps its name, `-<n>` added when it is taken; the
+ *   HTTP image upload of a server-owned (canonical) queue, local or remote, puts
+ *   `dashboard_<date>_<time>_<hex8>_` before the picture's. The legacy
+ *   `image.attach_bytes` stores `upload_<random>` instead: that name is lost, so
+ *   such an appshot stays two chips;
  * - grouping a composer's attachments (by their in-memory tag) and a sent
  *   message's refs (by those names); anything unmatched stays its own chip;
  * - the chip label and the list of parts a read still includes.
@@ -36,6 +41,8 @@ export type ComposerAppshot =
     }
   | {
       id: string
+      /** When it was captured (`appshotStamp`), as its files are named: a rewrite keeps it. */
+      stamp: string
       part: 'text'
       /** The read as captured; `removed` says what the saved file leaves out. */
       read: AppshotText
@@ -49,8 +56,11 @@ export type ComposerAppshot =
     }
 
 const APPSHOT_ID_RE = /^[0-9a-f]{8}$/
-const IMAGE_NAME_RE = /^appshot_([0-9a-f]{8})_[0-9a-f]{6}(?:-\d+)?\.png$/
-const TEXT_NAME_RE = /^([a-z0-9-]+)_appshot_([0-9a-f]{8})_[\w-]+\.txt$/
+// A gateway prefix or `-<n>` per upload: a picture re-sent from history (Retry, an edit) carries
+// the gateway's name and gets another prefix, a text re-sent under a taken name another `-<n>`.
+const IMAGE_NAME_RE =
+  /^(?:dashboard_\d{8}_\d{6}_[0-9a-f]{8}_)*appshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([0-9a-f]{8})_[0-9a-f]{6}(?:-\d+)*\.png$/
+const TEXT_NAME_RE = /^appshot_(?:([a-z0-9-]+)_)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_([0-9a-f]{8})(?:-\d+)*\.txt$/
 
 export const isAppshotId = (value: unknown): value is string => typeof value === 'string' && APPSHOT_ID_RE.test(value)
 
@@ -60,8 +70,16 @@ export function newAppshotId(): string {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** The name the renderer hands `saveImageBuffer`; main makes it `appshot_<id>_<hex6>.png`. */
-export const appshotImageFileName = (id: string) => `appshot_${id}.png`
+/** A capture's local time as its files are named: `YYYY-MM-DD_HH-mm-ss`. */
+export function appshotStamp(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, '0')
+  const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-')
+
+  return `${day}_${[date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join('-')}`
+}
+
+/** The name the renderer hands `saveImageBuffer`; main makes it `appshot_<stamp>_<id>_<hex6>.png`. */
+export const appshotImageFileName = ({ id, stamp }: { id: string; stamp: string }) => `appshot_${stamp}_${id}.png`
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path
 
@@ -76,7 +94,7 @@ export function appshotIdFromPath(path: string): { id: string; part: 'image' | '
 
   const text = TEXT_NAME_RE.exec(name)
 
-  return text ? { id: text[2]!, part: 'text', slug: text[1]! } : null
+  return text ? { id: text[2]!, part: 'text', ...(text[1] ? { slug: text[1] } : {}) } : null
 }
 
 // ---------------------------------------------------------------------------
@@ -249,8 +267,8 @@ export interface AppshotRefGroup {
   imageRef: string
   textPath: string
   textRef: string
-  /** The app as its file name spells it (`microsoft-word`). */
-  slug: string
+  /** The app as its file name spells it (`microsoft-word`); none when the file was saved without one. */
+  slug?: string
 }
 
 const MARKDOWN_IMAGE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/
@@ -291,7 +309,7 @@ function refFile(ref: string): { kind: 'file' | 'image'; name: string; source: s
  */
 export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRefGroup[]; rest: string[] } {
   const images = new Map<string, { ref: string; source: string }>()
-  const texts = new Map<string, { ref: string; path: string; slug: string }>()
+  const texts = new Map<string, { ref: string; path: string; slug?: string }>()
 
   for (const ref of refs) {
     const file = refFile(ref)
@@ -304,7 +322,7 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
     if (owner.part === 'image' && file.kind === 'image' && !images.has(owner.id)) {
       images.set(owner.id, { ref, source: file.source })
     } else if (owner.part === 'text' && file.kind === 'file' && !texts.has(owner.id)) {
-      texts.set(owner.id, { ref, path: file.source, slug: owner.slug ?? '' })
+      texts.set(owner.id, { ref, path: file.source, slug: owner.slug })
     }
   }
 

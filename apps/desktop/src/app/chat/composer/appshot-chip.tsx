@@ -77,6 +77,8 @@ interface AppshotModel {
   /** The exe, for the App row's tooltip only; never in a file written now. */
   process?: string
   parts: AppshotIncludedParts
+  /** Transcript only: its window text was sent too, whether or not `parts` could be read back from it. */
+  textSent?: boolean
   /** The chip's square. */
   thumbnail?: string
   /** The detail's picture: the full source when one is in hand. */
@@ -117,20 +119,29 @@ interface AppshotChipProps {
 }
 
 /**
- * What the chip calls its appshot. Without an app (macOS, or a window whose name is withheld as a
- * sign-in page's) it is the picture alone, never the file's name.
+ * What the chip calls its appshot. Without an app (macOS, a window whose name is withheld as a sign-in
+ * page's, or a sent one whose app was removed) it is a screenshot, "only" when no window text comes
+ * with it; never the file's name.
  */
-function appshotNames(copy: AppshotCopy, c: ChipCopy, app: string) {
-  return app
-    ? { app, title: copy.title(app), remove: copy.removeAppshot(app) }
-    : { app: c.image, title: c.image, remove: `${c.remove}: ${c.image}` }
+function appshotNames(copy: AppshotCopy, c: ChipCopy, { app, parts, textSent }: AppshotModel) {
+  if (app) {
+    return { app, title: copy.title(app), remove: copy.removeAppshot(app) }
+  }
+
+  const name = textSent || carriesAppshotRead(parts) ? copy.screenshot : c.image
+
+  return { app: name, title: name, remove: `${c.remove}: ${name}` }
 }
 
 const listFormat = (locale: string, names: Array<string | false | undefined>) =>
   new Intl.ListFormat(locale, { type: 'conjunction' }).format(names.filter((name): name is string => Boolean(name)))
 
-/** The chip's accessible name: "Appshot from Notepad, includes text and window title". */
-function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncludedParts, app: string, locale: string) {
+/**
+ * The chip's accessible name: "Appshot from Notepad, includes text and window title"; without an app,
+ * "Screenshot · Includes window text and the window title".
+ */
+function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale: string) {
+  const { app, parts } = model
   const names = listFormat(locale, [
     parts.text && copy.includesText,
     parts.url && copy.includesUrl,
@@ -138,7 +149,11 @@ function appshotChipLabel(copy: AppshotCopy, c: ChipCopy, parts: AppshotIncluded
     parts.title && copy.includesTitle
   ])
 
-  return names && app ? copy.chipLabel(app, names) : appshotNames(copy, c, app).title
+  if (names && app) {
+    return copy.chipLabel(app, names)
+  }
+
+  return [appshotNames(copy, c, model).title, app ? undefined : includesTip(c, parts, locale)].filter(Boolean).join(' · ')
 }
 
 /** The chip's tooltip: "Includes window text, link targets and the address"; none for the picture alone. */
@@ -344,7 +359,7 @@ function ChipText({ model, variant }: { model: AppshotModel; variant: ChipVarian
   const { locale, t } = useI18n()
   const copy = t.composer.appshot
   const c = appshotCopy(locale)
-  const { app, detail } = appshotLabel(appshotNames(copy, c, model.app).app, model.parts)
+  const { app, detail } = appshotLabel(appshotNames(copy, c, model).app, model.parts)
   const name = detail ? `${app} · ${detail}` : app
   const markers = variant === 'flat' && !model.reading ? flatMarkers(copy, c, model.parts) : undefined
   const summary = variant === 'wide' ? wideSummary(copy, c, model, locale) : []
@@ -413,7 +428,7 @@ function AppshotChip({
   // Its words list the window's text, title and links: not beside a read of the app's name alone.
   const hint = useAppshotHint(model.id, surface === 'composer' && hasAppshotParts(model.parts) && visible && !held)
   const hasUploadError = model.uploadState === 'error'
-  const names = appshotNames(copy, c, model.app)
+  const names = appshotNames(copy, c, model)
   const tip = includesTip(c, model.parts, locale)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -447,7 +462,7 @@ function AppshotChip({
             <PopoverTrigger asChild>
               <button
                 aria-busy={model.uploadState === 'uploading' || model.reading || undefined}
-                aria-label={appshotChipLabel(copy, c, model.parts, model.app, locale)}
+                aria-label={appshotChipLabel(copy, c, model, locale)}
                 className={cn(
                   pillButtonClass(hasUploadError),
                   'w-full max-w-80',
@@ -618,7 +633,7 @@ function AppshotDetail({
 
   const format = new Intl.NumberFormat(locale).format
   const characters = parts.text ? copy.characters(parts.text.length, format(parts.text.length)) : ''
-  const names = appshotNames(copy, c, model.app)
+  const names = appshotNames(copy, c, model)
 
   return (
     <PopoverContent
@@ -890,8 +905,9 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
 
   const model: AppshotModel = {
     id: group.id,
-    app: read?.context.app ?? appshotAppFromSlug(group.slug),
+    app: read?.context.app ?? appshotAppFromSlug(group.slug ?? ''),
     parts: read ? appshotIncludedParts(read) : NO_PARTS,
+    textSent: true,
     thumbnail: src ?? undefined,
     image: zoomSrc ?? src ?? undefined,
     imageIsFull: Boolean(zoomSrc),
@@ -916,7 +932,7 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
       lightbox={
         zoomSrc ? (
           <ImageLightbox
-            alt={model.app}
+            alt={model.app || copy.screenshot}
             copy={t.desktop}
             onClick={download}
             onOpenChange={setLightboxOpen}

@@ -1032,9 +1032,10 @@ describe('useComposerQueue scope', () => {
 
 describe('editing a queued appshot', () => {
   const ID = '0a1b2c3d'
+  const STAMP = '2026-12-22_11-12-28'
   const DIR = '/home/me/.hermes/composer-pastes'
-  const QUEUED = `${DIR}/helium_appshot_${ID}_0.txt`
-  const REWRITTEN = `${DIR}/helium_appshot_${ID}_1.txt`
+  const QUEUED = `${DIR}/appshot_helium_${STAMP}_${ID}.txt`
+  const REWRITTEN = `${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`
 
   const read: AppshotText = {
     context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' },
@@ -1044,7 +1045,7 @@ describe('editing a queued appshot', () => {
 
   // A fresh capture: this composer wrote the file.
   const text: ComposerAttachment = {
-    appshot: { id: ID, part: 'text', read, removed: [], owned: true },
+    appshot: { id: ID, stamp: STAMP, part: 'text', read, removed: [], owned: true },
     id: `file:${QUEUED}`,
     kind: 'file',
     label: 'Helium window text (1 KB)',

@@ -458,9 +458,10 @@ declare global {
         viewport?: { height: number; width: number }
         webContentsId: number
       }) => Promise<string>
-      /** With an `appshotId` (8 hex chars), main names the file `<slug of name>_appshot_<id>_…`
-       *  instead of `pasted_content_…`, so a sent message can pair it with its screenshot. */
-      savePastedText: (text: string, name?: string, appshotId?: string) => Promise<string>
+      /** With an `appshotId` (8 hex chars) and its `appshotStamp` (`YYYY-MM-DD_HH-mm-ss`; both or neither),
+       *  main names the file `appshot_<slug of name>_<stamp>_<id>.txt`, without the slug when no name is
+       *  given, instead of `pasted_content_…`, so a sent message can pair it with its screenshot. */
+      savePastedText: (text: string, name?: string, appshotId?: string, appshotStamp?: string) => Promise<string>
       /** Delete a file savePastedText wrote (only those); false when already gone. Desktop only. */
       deletePastedText?: (path: string) => Promise<boolean>
       saveClipboardImage: () => Promise<string>

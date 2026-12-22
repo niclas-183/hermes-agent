@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 
 import { usePaneVisible } from '@/components/pane-shell/pane-visibility'
 import { type Translations, useI18n } from '@/i18n'
-import { appshotImageFileName, appshotIncludedParts, hasAppshotParts, newAppshotId } from '@/lib/appshot'
+import { appshotImageFileName, appshotIncludedParts, appshotStamp, hasAppshotParts, newAppshotId } from '@/lib/appshot'
 import { appshotAppName } from '@/lib/appshot-apps'
 import { formatAppshotText } from '@/lib/appshot-context'
 import { playShutterSound } from '@/lib/shutter-sound'
@@ -16,6 +16,7 @@ import type {
   ScreenshotTextResult
 } from '../../../../../electron/command-screenshot-types'
 import { appshotCopy } from '../../../settings/appshot-copy'
+import type { ImageBlobOptions } from '../../hooks/use-composer-actions'
 import { type AppshotDraft, planAppshot, trackAppshotChat } from '../appshot-destination'
 import {
   appshotMotion,
@@ -171,6 +172,8 @@ export function useComposerScreenshot({
       const report = (message: string) => notify({ kind: 'error', title: latest.current.copy.enabledTitle, message })
       // One id per gesture tags both halves from the start; the chip is found by it (`data-appshot-id`).
       const appshotId = newAppshotId()
+      // The capture's time, once: both files, and any rewrite of the text, are named after it.
+      const stamp = appshotStamp(new Date())
 
       // The text joins its screenshot only while that is still in this draft: removing the
       // screenshot removed the appshot, so text arriving after it is dropped (and its file deleted).
@@ -241,7 +244,7 @@ export function useComposerScreenshot({
           const saved = await attachPastedText?.(formatAppshotText(read), {
             destination,
             silent: Boolean(route),
-            appshot: { id: appshotId, read },
+            appshot: { id: appshotId, stamp, read },
             name: result.context.app,
             label: withApp(copy.textAttachmentLabel, result.context.app),
             isCurrent: () => isCurrent() && imageInDraft(),
@@ -293,7 +296,7 @@ export function useComposerScreenshot({
             // the overlay's copy when one may land on it (Windows, Bring Hermes forward, motion), else fading in.
             if (route?.after === 'forward' && motion) {holdAppshot(appshotId)} else {enterAppshot(appshotId)}
             if (text) {setAppshotReading(appshotId, true)}
-            attached = (await attachAppshotImage(attach, png, { app, id: appshotId }, isCurrent, destination, Boolean(route))) && isCurrent()
+            attached = (await attachAppshotImage(attach, png, { id: appshotId, stamp, ...(app ? { app } : {}) }, isCurrent, destination, Boolean(route))) && isCurrent()
           }
 
           if (!isCurrent()) {
@@ -411,18 +414,18 @@ async function landAppshot(
 /**
  * An appshot's screenshot, through the paste/image ingestion: its final guard runs AFTER
  * saving the bytes, before adding a chip, so a session swap cannot leak it. The file name
- * puts the appshot id into the saved file's name.
+ * puts the appshot's capture time and id into the saved file's name.
  */
 async function attachAppshotImage(
   attach: NonNullable<ChatBarProps['onAttachImageBlob']>,
   png: Uint8Array,
-  appshot: { app?: string; id: string },
+  { stamp, ...appshot }: NonNullable<ImageBlobOptions['appshot']> & { stamp: string },
   isCurrent: () => boolean,
   destination: AppshotDraft | undefined,
   silent: boolean
 ): Promise<boolean> {
-  const file = new File([new Uint8Array(png)], appshotImageFileName(appshot.id), { type: 'image/png' })
-  const options = { appshotId: appshot.id, ...(appshot.app ? { appshotApp: appshot.app } : {}), ...(silent ? { destination, silent } : {}) }
+  const file = new File([new Uint8Array(png)], appshotImageFileName({ id: appshot.id, stamp }), { type: 'image/png' })
+  const options = { appshot, ...(silent ? { destination, silent } : {}) }
 
   return (await attach(file, isCurrent, options)) !== false
 }

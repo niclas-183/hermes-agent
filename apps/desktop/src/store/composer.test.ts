@@ -95,17 +95,17 @@ describe('releaseAttachment', () => {
   const read = { context: { app: 'Notepad', process: 'notepad.exe', title: '' }, text: 'notes', truncated: false }
 
   const owned: ComposerAttachment = {
-    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
-    id: 'file:/tmp/notepad_appshot_0a1b2c3d_1.txt',
+    appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [], owned: true },
+    id: 'file:/tmp/appshot_notepad_2026-12-22_11-12-28_0a1b2c3d.txt',
     kind: 'file',
     label: 'Notepad window text (5 B)',
-    path: '/tmp/notepad_appshot_0a1b2c3d_1.txt'
+    path: '/tmp/appshot_notepad_2026-12-22_11-12-28_0a1b2c3d.txt'
   }
 
   it('hands another holder a copy that never owns the appshot file, and leaves the original owning it', () => {
     const copy = releaseAttachment(owned)
 
-    expect(copy).toEqual({ ...owned, appshot: { id: '0a1b2c3d', part: 'text', read, removed: [] } })
+    expect(copy).toEqual({ ...owned, appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [] } })
     expect(owned.appshot).toMatchObject({ owned: true })
     expect(releaseAttachment(copy)).toEqual(copy)
   })

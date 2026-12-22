@@ -22,9 +22,10 @@ import { type FocusDetail, onComposerFocusRequest } from './focus'
 import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './scope'
 
 const ID = '0a1b2c3d'
+const STAMP = '2026-12-22_11-12-28'
 const THUMB = 'data:image/png;base64,dGh1bWI='
-const OLD_PATH = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_1.txt`
-const NEW_PATH = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_2.txt`
+const OLD_PATH = `/home/me/.hermes/composer-pastes/appshot_helium_${STAMP}_${ID}.txt`
+const NEW_PATH = `/home/me/.hermes/composer-pastes/appshot_helium_${STAMP}_${ID}-2.txt`
 
 const read: AppshotText = {
   context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
@@ -34,16 +35,16 @@ const read: AppshotText = {
 
 const image: ComposerAttachment = {
   appshot: { id: ID, part: 'image' },
-  id: `image:/tmp/appshot_${ID}_abcdef.png`,
+  id: `image:/tmp/appshot_${STAMP}_${ID}_abcdef.png`,
   kind: 'image',
-  label: `appshot_${ID}_abcdef.png`,
-  path: `/tmp/appshot_${ID}_abcdef.png`,
+  label: `appshot_${STAMP}_${ID}_abcdef.png`,
+  path: `/tmp/appshot_${STAMP}_${ID}_abcdef.png`,
   thumbnailUrl: THUMB
 }
 
 const text: ComposerAttachment = {
   // A fresh capture: this composer wrote the file.
-  appshot: { id: ID, part: 'text', read, removed: [], owned: true },
+  appshot: { id: ID, stamp: STAMP, part: 'text', read, removed: [], owned: true },
   id: `file:${OLD_PATH}`,
   kind: 'file',
   label: 'Helium window text (12.1 KB)',
@@ -235,8 +236,8 @@ describe('composer appshot chip', () => {
     const [content, name] = savePastedText.mock.calls[0]!
     expect(content).not.toMatch(/^App:|chrome\.exe/m)
     expect(parseAppshotText(content)).toEqual({ ...read, context: { title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' } })
-    // The file keeps its app-named place; only what it says changed.
-    expect(name).toBe('Helium')
+    // Neither does its name say the app: history and the gateway see the name too.
+    expect(name).toBeUndefined()
     expect(within(dialog).queryByText('App')).toBeNull()
     expect(dialog.ownerDocument.activeElement).toBe(dialog)
     // The chip still names the app for the person.
@@ -261,7 +262,7 @@ describe('composer appshot chip', () => {
       truncated: false,
       redactions: 3
     }
-    await renderComposer([image, { ...text, appshot: { id: ID, part: 'text', read: redacted, removed: [], owned: true } }])
+    await renderComposer([image, { ...text, appshot: { id: ID, stamp: STAMP, part: 'text', read: redacted, removed: [], owned: true } }])
     const dialog = await openDetail()
 
     expect(within(dialog).getByText('3 secrets hidden')).toBeDefined()
@@ -361,7 +362,7 @@ describe('composer appshot chip', () => {
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText } })
     const onlyTitle: ComposerAttachment = {
       ...text,
-      appshot: { id: ID, part: 'text', read: { ...read, text: '', context: { ...read.context, url: undefined } }, removed: [] }
+      appshot: { id: ID, stamp: STAMP, part: 'text', read: { ...read, text: '', context: { ...read.context, url: undefined } }, removed: [] }
     }
     const { onRemove, scope } = await renderComposer([image, onlyTitle])
     const dialog = await openDetail()
@@ -567,8 +568,8 @@ describe('composer appshot chip focus after a removal', () => {
 describe('sent appshot chip', () => {
   const group = {
     id: ID,
-    imageRef: `@image:/tmp/appshot_${ID}_abcdef.png`,
-    imageSource: `/tmp/appshot_${ID}_abcdef.png`,
+    imageRef: `@image:/tmp/appshot_${STAMP}_${ID}_abcdef.png`,
+    imageSource: `/tmp/appshot_${STAMP}_${ID}_abcdef.png`,
     slug: 'helium',
     textPath: OLD_PATH,
     textRef: `@file:${OLD_PATH}`
@@ -601,8 +602,8 @@ describe('sent appshot chip', () => {
   })
 
   it('shows the app read-only from the sent file, and none once it was removed', async () => {
-    const sentPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_sent.txt`
-    const removedPath = `/home/me/.hermes/composer-pastes/helium_appshot_${ID}_removed.txt`
+    const sentPath = `/home/me/.hermes/composer-pastes/appshot_helium_${STAMP}_${ID}-3.txt`
+    const removedPath = `/home/me/.hermes/composer-pastes/appshot_${STAMP}_${ID}-4.txt`
     const files: Record<string, string> = {
       [sentPath]: formatAppshotWithout(read, []),
       [removedPath]: formatAppshotWithout(read, ['app'])
@@ -626,13 +627,47 @@ describe('sent appshot chip', () => {
     cleanup()
 
     await act(async () => {
-      render(wrap(<AppshotRefChip group={{ ...group, textPath: removedPath, textRef: `@file:${removedPath}` }} />))
+      render(wrap(<AppshotRefChip group={{ ...group, slug: undefined, textPath: removedPath, textRef: `@file:${removedPath}` }} />))
     })
-    // Named from the file name, as before the read: the label is the person's, not the model's.
-    await waitFor(() =>
-      expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium, includes text, URL, and window title')
-    )
-    expect(within(await openDetail()).getAllByRole('listitem').map(row => row.textContent)).not.toContain('App · Helium')
+    // Neither the file nor its name says the app: a screenshot, where it was, and what came with it.
+    const nameless = await screen.findByRole('button', {
+      name: 'Screenshot · Includes window text, the address, and the window title'
+    })
+    expect(within(nameless).getByText('Screenshot · youtube.com')).toBeDefined()
+    expect(nameless.textContent).not.toContain('Screenshot only')
+    expect(summaryLine(within(nameless).getByText('Window text'))).toBe('Window text · 12,400 characters')
+    fireEvent.click(nameless)
+    const detail = await screen.findByRole('dialog', { name: 'Screenshot' })
+    expect(within(detail).getAllByRole('listitem').map(row => row.textContent)).not.toContain('App · Helium')
+  })
+
+  it('without an app is a screenshot, never the "only" one: while its text is read, and when that fails', async () => {
+    let fail!: (error: Error) => void
+    const textPath = `/home/me/.hermes/composer-pastes/appshot_${STAMP}_${ID}-5.txt`
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: {
+        readFileDataUrl: vi.fn(async () => THUMB),
+        readFileText: vi.fn(() => new Promise((_resolve, reject) => (fail = reject)))
+      }
+    })
+
+    await act(async () => {
+      render(wrap(<AppshotRefChip group={{ ...group, slug: undefined, textPath, textRef: `@file:${textPath}` }} />))
+    })
+    expect(screen.getByRole('button', { name: 'Screenshot' }).textContent).toBe('Screenshot')
+
+    await act(async () => fail(new Error('gone')))
+    const sent = screen.getByRole('button', { name: 'Screenshot' })
+    expect(sent.textContent).toBe('Screenshot')
+
+    // The text it could not read is one action away, and the picture opens under the same name.
+    fireEvent.click(sent)
+    const detail = await screen.findByRole('dialog', { name: 'Screenshot' })
+    expect(within(detail).getByRole('button', { name: 'Open window text' })).toBeDefined()
+    fireEvent.click(within(detail).getByRole('button', { name: 'Open screenshot' }))
+    expect(await screen.findByRole('img', { name: 'Screenshot' })).toBeDefined()
+    expect(screen.queryByText('Screenshot only')).toBeNull()
   })
 
   it('reads the redaction count back from the sent file', async () => {
@@ -660,11 +695,11 @@ const links = [
 
 /** One appshot's two attachments, carrying `next` as its window read. */
 function appshot(next: AppshotText, id = ID): ComposerAttachment[] {
-  const textPath = `/home/me/.hermes/composer-pastes/helium_appshot_${id}_1.txt`
+  const textPath = `/home/me/.hermes/composer-pastes/appshot_helium_${STAMP}_${id}.txt`
 
   return [
-    { ...image, appshot: { id, part: 'image' }, id: `image:/tmp/appshot_${id}_abcdef.png`, path: `/tmp/appshot_${id}_abcdef.png` },
-    { ...text, appshot: { id, part: 'text', read: next, removed: [], owned: true }, id: `file:${textPath}`, path: textPath }
+    { ...image, appshot: { id, part: 'image' }, id: `image:/tmp/appshot_${STAMP}_${id}_abcdef.png`, path: `/tmp/appshot_${STAMP}_${id}_abcdef.png` },
+    { ...text, appshot: { id, stamp: STAMP, part: 'text', read: next, removed: [], owned: true }, id: `file:${textPath}`, path: textPath }
   ]
 }
 
@@ -740,7 +775,7 @@ describe('appshot chip layouts', () => {
     // Without its app name it is the picture alone again, in the chip and in the file.
     setPortalDensity('comfortable')
     const [shot, name] = appshot(minimal)
-    await renderComposer([shot!, { ...name!, appshot: { id: ID, part: 'text', read: minimal, removed: ['app'], owned: true } }])
+    await renderComposer([shot!, { ...name!, appshot: { id: ID, stamp: STAMP, part: 'text', read: minimal, removed: ['app'], owned: true } }])
     expect(within(chip()).getByText('Screenshot only')).toBeDefined()
     expect(extrasMark(chip())).toBeNull()
   })

@@ -21,9 +21,10 @@ import { useComposerSubmit } from './use-composer-submit'
 
 const SESSION_KEY = 'stored-session-appshot-rewrite'
 const ID = '0a1b2c3d'
+const STAMP = '2026-12-22_11-12-28'
 const DIR = '/home/me/.hermes/composer-pastes'
-const OLD_PATH = `${DIR}/helium_appshot_${ID}_0.txt`
-const NEW_PATH = `${DIR}/helium_appshot_${ID}_1.txt`
+const OLD_PATH = `${DIR}/appshot_helium_${STAMP}_${ID}.txt`
+const NEW_PATH = `${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`
 
 const read: AppshotText = {
   context: { app: 'Helium', process: 'helium.exe', title: 'YouTube - Helium', url: 'youtube.com/watch?v=abc' },
@@ -32,7 +33,7 @@ const read: AppshotText = {
 }
 
 const text: ComposerAttachment = {
-  appshot: { id: ID, part: 'text', read, removed: [], owned: true },
+  appshot: { id: ID, stamp: STAMP, part: 'text', read, removed: [], owned: true },
   id: `file:${OLD_PATH}`,
   kind: 'file',
   label: 'Helium window text (1 KB)',

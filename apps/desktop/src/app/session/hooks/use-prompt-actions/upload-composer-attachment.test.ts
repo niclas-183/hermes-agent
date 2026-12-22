@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { JsonRpcGatewayError } from '@hermes/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { uploadComposerAttachment } from '.'
@@ -143,6 +144,75 @@ describe('uploadComposerAttachment local cross-platform staging', () => {
     })
     expect(requestGateway).not.toHaveBeenCalledWith('image.attach', expect.anything())
     expect(uploaded.path).toBe('/root/tmp/photo.jpg')
+  })
+})
+
+describe('uploadComposerAttachment file names', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(window, 'hermesDesktop')
+  })
+
+  const APPSHOT_NAME = 'appshot_helium_2026-12-22_11-12-28_b58621cd.txt'
+
+  // The person's label is no file name: a remote gateway would store "Helium window text (6-2.0 KB)", and
+  // the sent message could not pair it with its screenshot. No tag: a copy from the queue or an edit.
+  const appshotText = {
+    id: 'file:appshot',
+    kind: 'file' as const,
+    label: 'Helium window text (6.0 KB)',
+    path: `C:\\Users\\me\\.hermes\\composer-pastes\\${APPSHOT_NAME}`
+  }
+
+  const paste = {
+    id: 'file:paste',
+    kind: 'file' as const,
+    label: 'Pasted content (4.0 KB)',
+    path: '/home/me/.hermes/composer-pastes/pasted_content_2026-12-22_10-12-28-321_a22428.txt'
+  }
+
+  it.each([
+    ['an appshot text under its own file name', appshotText, APPSHOT_NAME],
+    ['an ordinary paste under its label', paste, 'Pasted content (4.0 KB)']
+  ])('uploads %s to a remote gateway, and keeps the chip label', async (_case, attachment, name) => {
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { readFileDataUrl: vi.fn(async () => 'data:text/plain;base64,aGk=') }
+    })
+    const requestGateway = vi.fn(async () => ({ attached: true, ref_text: '@file:.hermes/attachments/stored' }) as never)
+
+    const uploaded = await uploadComposerAttachment(attachment, { remote: true, requestGateway, sessionId: RUNTIME_SESSION_ID })
+
+    expect(requestGateway).toHaveBeenCalledExactlyOnceWith(
+      'file.attach',
+      expect.objectContaining({ data_url: 'data:text/plain;base64,aGk=', name })
+    )
+    expect(uploaded.label).toBe(attachment.label)
+  })
+
+  it.each([
+    ['an appshot text under its own file name', appshotText, APPSHOT_NAME],
+    ['an ordinary paste under its label', paste, 'Pasted content (4.0 KB)']
+  ])('sends the bytes of %s when the gateway may not read the path', async (_case, attachment, name) => {
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { readFileDataUrl: vi.fn(async () => 'data:text/plain;base64,aGk=') }
+    })
+
+    const requestGateway = vi.fn(async (_method: string, params?: Record<string, unknown>) => {
+      if (params?.path) {
+        throw new JsonRpcGatewayError('attachment is not readable', { data: { field: 'path', reason: 'permission_denied' } })
+      }
+
+      return { attached: true, ref_text: '@file:.hermes/attachments/stored' } as never
+    })
+
+    await uploadComposerAttachment(attachment, { remote: false, requestGateway, sessionId: RUNTIME_SESSION_ID })
+
+    expect(requestGateway.mock.calls.map(([, params]) => [params?.name, params?.data_url])).toEqual([
+      [name, undefined],
+      [name, 'data:text/plain;base64,aGk=']
+    ])
   })
 })
 

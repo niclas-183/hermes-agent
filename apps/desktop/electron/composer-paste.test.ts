@@ -2,11 +2,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { COMPOSER_PASTES_DIRNAME, deleteComposerPaste, writeComposerPaste } from './composer-paste'
 
 const scratch: string[] = []
+const STAMP = '2026-12-22_11-12-28'
+const ID = '0a1b2c3d'
 
 afterEach(() => {
   for (const dir of scratch.splice(0)) {
@@ -25,36 +27,90 @@ describe('writeComposerPaste', () => {
     expect(fs.readFileSync(filePath, 'utf8')).toBe('pasted body')
   })
 
-  it('names the window text of an appshot after its app (an ASCII slug) and its id, and a plain paste as pasted content', async () => {
+  it('names the window text of an appshot after its app (an ASCII slug), capture time and id', async () => {
     const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
     scratch.push(hermesHome)
+    const names: string[] = []
 
-    const names = await Promise.all(
-      ['Microsoft Word', 'Grüße / ../Ärger!!', '日本語', 'A'.repeat(80), undefined].map(async app =>
-        path.basename(
-          await writeComposerPaste(hermesHome, 'window body', app === undefined ? undefined : { app, id: '0a1b2c3d' })
-        )
-      )
-    )
+    for (const app of ['Microsoft Word', 'Grüße / ../Ärger!!', '日本語', 'A'.repeat(80), undefined]) {
+      names.push(path.basename(await writeComposerPaste(hermesHome, 'window body', { app, id: ID, stamp: STAMP })))
+    }
 
-    expect(names[0]).toMatch(/^microsoft-word_appshot_0a1b2c3d_[\w-]+\.txt$/)
-    expect(names[1]).toMatch(/^gr-e-rger_appshot_0a1b2c3d_[\w-]+\.txt$/)
-    expect(names[2]).toMatch(/^window_appshot_0a1b2c3d_[\w-]+\.txt$/)
-    expect(names[3]).toMatch(new RegExp(`^${'a'.repeat(40)}_appshot_0a1b2c3d_[\\w-]+\\.txt$`))
-    expect(names[4]).toMatch(/^pasted_content_[\w-]+\.txt$/)
+    expect(names).toEqual([
+      `appshot_microsoft-word_${STAMP}_${ID}.txt`,
+      `appshot_gr-e-rger_${STAMP}_${ID}.txt`,
+      `appshot_window_${STAMP}_${ID}.txt`,
+      `appshot_${'a'.repeat(40)}_${STAMP}_${ID}.txt`,
+      // The app was removed (or none was known): the name says none either.
+      `appshot_${STAMP}_${ID}.txt`
+    ])
 
     for (const name of names) {
       expect(fs.readFileSync(path.join(hermesHome, COMPOSER_PASTES_DIRNAME, name), 'utf8')).toBe('window body')
     }
   })
 
-  it('refuses an appshot id that is not 8 lower-case hex chars, and writes nothing', async () => {
+  it('names a plain paste as pasted content, whatever the time', async () => {
+    const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    scratch.push(hermesHome)
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 22, 10, 12, 28, 321), toFake: ['Date'] })
+
+    try {
+      expect(path.basename(await writeComposerPaste(hermesHome, 'pasted body'))).toMatch(
+        /^pasted_content_2026-12-22_10-12-28-321_[0-9a-f]{6}\.txt$/
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('writes a rewrite beside the file it replaces, never over it, also when two race', async () => {
+    const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    scratch.push(hermesHome)
+    const appshot = { app: 'Helium', id: ID, stamp: STAMP }
+
+    const first = await writeComposerPaste(hermesHome, 'first', appshot)
+    const [second, third] = await Promise.all(['second', 'third'].map(body => writeComposerPaste(hermesHome, body, appshot)))
+
+    expect(path.basename(first)).toBe(`appshot_helium_${STAMP}_${ID}.txt`)
+    expect([second!, third!].map(file => path.basename(file)).sort()).toEqual([
+      `appshot_helium_${STAMP}_${ID}-2.txt`,
+      `appshot_helium_${STAMP}_${ID}-3.txt`
+    ])
+    expect([first, second!, third!].map(file => fs.readFileSync(file, 'utf8'))).toEqual(['first', 'second', 'third'])
+  })
+
+  it('gives up, overwriting nothing, when every name it may take is taken', async () => {
+    const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
+    scratch.push(hermesHome)
+    const appshot = { id: ID, stamp: STAMP }
+    const written: string[] = []
+
+    const fill = async () => {
+      for (let turn = 0; turn < 1000; turn += 1) {
+        written.push(await writeComposerPaste(hermesHome, String(turn), appshot))
+      }
+    }
+
+    await expect(fill()).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(written.map(file => fs.readFileSync(file, 'utf8'))).toEqual(written.map((_file, turn) => String(turn)))
+    // The last name it may take is still one the delete knows.
+    await expect(deleteComposerPaste(hermesHome, written.at(-1)!)).resolves.toBe(true)
+  })
+
+  it('refuses an id or a stamp that is not one, and writes nothing', async () => {
     const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-home-'))
     scratch.push(hermesHome)
 
     for (const id of ['', '0A1B2C3D', '0a1b2c3', '0a1b2c3d4', '../../x1', '0a1b2c3g']) {
-      await expect(writeComposerPaste(hermesHome, 'body', { app: 'Notepad', id }), id).rejects.toMatchObject({
+      await expect(writeComposerPaste(hermesHome, 'body', { app: 'Notepad', id, stamp: STAMP }), id).rejects.toMatchObject({
         code: 'invalid-appshot-id'
+      })
+    }
+
+    for (const stamp of ['', '2026-12-22', '../../x_11-12-28']) {
+      await expect(writeComposerPaste(hermesHome, 'body', { app: 'Notepad', id: ID, stamp }), stamp).rejects.toMatchObject({
+        code: 'invalid-appshot-stamp'
       })
     }
 
@@ -72,20 +128,33 @@ describe('deleteComposerPaste', () => {
 
   it('deletes a file writeComposerPaste wrote, and reports one already gone', async () => {
     const hermesHome = home()
-    const windowText = await writeComposerPaste(hermesHome, 'window body', { app: 'Notepad', id: '0a1b2c3d' })
-    const paste = await writeComposerPaste(hermesHome, 'pasted body')
+    const written: string[] = []
 
-    await expect(deleteComposerPaste(hermesHome, windowText)).resolves.toBe(true)
-    await expect(deleteComposerPaste(hermesHome, paste)).resolves.toBe(true)
-    expect(fs.existsSync(windowText) || fs.existsSync(paste)).toBe(false)
-    await expect(deleteComposerPaste(hermesHome, windowText)).resolves.toBe(false)
+    // The same appshot twice: the second is its `-2`.
+    for (const appshot of [
+      { app: 'Notepad', id: ID, stamp: STAMP },
+      { app: 'Notepad', id: ID, stamp: STAMP },
+      { app: 'A'.repeat(80), id: ID, stamp: STAMP },
+      { app: `${'a'.repeat(39)} - Browser`, id: ID, stamp: STAMP },
+      { app: '日本語', id: ID, stamp: STAMP },
+      { id: ID, stamp: STAMP },
+      undefined
+    ]) {
+      written.push(await writeComposerPaste(hermesHome, 'body', appshot))
+    }
+
+    for (const file of written) {
+      await expect(deleteComposerPaste(hermesHome, file), file).resolves.toBe(true)
+      expect(fs.existsSync(file)).toBe(false)
+      await expect(deleteComposerPaste(hermesHome, file), file).resolves.toBe(false)
+    }
   })
 
   it('refuses any path but a generated file directly in composer-pastes, and leaves it on disk', async () => {
     const hermesHome = home()
     const dir = path.join(hermesHome, COMPOSER_PASTES_DIRNAME)
     const kept = await writeComposerPaste(hermesHome, 'kept')
-    const outside = path.join(hermesHome, 'notes_appshot_0a1b2c3d_2026_abcdef.txt')
+    const outside = path.join(hermesHome, `appshot_notes_${STAMP}_${ID}.txt`)
     fs.writeFileSync(outside, 'secret')
     const config = path.join(hermesHome, 'config.yaml')
     fs.writeFileSync(config, 'model: x')
@@ -101,7 +170,15 @@ describe('deleteComposerPaste', () => {
       `${dir}/../${path.basename(hermesHome)}/config.yaml`,
       path.join(dir, 'other.txt'),
       path.join(dir, 'notes_window_text_2026_abcdef.txt'),
-      path.join(dir, 'notes_appshot_0A1B2C3D_2026_abcdef.txt'),
+      path.join(dir, `notes_appshot_${ID}_2026-12-22_10-12-28-321_abcdef.txt`),
+      path.join(dir, `appshot_notes_${STAMP}_0A1B2C3D.txt`),
+      path.join(dir, `appshot_notes_${ID}.txt`),
+      path.join(dir, `appshot_Notes_${STAMP}_${ID}.txt`),
+      path.join(dir, `appshot_notes_${STAMP}_${ID}-.txt`),
+      path.join(dir, `appshot_${STAMP}_${ID}_abcdef.png`),
+      ...['---', '-notes', 'notes-', 'my--notes', 'a'.repeat(41)].map(slug => path.join(dir, `appshot_${slug}_${STAMP}_${ID}.txt`)),
+      path.join(dir, `appshot_notes_9999-99-99_99-99-99_${ID}.txt`),
+      ...['-0', '-1', '-02', '-100', '-2-2'].map(copy => path.join(dir, `appshot_notes_${STAMP}_${ID}${copy}.txt`)),
       path.join(dir, `${path.basename(kept, '.txt')}.yaml`),
       path.relative(process.cwd(), kept),
       dir

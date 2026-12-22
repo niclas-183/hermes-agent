@@ -6,6 +6,7 @@ import {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteAppshotFromIpc,
   composerPasteAppshotIdFromIpc,
   composerPasteNameFromIpc,
   composerPastePathFromIpc,
@@ -62,6 +63,42 @@ test('composerPasteAppshotIdFromIpc accepts only an optional 8-char lower-case h
 
   for (const id of ['', 42, {}, '0A1B2C3D', '0a1b2c3', '0a1b2c3d4', '../x_1234', '0a1b2c3d\n']) {
     assert.throws(() => composerPasteAppshotIdFromIpc(id), codeOf('invalid-appshot-id'))
+  }
+})
+
+test('composerPasteAppshotFromIpc takes an appshot id and its capture stamp together, or neither', () => {
+  const id = '0a1b2c3d'
+  const stamp = '2026-12-22_11-12-28'
+
+  assert.equal(composerPasteAppshotFromIpc(undefined), undefined)
+  assert.equal(composerPasteAppshotFromIpc({ text: 'a plain paste' }), undefined)
+  assert.deepEqual(composerPasteAppshotFromIpc({ appshotId: id, appshotStamp: stamp }), { app: undefined, id, stamp })
+  assert.deepEqual(composerPasteAppshotFromIpc({ name: 'Notepad', appshotId: id, appshotStamp: stamp }), {
+    app: 'Notepad',
+    id,
+    stamp
+  })
+
+  assert.throws(() => composerPasteAppshotFromIpc({ appshotId: id }), codeOf('invalid-appshot-stamp'))
+  assert.throws(() => composerPasteAppshotFromIpc({ appshotStamp: stamp }), codeOf('invalid-appshot-id'))
+  assert.throws(() => composerPasteAppshotFromIpc({ appshotId: '../x_1234', appshotStamp: stamp }), codeOf('invalid-appshot-id'))
+  assert.throws(() => composerPasteAppshotFromIpc({ name: '', appshotId: id, appshotStamp: stamp }), codeOf('invalid-name'))
+
+  for (const bad of [
+    '',
+    42,
+    {},
+    '2026-12-22',
+    '2026-12-22T11-12-28',
+    '2026-12-22_11-12-28-321',
+    '2026-12-22_11-12-28\n',
+    '2026-13-22_11-12-28',
+    '2026-12-32_11-12-28',
+    '2026-12-22_24-12-28',
+    '2026-12-22_11-60-28',
+    '../../x_11-12-28'
+  ]) {
+    assert.throws(() => composerPasteAppshotFromIpc({ appshotId: id, appshotStamp: bad }), codeOf('invalid-appshot-stamp'))
   }
 })
 

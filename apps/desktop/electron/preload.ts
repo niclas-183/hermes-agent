@@ -424,7 +424,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   saveImageBuffer: (data, ext, name) => ipcRenderer.invoke('hermes:saveImageBuffer', { data, ext, name }),
   capturePreview: payload => ipcRenderer.invoke('hermes:capturePreview', payload),
-  savePastedText: (text, name, appshotId) => ipcRenderer.invoke('hermes:savePastedText', { text, name, appshotId }),
+  savePastedText: (text, name, appshotId, appshotStamp) =>
+    ipcRenderer.invoke('hermes:savePastedText', { text, name, appshotId, appshotStamp }),
   deletePastedText: filePath => ipcRenderer.invoke('hermes:deletePastedText', { path: filePath }),
   saveClipboardImage: () => ipcRenderer.invoke('hermes:saveClipboardImage'),
   getPathForFile: file => {

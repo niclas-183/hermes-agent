@@ -6,6 +6,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
 
 import { type ResolvedOwner, transcribeAudio } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { appshotIdFromPath } from '@/lib/appshot'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { type ChatMessage, textPart } from '@/lib/chat-messages'
 import { isSlashCommandText, pathLabel } from '@/lib/chat-runtime'
@@ -120,8 +121,8 @@ interface HandoffResult {
 
 interface AttachFileWithFallbackArgs {
   fileDataUrl: null | string
-  label: string
   liveSessionId: string
+  name: string
   path: string
   requestGateway: GatewayRequest
   stagedUpload: ComposerAttachment['stagedUpload']
@@ -131,7 +132,7 @@ interface AttachFileWithFallbackArgs {
 async function attachFileWithLocalReadFallback(
   args: AttachFileWithFallbackArgs
 ): Promise<{ fileDataUrl: null | string; result: FileAttachResponse }> {
-  const { label, liveSessionId, path, requestGateway, stagedUpload, uploadBytes } = args
+  const { liveSessionId, name, path, requestGateway, stagedUpload, uploadBytes } = args
   let { fileDataUrl } = args
 
   try {
@@ -141,7 +142,7 @@ async function attachFileWithLocalReadFallback(
         ? { data_url: fileDataUrl, ...(uploadBytes ? { path } : {}) }
         : { path }
     const result = await requestGateway<FileAttachResponse>('file.attach', {
-      name: label,
+      name,
       session_id: liveSessionId,
       ...payload
     })
@@ -164,7 +165,7 @@ async function attachFileWithLocalReadFallback(
     fileDataUrl = fallbackDataUrl
     const result = await requestGateway<FileAttachResponse>('file.attach', {
       data_url: fallbackDataUrl,
-      name: label,
+      name,
       session_id: liveSessionId
     })
 
@@ -283,8 +284,10 @@ export async function uploadComposerAttachment(
 
     const attached = await attachFileWithLocalReadFallback({
       fileDataUrl,
-      label,
       liveSessionId,
+      // The gateway stores uploaded bytes under this name. An appshot's text keeps its file's, by which
+      // the sent message pairs it with its screenshot (read off the path: a queued copy may have no tag).
+      name: appshotIdFromPath(path)?.part === 'text' ? pathLabel(path) : label,
       path,
       requestGateway,
       stagedUpload,

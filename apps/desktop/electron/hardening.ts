@@ -14,7 +14,7 @@ import {
   DATA_URL_READ_MIN_MAX_MB
 } from '../../shared/src/data-url-read-max'
 
-import { APPSHOT_ID_RE } from './composer-paste'
+import { APPSHOT_ID_RE, APPSHOT_STAMP_RE, type AppshotFileName } from './composer-paste'
 import { percentDecodedResolvedPathCandidate } from './percent-path-candidate'
 import { shellMessages } from './shell-wording'
 
@@ -680,6 +680,30 @@ function composerPasteAppshotIdFromIpc(id: unknown): string | undefined {
   return id
 }
 
+/**
+ * Validate what savePastedText names an appshot's window text file after; undefined for a plain
+ * paste. The id and the capture's stamp come together or not at all.
+ */
+function composerPasteAppshotFromIpc(payload: unknown): AppshotFileName | undefined {
+  const { appshotId, appshotStamp: stamp, name } = (payload ?? {}) as Record<string, unknown>
+  const app = composerPasteNameFromIpc(name)
+  const id = composerPasteAppshotIdFromIpc(appshotId)
+
+  if (id === undefined && (stamp === undefined || stamp === null)) {
+    return undefined
+  }
+
+  if (id === undefined) {
+    throw ipcPathError('invalid-appshot-id', 'savePastedText: an appshot stamp without its id')
+  }
+
+  if (typeof stamp !== 'string' || !APPSHOT_STAMP_RE.test(stamp)) {
+    throw ipcPathError('invalid-appshot-stamp', 'savePastedText: invalid appshot stamp')
+  }
+
+  return { app, id, stamp }
+}
+
 /** Validate deletePastedText's payload: a plain path string; composer-paste.ts decides whether it may go. */
 function composerPastePathFromIpc(filePath: unknown): string {
   if (typeof filePath !== 'string' || !filePath || filePath.length > 4096 || filePath.includes('\0')) {
@@ -1021,6 +1045,7 @@ export {
   COMPOSER_IMAGE_MAX_BYTES,
   COMPOSER_PASTE_MAX_BYTES,
   composerImageBufferFromIpc,
+  composerPasteAppshotFromIpc,
   composerPasteAppshotIdFromIpc,
   composerPasteNameFromIpc,
   composerPastePathFromIpc,

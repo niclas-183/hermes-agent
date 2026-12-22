@@ -57,9 +57,10 @@ function settleRewrite(scope: AppshotPartRemoval['scope'], appshotId: string) {
 /**
  * Remove one part of an appshot's window read. The chip shows the removal at once and the
  * text attachment waits as uploading (see `appshotRewritePending`); the text file is rewritten
- * without it under the same appshot id, the chip pointed at the new file and the old one
- * deleted when this composer owns it. Removing the last of text, URL and title removes the
- * text attachment (and its file); the screenshot stays, still named after its app.
+ * without it, named after the same capture (and its app, unless that was removed), the chip
+ * pointed at the new file and the old one deleted when this composer owns it. Removing the last
+ * of text, URL and title removes the text attachment (and its file); the screenshot stays, still
+ * named after its app.
  */
 export function removeAppshotTextPart(appshotId: string, part: AppshotTextPart, options: AppshotPartRemoval) {
   const { scope, onRemove } = options
@@ -114,7 +115,7 @@ async function rewriteAppshotText(appshotId: string, part: AppshotTextPart, { sc
   let savedPath: string
 
   try {
-    savedPath = await save(content, tag.read.context.app, appshotId)
+    savedPath = await save(content, appshotIncludedParts(tag.read, tag.removed).app, appshotId, tag.stamp)
   } catch (error) {
     const latest = findPart(scope.$attachments.get(), appshotId, 'text')
     const latestTag = textTag(latest)

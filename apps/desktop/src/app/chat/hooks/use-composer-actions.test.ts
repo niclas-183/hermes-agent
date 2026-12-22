@@ -610,11 +610,11 @@ describe('useComposerActions appshot window text attachment', () => {
     vi.clearAllMocks()
   })
 
-  const TEXT_PATH = '/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt'
+  const TEXT_PATH = '/tmp/composer-pastes/appshot_notepad_2026-12-22_11-12-28_0a1b2c3d.txt'
   const read = { context: { app: 'Notepad', process: 'notepad.exe', title: 'notes.txt' }, text: 'meeting notes', truncated: false }
 
   const render = () => {
-    const savePastedText = vi.fn(async (_text: string, _name?: string, _appshotId?: string) => TEXT_PATH)
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _appshotId?: string, _appshotStamp?: string) => TEXT_PATH)
     const deletePastedText = vi.fn(async (_path: string) => true)
     const add = vi.fn<(attachment: ComposerAttachment) => void>()
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText, deletePastedText } })
@@ -642,17 +642,17 @@ describe('useComposerActions appshot window text attachment', () => {
 
     await expect(
       result.current.attachPastedText('meeting notes', {
-        appshot: { id: '0a1b2c3d', read },
+        appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', read },
         name: 'Notepad',
         label: 'Notepad window text',
         isCurrent: () => true
       })
     ).resolves.toBe(true)
 
-    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad', '0a1b2c3d')
+    expect(savePastedText).toHaveBeenCalledExactlyOnceWith('meeting notes', 'Notepad', '0a1b2c3d', '2026-12-22_11-12-28')
     expect(add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
+        appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [], owned: true },
         kind: 'file',
         label: 'Notepad window text (13 B)',
         path: TEXT_PATH
@@ -679,7 +679,7 @@ describe('useComposerActions appshot window text attachment', () => {
 
     await expect(
       result.current.attachPastedText('meeting notes', {
-        appshot: { id: '0a1b2c3d', read },
+        appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', read },
         name: 'Notepad',
         isCurrent: () => current
       })
@@ -707,11 +707,11 @@ describe('useComposerActions appshot removal', () => {
 
   // A fresh capture: this composer wrote the file.
   const text: ComposerAttachment = {
-    appshot: { id: '0a1b2c3d', part: 'text', read, removed: [], owned: true },
-    id: 'file:/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt',
+    appshot: { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [], owned: true },
+    id: 'file:/tmp/composer-pastes/appshot_notepad_2026-12-22_11-12-28_0a1b2c3d.txt',
     kind: 'file',
     label: 'Notepad window text (1 KB)',
-    path: '/tmp/composer-pastes/notepad_appshot_0a1b2c3d_1.txt'
+    path: '/tmp/composer-pastes/appshot_notepad_2026-12-22_11-12-28_0a1b2c3d.txt'
   }
 
   const paste: ComposerAttachment = {
@@ -757,7 +757,7 @@ describe('useComposerActions appshot removal', () => {
   })
 
   it('tags an appshot screenshot with its id and passes the name that carries it to main', async () => {
-    const saveImageBuffer = vi.fn(async (_data: Uint8Array, _ext: string, _name?: string) => '/tmp/appshot_0a1b2c3d_abcdef.png')
+    const saveImageBuffer = vi.fn(async (_data: Uint8Array, _ext: string, _name?: string) => '/tmp/appshot_2026-12-22_11-12-28_0a1b2c3d_abcdef.png')
     const add = vi.fn<(attachment: ComposerAttachment) => void>()
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { saveImageBuffer } })
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn(() => 'blob:shot'), revokeObjectURL: vi.fn() })
@@ -771,10 +771,10 @@ describe('useComposerActions appshot removal', () => {
       })
     )
 
-    const file = new File([new Uint8Array([1])], 'appshot_0a1b2c3d.png', { type: 'image/png' })
-    await expect(result.current.attachImageBlob(file, () => true, { appshotId: '0a1b2c3d' })).resolves.toBe(true)
+    const file = new File([new Uint8Array([1])], 'appshot_2026-12-22_11-12-28_0a1b2c3d.png', { type: 'image/png' })
+    await expect(result.current.attachImageBlob(file, () => true, { appshot: { id: '0a1b2c3d' } })).resolves.toBe(true)
 
-    expect(saveImageBuffer.mock.calls[0]![2]).toBe('appshot_0a1b2c3d.png')
+    expect(saveImageBuffer.mock.calls[0]![2]).toBe('appshot_2026-12-22_11-12-28_0a1b2c3d.png')
     expect(add).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ appshot: { id: '0a1b2c3d', part: 'image' }, kind: 'image' })
     )

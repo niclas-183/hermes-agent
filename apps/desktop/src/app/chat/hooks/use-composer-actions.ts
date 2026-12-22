@@ -120,8 +120,8 @@ export interface PastedTextOptions {
   silent?: boolean
   /** App name: with `appshot`, main names the file after it instead of `pasted_content_…`. */
   name?: string
-  /** The appshot this text belongs to: tags the chip and puts the id into the file name. */
-  appshot?: { id: string; read: AppshotText }
+  /** The appshot this text belongs to: tags the chip and puts its capture time and id into the file name. */
+  appshot?: { id: string; stamp: string; read: AppshotText }
   /** Chip label in place of "Pasted content"; the size suffix stays. */
   label?: string
   /** Checked after the save, before the chip is added: false drops it and deletes its file. */
@@ -137,9 +137,8 @@ export interface PastedTextOptions {
 export interface ImageBlobOptions {
   destination?: { attachments: () => ComposerAttachmentScope }
   silent?: boolean
-  appshotId?: string
-  /** The app the appshot's chip names until its text arrives (main's capture, Windows): a label only. */
-  appshotApp?: string
+  /** The appshot; `app` is what its chip names until its text arrives (main's capture, Windows): a label only. */
+  appshot?: { id: string; app?: string }
 }
 
 export interface DroppedFile {
@@ -657,7 +656,7 @@ export function useComposerActions({
     async (
       filePath: string,
       previewSource?: Blob | null,
-      { appshotApp, appshotId, destination, silent }: ImageBlobOptions = {}
+      { appshot, destination, silent }: ImageBlobOptions = {}
     ) => {
       if (!filePath) {
         return false
@@ -670,9 +669,7 @@ export function useComposerActions({
         label: pathLabel(filePath),
         detail: filePath,
         path: filePath,
-        ...(appshotId
-          ? { appshot: { id: appshotId, part: 'image' as const, ...(appshotApp ? { app: appshotApp } : {}) } }
-          : {})
+        ...(appshot ? { appshot: { ...appshot, part: 'image' as const } } : {})
       }
 
       const target = destination?.attachments() ?? scope
@@ -889,7 +886,7 @@ export function useComposerActions({
       }
 
       try {
-        const savedPath = appshot ? await save(text, name, appshot.id) : await save(text)
+        const savedPath = appshot ? await save(text, name, appshot.id, appshot.stamp) : await save(text)
 
         if (!savedPath) {
           return false
@@ -911,7 +908,7 @@ export function useComposerActions({
           path: savedPath,
           titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS),
           ...(appshot
-            ? { appshot: { id: appshot.id, part: 'text' as const, read: appshot.read, removed: [], owned: true as const } }
+            ? { appshot: { ...appshot, part: 'text' as const, removed: [], owned: true as const } }
             : {})
         }, silent, destination?.attachments())
 

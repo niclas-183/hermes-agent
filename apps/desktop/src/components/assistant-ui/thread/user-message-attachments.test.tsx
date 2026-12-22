@@ -116,8 +116,8 @@ describe('sent appshot attachments', () => {
     return { ...base, metadata: { ...base.metadata, custom: { ...base.metadata.custom, attachmentRefs } } }
   }
 
-  const imageRef = '@image:/home/me/.config/Hermes/composer-images/appshot_0a1b2c3d_abcdef.png'
-  const textRef = '@file:attachments/helium_appshot_0a1b2c3d_2026-12-20_abcdef.txt'
+  const imageRef = '@image:/home/me/.config/Hermes/composer-images/appshot_2026-12-22_11-12-28_0a1b2c3d_abcdef.png'
+  const textRef = '@file:attachments/appshot_helium_2026-12-22_11-12-28_0a1b2c3d.txt'
 
   it('renders a screenshot and its window text file, as reloaded, as one appshot chip', async () => {
     const { container } = render(<Harness messages={[withRefs('appshot', [textRef, imageRef]), assistantMessage()]} />)
@@ -130,7 +130,7 @@ describe('sent appshot attachments', () => {
   })
 
   it('keeps unmatched halves as the ordinary file chip and image', async () => {
-    const lone = '@file:attachments/helium_appshot_ffffffff_2026-12-20_abcdef.txt'
+    const lone = '@file:attachments/appshot_helium_2026-12-22_11-12-28_ffffffff.txt'
     const { container } = render(<Harness messages={[withRefs('halves', [lone, imageRef]), assistantMessage()]} />)
 
     await waitFor(() => expect(container.querySelector('[data-slot="aui_user-message-attachments"]')).not.toBeNull())

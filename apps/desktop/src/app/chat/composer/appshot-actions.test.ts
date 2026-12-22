@@ -7,6 +7,7 @@ import { type ComposerAttachment, createComposerAttachmentScope, releaseAttachme
 import { appshotRewritePending, removeAppshotTextPart } from './appshot-actions'
 
 const ID = '0a1b2c3d'
+const STAMP = '2026-12-22_11-12-28'
 const DIR = '/home/me/.hermes/composer-pastes'
 
 const read: AppshotText = {
@@ -17,11 +18,11 @@ const read: AppshotText = {
 
 const text: ComposerAttachment = {
   // A fresh capture: this composer wrote the file.
-  appshot: { id: ID, part: 'text', read, removed: [], owned: true },
-  id: `file:${DIR}/helium_appshot_${ID}_0.txt`,
+  appshot: { id: ID, stamp: STAMP, part: 'text', read, removed: [], owned: true },
+  id: `file:${DIR}/appshot_helium_${STAMP}_${ID}.txt`,
   kind: 'file',
   label: 'Helium window text (1 KB)',
-  path: `${DIR}/helium_appshot_${ID}_0.txt`
+  path: `${DIR}/appshot_helium_${STAMP}_${ID}.txt`
 }
 
 afterEach(() => {
@@ -35,7 +36,7 @@ describe('removeAppshotTextPart', () => {
 
     const savePastedText = vi.fn(
       (_text: string, _name?: string, _id?: string) =>
-        new Promise<string>(resolve => pending.push(() => resolve(`${DIR}/helium_appshot_${ID}_${++saved}.txt`)))
+        new Promise<string>(resolve => pending.push(() => resolve(`${DIR}/appshot_helium_${STAMP}_${ID}-${++saved + 1}.txt`)))
     )
 
     const deletePastedText = vi.fn(async (_path: string) => true)
@@ -59,9 +60,31 @@ describe('removeAppshotTextPart', () => {
 
     const last = savePastedText.mock.calls.at(-1)![0]
     expect(parseAppshotText(last)?.context).toEqual({ app: 'Helium', title: '' })
-    expect(scope.$attachments.get()[0]!.path).toBe(`${DIR}/helium_appshot_${ID}_2.txt`)
-    expect(deletePastedText.mock.calls.map(([path]) => path)).toEqual([text.path, `${DIR}/helium_appshot_${ID}_1.txt`])
+    expect(scope.$attachments.get()[0]!.path).toBe(`${DIR}/appshot_helium_${STAMP}_${ID}-3.txt`)
+    expect(deletePastedText.mock.calls.map(([path]) => path)).toEqual([text.path, `${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`])
     expect(options.onError).not.toHaveBeenCalled()
+  })
+
+  it('names each rewrite after the capture: its id and stamp, and its app until that is removed', async () => {
+    let saved = 1
+    const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string, _stamp?: string) => `${DIR}/${++saved}.txt`)
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { deletePastedText: vi.fn(async () => true), savePastedText }
+    })
+    const scope = createComposerAttachmentScope()
+    scope.add(text)
+    const options = { cwd: '', onError: vi.fn(), onRemove: vi.fn(), scope }
+
+    await removeAppshotTextPart(ID, 'url', options)
+    await removeAppshotTextPart(ID, 'app', options)
+    await removeAppshotTextPart(ID, 'title', options)
+
+    expect(savePastedText.mock.calls.map(([, ...names]) => names)).toEqual([
+      ['Helium', ID, STAMP],
+      [undefined, ID, STAMP],
+      [undefined, ID, STAMP]
+    ])
   })
 
   it('deletes the rewritten file when the appshot was removed while it was being saved', async () => {
@@ -75,10 +98,10 @@ describe('removeAppshotTextPart', () => {
     const removal = removeAppshotTextPart(ID, 'text', { cwd: '', onError: vi.fn(), onRemove: vi.fn(), scope })
     await vi.waitFor(() => expect(savePastedText).toHaveBeenCalledOnce())
     scope.remove(text.id)
-    finish(`${DIR}/helium_appshot_${ID}_1.txt`)
+    finish(`${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
     await removal
 
-    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(`${DIR}/helium_appshot_${ID}_1.txt`)
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(`${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
     expect(scope.$attachments.get()).toEqual([])
   })
 
@@ -100,14 +123,14 @@ describe('removeAppshotTextPart', () => {
     expect(appshotRewritePending(scope.$attachments.get())).toBe(true)
 
     await vi.waitFor(() => expect(savePastedText).toHaveBeenCalledOnce())
-    finish(`${DIR}/helium_appshot_${ID}_1.txt`)
+    finish(`${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
     await removal
 
     expect(appshotRewritePending(scope.$attachments.get())).toBe(false)
     expect(current().uploadState).toBeUndefined()
     // The staged copy was of the old file: submit stages the new one.
     expect(current().attachedSessionId).toBeUndefined()
-    expect(current().refText).toBe(`@file:${DIR}/helium_appshot_${ID}_1.txt`)
+    expect(current().refText).toBe(`@file:${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
   })
 
   it('makes the old file sendable again, part back, when the rewrite fails', async () => {
@@ -134,7 +157,7 @@ describe('removeAppshotTextPart', () => {
   })
 
   it("never deletes the file of a copy loaded back from a queue or a send; its rewrite is the composer's own", async () => {
-    const savePastedText = vi.fn(async () => `${DIR}/helium_appshot_${ID}_1.txt`)
+    const savePastedText = vi.fn(async () => `${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
     const deletePastedText = vi.fn(async (_path: string) => true)
     Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { deletePastedText, savePastedText } })
     const scope = createComposerAttachmentScope()
@@ -145,8 +168,8 @@ describe('removeAppshotTextPart', () => {
     expect(scope.$attachments.get()[0]!.appshot).toMatchObject({ owned: true, removed: ['url'] })
 
     // The rewritten file is the composer's, so the next rewrite deletes it.
-    savePastedText.mockResolvedValueOnce(`${DIR}/helium_appshot_${ID}_2.txt`)
+    savePastedText.mockResolvedValueOnce(`${DIR}/appshot_helium_${STAMP}_${ID}-3.txt`)
     await removeAppshotTextPart(ID, 'title', { cwd: '', onError: vi.fn(), onRemove: vi.fn(), scope })
-    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(`${DIR}/helium_appshot_${ID}_1.txt`)
+    expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(`${DIR}/appshot_helium_${STAMP}_${ID}-2.txt`)
   })
 })
