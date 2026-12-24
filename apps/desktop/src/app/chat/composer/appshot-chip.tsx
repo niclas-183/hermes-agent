@@ -15,6 +15,7 @@ import { DisclosureCaret } from '@/components/ui/disclosure-caret'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tip } from '@/components/ui/tooltip'
 import { useImageDownload } from '@/hooks/use-image-download'
+import { useSessionFile } from '@/hooks/use-session-file'
 import { type Translations, useI18n } from '@/i18n'
 import {
   appshotAppFromSlug,
@@ -28,10 +29,9 @@ import {
   hasAppshotParts
 } from '@/lib/appshot'
 import { type AppshotText, parseAppshotText } from '@/lib/appshot-context'
-import { isDesktopFsRemoteMode, isReadFileErrorResult, readDesktopFileText } from '@/lib/desktop-fs'
+import { type DesktopFsSessionScope, readDesktopFileText } from '@/lib/desktop-fs'
 import { ExternalLink, iconSize, ImageIcon, Plus, X } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
-import { deferNetworkPreview } from '@/lib/media'
 import { cn } from '@/lib/utils'
 import type { ComposerAttachment } from '@/store/composer'
 import { notifyError } from '@/store/notifications'
@@ -86,7 +86,7 @@ interface AppshotModel {
   thumbnail?: string
   /** The detail's picture: the full source when one is in hand. */
   image?: string
-  /** Transcript only, once its text settled: the picture sent with it is gone, unreadable or was never named by the message. */
+  /** Transcript only, once its text settled: the picture sent with it is gone or was never named by the message. */
   pictureMissing?: boolean
   /** `image` is the screenshot at full size, so its pixel size is the screenshot's. */
   imageIsFull: boolean
@@ -940,45 +940,15 @@ export function ComposerAppshotChip({
 // A sent appshot's text file, parsed; null when it is not an appshot read. Re-readable, so a cache.
 const sentReads = new LruCache<string, AppshotText | null>(64)
 
-/** A sent appshot's window read, read off disk once the chip mounts; never blocks the chip. A network
- *  share is not read unasked (silent SMB auth): its text waits behind the detail's open button. */
+const readSentAppshot = async (path: string, scope: DesktopFsSessionScope) =>
+  parseAppshotText((await readDesktopFileText(path, scope, { automatic: true })).text)
+
+/** A sent appshot's window read, read once the chip mounts; never blocks the chip. `failed` leaves it
+ *  behind the detail's open button. */
 function useSentAppshotRead(path: string): { failed: boolean; read?: AppshotText } {
-  const deferRead = !isDesktopFsRemoteMode() && deferNetworkPreview(path)
+  const { deferred, failure, value } = useSessionFile(path, readSentAppshot, sentReads)
 
-  const [state, setState] = useState<{ failed: boolean; path: string; read?: AppshotText }>(() => {
-    const cached = sentReads.get(path)
-
-    return { failed: cached === null, path, read: cached ?? undefined }
-  })
-
-  useEffect(() => {
-    if (deferRead || sentReads.has(path)) {
-      return
-    }
-
-    let alive = true
-
-    void readDesktopFileText(path, undefined, { automatic: true })
-      .then(result => (isReadFileErrorResult(result) ? null : parseAppshotText(result.text)))
-      .catch(() => null)
-      .then(read => {
-        sentReads.set(path, read)
-
-        if (alive) {
-          setState({ failed: read === null, path, read: read ?? undefined })
-        }
-      })
-
-    return () => {
-      alive = false
-    }
-  }, [deferRead, path])
-
-  if (deferRead) {
-    return { failed: true }
-  }
-
-  return state.path === path ? state : { failed: false }
+  return { failed: deferred || failure !== undefined || value === null, read: value ?? undefined }
 }
 
 /** A sent half that is not in hand, one action away: it opens as any sent file does, on click only. */
@@ -999,15 +969,15 @@ function OpenFileRow({ label, note, openLabel, path }: { label: string; note?: s
   )
 }
 
-/** A sent picture the chip can show, or why it has none: `missing` unless it only waits to be asked for. */
+/** A sent picture the chip can show, or none: `missing` only when it is known to be, not while it is out of reach. */
 function useSentAppshotPicture(source = '') {
-  const { deferred, failed, id: path, src, zoomSrc } = useDirectiveImageSource(source)
+  const { failed, gone, id: path, src, zoomSrc } = useDirectiveImageSource(source)
   // The one that would not paint: another source gets its own chance.
   const [broken, setBroken] = useState<string | null>(null)
   const shown = src !== null && src !== broken
 
   return {
-    missing: !shown && !deferred && (!source || failed || src !== null),
+    missing: !shown && (!source || gone),
     onError: () => setBroken(src),
     // A picture whose bytes were in the message is nowhere else to be opened from.
     openPath: !shown && (failed || src !== null) && !/^(?:blob|data):/i.test(path) ? path : undefined,

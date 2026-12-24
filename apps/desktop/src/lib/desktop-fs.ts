@@ -90,6 +90,9 @@ export function desktopFsProfile(): string | undefined {
 /** The chat a gateway file belongs to. A Docker agent's `/workspace` is that session's own
  *  sandbox, so a gateway read names it; a local (native) read has no use for it. */
 export interface DesktopFsSessionScope {
+  /** Only the owner's profile is known, and that profile may have its own remote gateway: a file that is
+   *  not on this computer is then asked of the gateway main routes the profile to. */
+  byProfile?: boolean
   owner?: { connectionId?: string; profile?: string }
   sessionId?: null | string
 }
@@ -124,6 +127,14 @@ function readsThisMachine(route: FsRoute): boolean {
   const connectionId = route.owner.connectionId
 
   return !isDesktopFsRemoteMode() && (!connectionId || connectionId === LOCAL_CONNECTION_ID)
+}
+
+/** Whether a read for `scope` opens the file from this computer: natively, or through the gateway that
+ *  runs here when the window's own is another. */
+export function desktopFsOpensHere(scope?: DesktopFsSessionScope): boolean {
+  const route = fsRoute(scope)
+
+  return readsThisMachine(route) || (route.owner.connectionId === LOCAL_CONNECTION_ID && hostHas('nativeHostFiles'))
 }
 
 /** Canonical key for the exact filesystem backend + profile that a read, write,
@@ -256,11 +267,13 @@ export async function readDesktopFileText(
     const flags = typeof options === 'object' ? options : full ? { full: true } : undefined
     const result = flags ? await bridge().readFileText(path, flags) : await bridge().readFileText(path)
 
-    if (isReadFileErrorResult(result)) {
-      throwForReadErrorResult(result)
+    if (!isReadFileErrorResult(result)) {
+      return result
     }
 
-    return result
+    if (!scope?.byProfile) {
+      throwForReadErrorResult(result)
+    }
   }
 
   const baseUrl = fsPath('read-text', path, route.sessionId)
@@ -307,17 +320,25 @@ export async function createRemoteDir(path: string, scope?: DesktopFsSessionScop
   return result.path || path
 }
 
-export async function readDesktopFileDataUrl(path: string, scope?: DesktopFsSessionScope): Promise<string> {
+export async function readDesktopFileDataUrl(
+  path: string,
+  scope?: DesktopFsSessionScope,
+  options?: { automatic?: boolean }
+): Promise<string> {
   const route = fsRoute(scope)
 
   if (readsThisMachine(route)) {
-    const result = await bridge().readFileDataUrl(path)
+    const result = options?.automatic
+      ? await bridge().readFileDataUrl(path, 'automatic')
+      : await bridge().readFileDataUrl(path)
 
-    if (isReadFileErrorResult(result)) {
-      throwForReadErrorResult(result)
+    if (!isReadFileErrorResult(result)) {
+      return result
     }
 
-    return result
+    if (!scope?.byProfile) {
+      throwForReadErrorResult(result)
+    }
   }
 
   const result = await remoteFsApi<string | { dataUrl?: string }>(

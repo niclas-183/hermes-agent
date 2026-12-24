@@ -70,6 +70,10 @@ const TEXT_NAME_RE = /^appshot_(?:([a-z0-9-]+)_)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\
 // The whole name the legacy `image.attach_bytes` gives a picture (tui_gateway/prompt_attachments.py, `mkstemp`).
 const LEGACY_UPLOAD_NAME_RE = /^upload_[a-z0-9_]{8}\.png$/
 
+// The second name a gateway gives every picture it keeps, `river-apple-stone.png`: three to eight words
+// (gateway/session_ingress_media.py, `_short_names`). It says nothing about what the picture is.
+const SHORT_MEDIA_PATH_RE = /[\\/]cache[\\/]documents[\\/]files[\\/][a-z]+(?:-[a-z]+){2,7}(?:\.[a-zA-Z0-9]{1,16})?$/
+
 export const isAppshotId = (value: unknown): value is string => typeof value === 'string' && APPSHOT_ID_RE.test(value)
 
 export function newAppshotId(): string {
@@ -273,7 +277,7 @@ export interface AppshotRefGroup {
   /** Where the screenshot loads from: its path, or the optimistic bubble's object URL. None when the message names no picture. */
   imageSource?: string
   imageRef?: string
-  /** No picture is known to be its own, but one beside it may be: a legacy gateway renamed them. */
+  /** No picture is known to be its own, but one beside it may be: a gateway renamed it. */
   pictureUnidentified?: true
   textPath: string
   textRef: string
@@ -321,6 +325,7 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
   const images = new Map<string, { ref: string; source: string }>()
   const texts = new Map<string, { ref: string; path: string; slug?: string }>()
   const renamed: Array<{ ref: string; source: string }> = []
+  let hasShortName = false
 
   for (const ref of refs) {
     const file = refFile(ref)
@@ -329,6 +334,8 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
     if (file?.kind === 'image' && LEGACY_UPLOAD_NAME_RE.test(file.name)) {
       renamed.push({ ref, source: file.source })
     }
+
+    hasShortName ||= file?.kind === 'image' && SHORT_MEDIA_PATH_RE.test(file.source)
 
     if (!file || !owner) {
       continue
@@ -343,7 +350,7 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
 
   const lone = [...texts.keys()].filter(id => !images.has(id))
 
-  if (lone.length === 1 && renamed.length === 1) {
+  if (lone.length === 1 && renamed.length === 1 && !hasShortName) {
     images.set(lone[0]!, renamed[0]!)
   }
 
@@ -362,7 +369,7 @@ export function groupAppshotRefs(refs: readonly string[]): { appshots: AppshotRe
     appshots.push({
       id,
       ...(image && { imageRef: image.ref, imageSource: image.source }),
-      ...(!image && renamed.length > 0 && { pictureUnidentified: true as const }),
+      ...(!image && (renamed.length > 0 || hasShortName) && { pictureUnidentified: true as const }),
       slug: text.slug,
       textPath: text.path,
       textRef: text.ref

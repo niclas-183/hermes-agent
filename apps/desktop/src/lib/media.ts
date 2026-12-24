@@ -393,7 +393,7 @@ export function rememberMediaImageFailure(key: string): void {
 
 /** A path the gateway can only resolve against a session (`attachments/clip.m4a`): no scheme,
  *  drive, root or home prefix. */
-function isSessionRelativePath(path: string): boolean {
+export function isSessionRelativePath(path: string): boolean {
   return !/^(?:[a-z][a-z\d+.-]*:|[\\/~])/i.test(path.trim())
 }
 

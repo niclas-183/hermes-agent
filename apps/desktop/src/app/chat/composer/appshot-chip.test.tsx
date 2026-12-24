@@ -1,17 +1,23 @@
 // @vitest-environment jsdom
 import { useStore } from '@nanostores/react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { atom } from 'nanostores'
+import { Profiler, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { setApiRequestConnection, setSessionOwnerResolver } from '@/api/client'
+import { PRIMARY_SESSION_VIEW, SessionViewProvider } from '@/app/chat/session-view'
 import { SETTINGS_ROUTE } from '@/app/routes'
+import { DirectiveContent } from '@/components/assistant-ui/directive-content'
 import { I18nProvider } from '@/i18n/context'
-import { formatAppshotWithout } from '@/lib/appshot'
+import { formatAppshotWithout, groupAppshotRefs } from '@/lib/appshot'
 import type { AppshotText } from '@/lib/appshot-context'
-import { parseAppshotText } from '@/lib/appshot-context'
+import { formatAppshotText, parseAppshotText } from '@/lib/appshot-context'
+import { toChatMessages } from '@/lib/chat-messages'
 import { type ComposerAttachment, createComposerAttachmentScope } from '@/store/composer'
 import { setPortalDensity } from '@/store/portal-density'
 import { $routeRequest } from '@/store/recovery-requests'
+import { $gatewayState, $sessions, setConnection } from '@/store/session'
 import { resetTips } from '@/store/tips'
 
 import { AppshotRefChip } from './appshot-chip'
@@ -19,7 +25,7 @@ import { fadeInAppshot, holdAppshot } from './appshot-motion'
 import { $appshotEntries, $readingAppshots, setAppshotReading } from './appshot-presence'
 import { AttachmentList } from './attachments'
 import { type FocusDetail, onComposerFocusRequest } from './focus'
-import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './scope'
+import { type ComposerScope, ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './scope'
 
 const ID = '0a1b2c3d'
 const STAMP = '2026-12-22_11-12-28'
@@ -96,6 +102,7 @@ afterEach(() => {
   resetTips()
   $appshotEntries.set({})
   $readingAppshots.set({})
+  setConnection(null)
 })
 
 describe('composer appshot chip', () => {
@@ -702,7 +709,7 @@ describe('sent appshot chip', () => {
   describe('without its picture', () => {
     const textOnly = { id: ID, slug: 'helium', textPath: `${OLD_PATH.slice(0, -4)}-7.txt`, textRef: `@file:${OLD_PATH}` }
 
-    const stubFiles = (readFileDataUrl: (path: string) => Promise<string>) =>
+    const stubFiles = (readFileDataUrl: (path: string) => Promise<unknown>) =>
       Object.defineProperty(window, 'hermesDesktop', {
         configurable: true,
         value: {
@@ -711,7 +718,12 @@ describe('sent appshot chip', () => {
         }
       })
 
-    const LABEL = 'Appshot from Helium, includes text, URL, and window title · Picture not available'
+    const READ_LABEL = 'Appshot from Helium, includes text, URL, and window title'
+    const LABEL = `${READ_LABEL} · Picture not available`
+
+    // How main answers for a file that is not on this computer.
+    const missing = { error: 'ENOENT', message: 'File does not exist.', ok: false }
+    const onThisComputer = () => setConnection({ connectionId: 'local', mode: 'local', profile: 'default' } as never)
 
     it('is still the appshot, and says so quietly', async () => {
       stubFiles(async () => THUMB)
@@ -729,13 +741,23 @@ describe('sent appshot chip', () => {
       expect(detail.querySelector('img')).toBeNull()
     })
 
-    it('takes a picture that cannot be read, or shown, the same way', async () => {
-      stubFiles(async () => {
-        throw new Error('gone')
-      })
+    it('says the same of a picture that is gone, and keeps it one action away', async () => {
+      onThisComputer()
+      stubFiles(async () => missing)
       await act(async () => render(wrap(<AppshotRefChip group={{ ...group, textPath: textOnly.textPath }} />)))
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
       expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+    })
+
+    it('makes no claim about a picture that could not be read, or shown: it stays one action away', async () => {
+      onThisComputer()
+      stubFiles(async () => {
+        throw new Error('File preview failed: file is too large.')
+      })
+      await act(async () => render(wrap(<AppshotRefChip group={{ ...group, textPath: textOnly.textPath }} />)))
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(READ_LABEL))
+      expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+      expect(screen.queryByText(/Picture not available/)).toBeNull()
       cleanup()
 
       stubFiles(async () => THUMB)
@@ -743,20 +765,16 @@ describe('sent appshot chip', () => {
         render(wrap(<AppshotRefChip group={{ ...group, textPath: textOnly.textPath }} />))
       )
       await waitFor(() => expect(container.querySelector('img')).not.toBeNull())
-      expect(chip().getAttribute('aria-label')).not.toContain('Picture not available')
       fireEvent.error(container.querySelector('img')!)
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
-      expect(container.querySelector('img')).toBeNull()
+      await waitFor(() => expect(container.querySelector('img')).toBeNull())
+      expect(chip().getAttribute('aria-label')).toBe(READ_LABEL)
+      expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+      expect(screen.queryByText(/Picture not available/)).toBeNull()
     })
 
     it('shows the picture once the message names one that loads', async () => {
-      stubFiles(async path => {
-        if (path.startsWith('/pc/')) {
-          throw new Error('not on this disk')
-        }
-
-        return THUMB
-      })
+      onThisComputer()
+      stubFiles(async path => (path.startsWith('/pc/') ? missing : THUMB))
       const sent = { ...group, imageSource: `/pc/appshot_${STAMP}_${ID}_abcdef.png`, textPath: textOnly.textPath }
       const { container, rerender } = await act(async () => render(wrap(<AppshotRefChip group={sent} />)))
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe(LABEL))
@@ -807,6 +825,463 @@ describe('sent appshot chip', () => {
 
     await waitFor(() => expect(chip().getAttribute('aria-label')).toContain('includes'))
     expect(within(await openDetail()).getByText('1 secret hidden')).toBeDefined()
+  })
+})
+
+describe('a sent appshot loads from the gateway that owns its chat', () => {
+  const HOME = '/srv/agent/.hermes'
+  const REMOTE = { connectionId: 'box-a', mode: 'remote', profile: 'default' } as never
+  const LOCAL = { connectionId: 'local', mode: 'local', profile: 'default' } as never
+  const GONE = '404: {"detail":"File not found"}'
+  const FULL = 'Appshot from Helium, includes text, URL, and window title'
+  let serial = 0
+
+  /** One appshot as its gateway stores it; a new id each time, for the read cache outlives a test. */
+  function stored() {
+    serial += 1
+    const id = (0xa0000000 + serial).toString(16)
+    const picture = `${HOME}/cache/documents/native-inputs/ab/dashboard_20261222_111240_c6fc49b7_appshot_${STAMP}_${id}_abcdef.png`
+    const textPath = `.hermes/attachments/appshot_helium_${STAMP}_${id}.txt`
+    const block = `--- Attached Context ---\n\n📄 @file:${textPath} (62 tokens)\n\`\`\`\n${formatAppshotText(read)}\n\`\`\``
+
+    return {
+      justSent: [`![appshot_${STAMP}_${id}_abcdef.png](blob:hermes/${serial})`, `@file:${textPath}`],
+      picture,
+      row: `@file:${textPath}\n\nlook\n\n${block}\n\n[Image attached at: ${picture}]\n[screenshot]`,
+      textPath
+    }
+  }
+
+  const hydrated = (row: Record<string, unknown>, ...later: string[]) =>
+    toChatMessages([
+      { role: 'user', row_id: 7, timestamp: 100, ...row },
+      ...later.map((content, index) => ({ content, role: 'assistant', row_id: 8 + index, timestamp: 101 + index }))
+    ] as never)[0]!.attachmentRefs!
+
+  type Request = { connectionId?: string; path: string; profile?: string }
+
+  /** A gateway that has every file, unless `answer` says otherwise. */
+  function connectGateway(answer: (request: Request) => Promise<unknown> | undefined = () => undefined) {
+    const api = vi.fn(
+      async (request: Request) =>
+        (await answer(request)) ??
+        (request.path.startsWith('/api/fs/read-data-url') ? { dataUrl: THUMB } : { path: '', text: formatAppshotText(read) })
+    )
+    // This PC has none of the gateway's files, as main answers it.
+    const missing = async (path: string) => ({ error: 'ENOENT', message: 'File does not exist.', ok: false, path })
+    const native = { readFileDataUrl: vi.fn(missing), readFileText: vi.fn(missing) }
+    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { ...native, api } })
+
+    return { api, native }
+  }
+
+  const query = (request: Request) => new URL(request.path, 'http://gateway').searchParams
+
+  function Sent({ refs }: { refs: string[] }) {
+    const { appshots, rest } = groupAppshotRefs(refs)
+
+    return (
+      <>
+        {appshots.map(group => (
+          <AppshotRefChip group={group} key={group.id} />
+        ))}
+        {rest.length > 0 && <DirectiveContent text={rest.join(' ')} />}
+      </>
+    )
+  }
+
+  const inChat = (refs: string[], { cwd = '/srv/agent', scope = {} }: { cwd?: string; scope?: Partial<ComposerScope> } = {}) => (
+    <I18nProvider
+      configClient={{ getConfig: async () => ({ display: { language: 'en' } }), saveConfig: async () => ({ ok: true }) }}
+      initialLocale="en"
+    >
+      <SessionViewProvider value={{ ...PRIMARY_SESSION_VIEW, $cwd: atom(cwd), $runtimeId: atom(null), $storedId: atom('chat-1') }}>
+        <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, ...scope }}>
+          <Sent refs={refs} />
+        </ComposerScopeProvider>
+      </SessionViewProvider>
+    </I18nProvider>
+  )
+
+  const show = (ui: ReactNode) => act(async () => render(ui))
+  const label = () => chip().getAttribute('aria-label')
+  const picture = () => chip().querySelector('img')?.getAttribute('src')
+
+  const expectLoaded = async () => {
+    await waitFor(() => expect(picture()).toBe(THUMB))
+    await waitFor(() => expect(label()).toBe(FULL))
+  }
+
+  afterEach(() => {
+    cleanup()
+    setSessionOwnerResolver(null)
+    setApiRequestConnection(null)
+    $gatewayState.set('idle')
+    $sessions.set([])
+  })
+
+  it('shows both halves just sent, stored, after more messages, after a chat switch and after a restart', async () => {
+    const { justSent, row } = stored()
+    const { api } = connectGateway()
+    setConnection(REMOTE)
+    const { rerender, unmount } = await show(inChat(justSent))
+    await waitFor(() => expect(label()).toBe(FULL))
+    expect(picture()).toMatch(/^blob:/)
+
+    await act(async () => rerender(inChat(hydrated({ content: row }))))
+    await expectLoaded()
+
+    const reads = api.mock.calls.length
+    await act(async () => rerender(inChat(hydrated({ content: row }, 'An answer.', 'Another.'))))
+    await expectLoaded()
+    expect(api).toHaveBeenCalledTimes(reads)
+    unmount()
+
+    const back = await show(inChat(hydrated({ content: row })))
+    await expectLoaded()
+    back.unmount()
+
+    // REST names the row's text `content`, session.resume `text`; a restart has read none of it yet.
+    for (const key of ['content', 'text']) {
+      const view = await show(inChat(hydrated({ [key]: stored().row })))
+      await expectLoaded()
+      view.unmount()
+    }
+  })
+
+  it.each([
+    ['local', 'its composer scope', LOCAL],
+    ['remote', 'its composer scope', REMOTE],
+    ['local', 'the session list', LOCAL],
+    ['remote', 'the session list', REMOTE]
+  ])('asks the owner for both halves from a %s window that is on another connection, the owner named by %s', async (_window, by, connection) => {
+    const { row } = stored()
+    const { api, native } = connectGateway()
+    setConnection(connection)
+
+    if (by === 'the session list') {
+      setSessionOwnerResolver(id => (id === 'chat-1' ? { connectionId: 'box-b', profile: 'ops' } : null))
+    }
+
+    const scope = by === 'the session list' ? {} : { connectionId: 'box-b', profile: 'ops' }
+    await show(inChat(hydrated({ content: row }), { scope }))
+
+    await expectLoaded()
+    expect(api).toHaveBeenCalledTimes(2)
+    api.mock.calls.forEach(([request]) => expect(request).toMatchObject({ connectionId: 'box-b', profile: 'ops' }))
+    expect(native.readFileDataUrl).not.toHaveBeenCalled()
+    expect(native.readFileText).not.toHaveBeenCalled()
+  })
+
+  it('asks the active connection for its own chat while the window still describes this computer', async () => {
+    const { api, native } = connectGateway()
+    setConnection(LOCAL)
+    setApiRequestConnection('box-b')
+    // The real resolver's answer for a chat on the active connection: `sessionFileOwnerScope` drops the id.
+    setSessionOwnerResolver(() => ({ connectionId: 'box-b', profile: 'ops' }))
+    await show(inChat(hydrated({ content: stored().row })))
+
+    await expectLoaded()
+    api.mock.calls.forEach(([request]) => expect(request).toMatchObject({ connectionId: 'box-b', profile: 'ops' }))
+    expect(native.readFileDataUrl).not.toHaveBeenCalled()
+    expect(native.readFileText).not.toHaveBeenCalled()
+  })
+
+  it('names the profile alone when that is all that is known of the owner', async () => {
+    const { api } = connectGateway()
+    setConnection(REMOTE)
+    const scope = { connectionId: 'box-b', profile: 'ops', profileOnly: true }
+    await show(inChat(hydrated({ content: stored().row }), { scope }))
+
+    await expectLoaded()
+    api.mock.calls.forEach(([request]) => {
+      expect(request.connectionId).toBeUndefined()
+      expect(request.profile).toBe('ops')
+    })
+  })
+
+  // The profile may have its own remote gateway, whichever gateway the window's primary or front one is.
+  describe('of a chat known by profile alone', () => {
+    const scope = { connectionId: 'local', profile: 'ops', profileOnly: true }
+
+    it.each([
+      ['this computer', LOCAL, null],
+      ['another gateway', { connectionId: 'box-c', mode: 'remote', profile: 'default' }, 'box-c']
+    ])('asks by profile with %s in front, and believes that answer', async (_front, front, tag) => {
+      let gone = false
+      const { api } = connectGateway(async () => {
+        if (gone) {
+          throw new Error(GONE)
+        }
+      })
+      setConnection(front as never)
+      setApiRequestConnection(tag)
+      const { unmount } = await show(inChat(hydrated({ content: stored().row }), { scope }))
+      await expectLoaded()
+      api.mock.calls.forEach(([request]) => expect([request.connectionId, request.profile]).toEqual([undefined, 'ops']))
+      unmount()
+
+      gone = true
+      await show(inChat(hydrated({ content: stored().row }), { scope }))
+      await waitFor(() => expect(label()).toBe('Appshot from Helium · Picture not available'))
+    })
+
+    it('takes a file that is on this computer from here', async () => {
+      const { api, native } = connectGateway()
+      native.readFileDataUrl.mockResolvedValue(THUMB as never)
+      native.readFileText.mockResolvedValue({ path: '', text: formatAppshotText(read) } as never)
+      setConnection(LOCAL)
+      await show(inChat(hydrated({ content: stored().row }), { scope }))
+      await expectLoaded()
+      expect(api).not.toHaveBeenCalled()
+    })
+
+    it('keeps what it loaded when another gateway comes to the front', async () => {
+      const { api, native } = connectGateway()
+      setConnection(REMOTE)
+      await show(inChat(hydrated({ content: stored().row }), { scope: { ...scope, connectionId: 'box-a' } }))
+      await expectLoaded()
+
+      await act(async () => setConnection(LOCAL))
+      expect([picture(), label()]).toEqual([THUMB, FULL])
+      expect(api).toHaveBeenCalledTimes(2)
+      expect(native.readFileDataUrl).not.toHaveBeenCalled()
+    })
+  })
+
+  it('claims nothing before there is a connection, and loads once the remote one arrives', async () => {
+    const { native } = connectGateway()
+    await show(inChat(hydrated({ content: stored().row })))
+    await waitFor(() => expect(native.readFileDataUrl).toHaveBeenCalled())
+    expect(label()).toBe('Appshot from Helium')
+
+    await act(async () => setConnection(REMOTE))
+    await expectLoaded()
+  })
+
+  it('claims a file gone from this computer only once the window is known to be on it', async () => {
+    connectGateway()
+    await show(inChat(hydrated({ content: stored().row })))
+    expect(label()).toBe('Appshot from Helium')
+
+    await act(async () => setConnection(LOCAL))
+    await waitFor(() => expect(label()).toBe('Appshot from Helium · Picture not available'))
+  })
+
+  it('reads again when the gateway opens, and never what it already has', async () => {
+    let reachable = false
+    const { api, native } = connectGateway(async () => {
+      if (!reachable) {
+        throw new Error('Timed out connecting to Hermes backend after 15000ms')
+      }
+    })
+    setConnection(REMOTE)
+    await show(inChat(hydrated({ content: stored().row })))
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    expect(label()).toBe('Appshot from Helium')
+
+    reachable = true
+    await act(async () => $gatewayState.set('open'))
+    await expectLoaded()
+    expect(api).toHaveBeenCalledTimes(4)
+
+    // A reconnect: the descriptor goes, comes back as another object, and the socket opens again.
+    await act(async () => {
+      $gatewayState.set('closed')
+      setConnection(null)
+    })
+    expect([picture(), label()]).toEqual([THUMB, FULL])
+    await act(async () => {
+      setConnection({ ...(REMOTE as object) } as never)
+      $gatewayState.set('open')
+    })
+    expect([picture(), label()]).toEqual([THUMB, FULL])
+    expect(api).toHaveBeenCalledTimes(4)
+    expect(native.readFileDataUrl).not.toHaveBeenCalled()
+  })
+
+  it('reads again when the gateway opened while the read that then failed was still out', async () => {
+    const fail: Array<(error: Error) => void> = []
+    connectGateway(() => (fail.length < 2 ? new Promise((_resolve, reject) => fail.push(reject)) : undefined))
+    setConnection(REMOTE)
+    await show(inChat(hydrated({ content: stored().row })))
+    expect(fail).toHaveLength(2)
+
+    await act(async () => $gatewayState.set('open'))
+    await act(async () => fail.forEach(reject => reject(new Error('socket hang up'))))
+    await expectLoaded()
+  })
+
+  it('reads a failed one again on a remount', async () => {
+    let reachable = false
+    connectGateway(async () => {
+      if (!reachable) {
+        throw new Error('503: starting')
+      }
+    })
+    setConnection(REMOTE)
+    const refs = hydrated({ content: stored().row })
+    const { unmount } = await show(inChat(refs))
+    expect(label()).toBe('Appshot from Helium')
+    unmount()
+
+    reachable = true
+    await show(inChat(refs))
+    await expectLoaded()
+  })
+
+  it.each([
+    ['the owner has no such file', GONE, true],
+    ['the same through the IPC bridge', `Error invoking remote method 'hermes:api': Error: ${GONE}`, true],
+    ['it is refused', '403: {"detail":"File is not readable"}', false],
+    ['it times out', 'Timed out connecting to Hermes backend after 15000ms', false],
+    ['the session is not stored yet', '404: {"detail":"Session not found"}', false],
+    ['the route is unknown', '404: {"detail":"No such API endpoint: /api/fs/read-data-url"}', false],
+    [
+      'the path may be in a sandbox',
+      '404: {"detail":"File not found on the gateway host: the path may live inside the agent sandbox"}',
+      false
+    ]
+  ])('says the picture is not available only on a definite answer: %s', async (_case, message, gone) => {
+    connectGateway(async ({ path }) => {
+      if (path.startsWith('/api/fs/read-data-url')) {
+        throw new Error(message)
+      }
+    })
+    setConnection(REMOTE)
+    await show(inChat(hydrated({ content: stored().row })))
+
+    await waitFor(() => expect(label()).toBe(gone ? `${FULL} · Picture not available` : FULL))
+    const detail = await openDetail()
+    expect(within(detail).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+    expect(within(detail).queryAllByText(/Picture not available/)).toHaveLength(gone ? 1 : 0)
+  })
+
+  it('does not take back that a picture is gone while its gateway restarts', async () => {
+    let answer = GONE
+    const { api } = connectGateway(async ({ path }) => {
+      if (path.startsWith('/api/fs/read-data-url')) {
+        throw new Error(answer)
+      }
+    })
+    setConnection(REMOTE)
+    await show(inChat(hydrated({ content: stored().row })))
+    await waitFor(() => expect(label()).toBe(`${FULL} · Picture not available`))
+    const reads = api.mock.calls.length
+
+    answer = '503: starting'
+    await act(async () => $gatewayState.set('open'))
+    expect(api).toHaveBeenCalledTimes(reads + 1)
+    expect(label()).toBe(`${FULL} · Picture not available`)
+  })
+
+  it('makes no claim from a relative path that had no folder and no session to be found in', async () => {
+    connectGateway(async ({ path }) => {
+      if (path.startsWith('/api/fs/read-data-url')) {
+        throw new Error(GONE)
+      }
+    })
+    setConnection(REMOTE)
+    const { picture: own, row } = stored()
+    const relative = own.slice(own.lastIndexOf('/') + 1)
+    await show(inChat(hydrated({ content: row.replace(own, relative) }), { cwd: '' }))
+
+    await waitFor(() => expect(label()).toBe(FULL))
+    expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+  })
+
+  it('names the session only with a path nothing else can resolve', async () => {
+    const { api } = connectGateway()
+    setConnection(REMOTE)
+    const scope = { connectionId: 'box-a', profile: 'default' }
+    const { picture: picturePath, row, textPath } = stored()
+    const { unmount } = await show(inChat(hydrated({ content: row }), { cwd: '', scope }))
+    await expectLoaded()
+
+    const asked = () => api.mock.calls.map(([request]) => [query(request).get('path'), query(request).get('session_id')])
+    expect(asked()).toEqual(
+      expect.arrayContaining([
+        [picturePath, null],
+        [textPath, 'chat-1']
+      ])
+    )
+    unmount()
+
+    api.mockClear()
+    await show(inChat(hydrated({ content: stored().row }), { scope }))
+    await expectLoaded()
+    expect(asked().map(([, session]) => session)).toEqual([null, null])
+  })
+
+  it('drops the late answer of a route it has left', async () => {
+    const answers: Record<string, (value: unknown) => void> = {}
+    connectGateway(({ connectionId, path }) =>
+      path.startsWith('/api/fs/read-data-url') ? new Promise(resolve => (answers[connectionId!] = resolve)) : undefined
+    )
+    setConnection(REMOTE)
+    const refs = hydrated({ content: stored().row })
+    const from = (connectionId: string) => inChat(refs, { scope: { connectionId, profile: 'default' } })
+    const { rerender } = await show(from('box-a'))
+    await act(async () => rerender(from('box-b')))
+    await act(async () => answers['box-b']!({ dataUrl: THUMB }))
+    await expectLoaded()
+
+    await act(async () => answers['box-a']!({ dataUrl: 'data:image/png;base64,b2xk' }))
+    expect(picture()).toBe(THUMB)
+  })
+
+  it('neither reads nor renders again when the session list changes under the same owner', async () => {
+    const { api } = connectGateway()
+    setConnection(REMOTE)
+    setSessionOwnerResolver(() => ({ connectionId: 'box-b', profile: 'ops' }))
+    const onRender = vi.fn()
+    await show(<Profiler id="chat" onRender={onRender}>{inChat(hydrated({ content: stored().row }))}</Profiler>)
+    await expectLoaded()
+
+    onRender.mockClear()
+    await act(async () => $sessions.set([{ id: 'other' } as never]))
+    expect(onRender).not.toHaveBeenCalled()
+    expect(api).toHaveBeenCalledTimes(2)
+
+    // Its own owner is another matter.
+    setSessionOwnerResolver(() => ({ connectionId: 'box-c', profile: 'ops' }))
+    await act(async () => $sessions.set([{ id: 'chat-1' } as never]))
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+    expect(api.mock.calls.slice(2).map(([request]) => request.connectionId)).toEqual(['box-c', 'box-c'])
+  })
+
+  it.each([
+    ['its own name', '/srv/agent/.hermes/cache/documents/native-inputs/cd/holiday.png', `${FULL} · Picture not available`],
+    ['a short name', '/srv/agent/.hermes/cache/documents/files/apple-river-stone.png', FULL]
+  ])('leaves an ordinary picture under %s beside an appshot whose own was removed', async (_case, ordinary, expected) => {
+    connectGateway()
+    setConnection(REMOTE)
+    const { picture: own, row } = stored()
+    const { container } = await show(inChat(hydrated({ content: row.replace(own, ordinary) })))
+
+    await waitFor(() => expect(label()).toBe(expected))
+    expect(picture()).toBeUndefined()
+    await waitFor(() =>
+      expect(container.querySelector('[data-slot="aui_directive-image"] img')?.getAttribute('src')).toBe(THUMB)
+    )
+  })
+
+  it.each([
+    ['its exact owner', { connectionId: 'local' }],
+    // Main may route the profile to this computer, whichever primary is shown for it.
+    ['its profile alone', { connectionId: 'box-a', profileOnly: true }]
+  ])('never asks this computer for a network share from a remote window, by %s', async (_by, known) => {
+    const share = String.raw`\\files.example\share\appshot_helium_${STAMP}_a1b2c3d4`
+    const { api, native } = connectGateway()
+    setConnection(REMOTE)
+    const refs = [`@image:${share.replace('_helium', '')}_abcdef.png`, `@file:${share}.txt`]
+    await show(inChat(refs, { scope: { profile: 'default', ...known } }))
+
+    expect(within(await openDetail()).getByRole('button', { name: 'Open screenshot' })).toBeDefined()
+    expect(label()).toBe('Appshot from Helium')
+    expect(api).not.toHaveBeenCalled()
+    expect(native.readFileDataUrl).not.toHaveBeenCalled()
+    expect(native.readFileText).not.toHaveBeenCalled()
   })
 })
 

@@ -54,6 +54,15 @@ export function isUnroutedRestPath(error: unknown): boolean {
   )
 }
 
+/** True when a gateway's file route answered that the file is not there: its 404 with exactly that detail,
+ *  bare or through the IPC bridge. Its other 404s (an unknown session, profile or route, a path that may
+ *  be in a sandbox) say nothing about the file. */
+export function isFileNotFoundAnswer(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+
+  return /(?:^\s*|error:\s*)404:\s*\{"detail":\s*"File not found"\}\s*$/i.test(message)
+}
+
 /** True when the backend refused a request because it owns the profile and the
  *  call is offline-only maintenance (`web_server_sessions.py::_with_session_maintenance`
  *  → HTTP 409 "Exclusive maintenance refused"). The refusal is the steady state

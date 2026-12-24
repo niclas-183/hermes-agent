@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '@/app/chat/composer/scope'
+import { $gatewayState, setConnection } from '@/store/session'
 
 import { DirectiveContent } from './directive-content'
 
@@ -9,6 +12,8 @@ const PNG = 'data:image/png;base64,iVBORw0KGgo='
 
 afterEach(() => {
   cleanup()
+  setConnection(null)
+  $gatewayState.set('idle')
   delete desktopWindow.hermesDesktop
 })
 
@@ -73,5 +78,66 @@ describe('a sent attachment in the transcript', () => {
       expect.stringContaining('report.pdf'),
       expect.stringContaining('gone.png')
     ])
+  })
+
+  it('keeps the chip of a picture that failed to load, and shows the picture once the gateway answers', async () => {
+    let reachable = false
+    const api = vi.fn(async () => {
+      if (!reachable) {
+        throw new Error('503: starting')
+      }
+
+      return { dataUrl: PNG }
+    })
+    desktopWindow.hermesDesktop = { api } as unknown as Window['hermesDesktop']
+    setConnection({ connectionId: 'box-a', mode: 'remote', profile: 'default' } as never)
+    const { container } = render(<DirectiveContent text="@image:/srv/chart.png" />)
+    await waitFor(() => expect(container.querySelector('[data-slot="aui_directive-chip"]')).not.toBeNull())
+
+    reachable = true
+    await act(async () => $gatewayState.set('open'))
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG))
+    expect(container.querySelector('[data-slot="aui_directive-chip"]')).toBeNull()
+  })
+
+  it('reads a picture through the gateway that owns the chat, not the local window’s disk', async () => {
+    const read = vi.fn(async () => PNG)
+    const api = vi.fn(async () => ({ dataUrl: PNG }))
+    desktopWindow.hermesDesktop = { api, readFileDataUrl: read } as unknown as Window['hermesDesktop']
+    setConnection({ connectionId: 'local', mode: 'local', profile: 'default' } as never)
+    const { container } = render(
+      <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, connectionId: 'box-b', profile: 'ops' }}>
+        <DirectiveContent text="@image:/srv/chart.png" />
+      </ComposerScopeProvider>
+    )
+
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG))
+    expect(api).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connectionId: 'box-b', profile: 'ops' }))
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('keeps a gateway’s network picture through a reconnect, and never turns to this computer for it', async () => {
+    const read = vi.fn(async () => PNG)
+    desktopWindow.hermesDesktop = {
+      api: vi.fn(async () => ({ dataUrl: PNG })),
+      readFileDataUrl: read
+    } as unknown as Window['hermesDesktop']
+    setConnection({ connectionId: 'box-a', mode: 'remote', profile: 'default' } as never)
+    const { container } = render(<DirectiveContent text="@image:file://nas/share/chart.png" />)
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG))
+
+    await act(async () => setConnection(null))
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('reads this computer’s own picture as an automatic read, which main keeps off network shares', async () => {
+    const read = vi.fn(async () => PNG)
+    installBridge(read)
+    setConnection({ connectionId: 'local', mode: 'local', profile: 'default' } as never)
+    const { container } = render(<DirectiveContent text="@image:/home/u/shot.png" />)
+
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG))
+    expect(read).toHaveBeenCalledExactlyOnceWith('/home/u/shot.png', 'automatic')
   })
 })

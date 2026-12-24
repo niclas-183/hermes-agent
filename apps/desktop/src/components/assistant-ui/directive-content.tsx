@@ -4,15 +4,16 @@ import type { Unstable_DirectiveSegment } from '@assistant-ui/core'
 import type { TextMessagePartComponent, TextMessagePartProps } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
 import type { FC } from 'react'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { MediaPlaybackAttachment, OpenMediaFailedNote, useOpenMediaFile } from '@/components/chat/media-attachment'
 import { ZoomableImage } from '@/components/chat/zoomable-image'
-import { isReadFileErrorResult } from '@/lib/desktop-fs'
+import { useSessionFile } from '@/hooks/use-session-file'
+import { type DesktopFsSessionScope, readDesktopFileDataUrl } from '@/lib/desktop-fs'
 import { extractEmbeddedImages } from '@/lib/embedded-images'
 import { downscaleDataUrlForPreview, FALLBACK_PLACEHOLDER } from '@/lib/image-resize'
-import { deferNetworkPreview, gatewayMediaDataUrl, isBlockedRemoteFileMediaPath, isRemoteGateway, mediaKind, mediaName } from '@/lib/media'
+import { filePathFromMediaPath, isBlockedRemoteFileMediaPath, mediaKind, mediaName } from '@/lib/media'
 
 import { DirectiveChip, hermesDirectiveFormatter, SessionRefChip, SlashChip } from './directive-text'
 import { unwrapReferenceValue } from './reference-kinds'
@@ -163,77 +164,60 @@ export const DirectiveText: TextMessagePartComponent = ({ text }: TextMessagePar
   <DirectiveContent text={text ?? ''} />
 )
 
+interface PictureSources {
+  src: string
+  zoomSrc: string
+}
+
+/** Full resolution powers the click-to-zoom lightbox and Save; the inline <img> gets a bounded thumbnail so
+ *  a turn full of screenshots does not hand Chromium multi-MB paint sources. */
+async function readPicture(
+  path: string,
+  scope: DesktopFsSessionScope,
+  isWanted: () => boolean
+): Promise<PictureSources> {
+  const url = await readDesktopFileDataUrl(filePathFromMediaPath(path), scope, { automatic: true })
+
+  if (!url) {
+    throw new Error('The picture came back empty')
+  }
+
+  // Decodes queue one at a time: a picture scrolled past must not hold up the ones on screen.
+  const thumbnail = isWanted() ? await downscaleDataUrlForPreview(url) : null
+
+  return { src: thumbnail && thumbnail !== FALLBACK_PLACEHOLDER ? thumbnail : url, zoomSrc: url }
+}
+
 /** An image ref's two sources: `src`, the bounded thumbnail painted inline, and
  *  `zoomSrc`, the full resolution the lightbox and download use. Keeping inline
  *  bounded is what lets the in-flight bubble render an `@image:<path>` ref without
  *  the multi-image paint freeze the 512px cap exists to prevent (#93204). `failed`
- *  when the file is unreadable (moved, pruned, out of reach) or, `deferred`, not read unasked. */
+ *  while there is no picture to show for it (moved, pruned, out of reach, or a network
+ *  share not read unasked); `gone` when its owner said there is no such file. */
 export function useDirectiveImageSource(refId: string): {
-  deferred: boolean
   failed: boolean
+  gone: boolean
   id: string
   src: string | null
   zoomSrc: string | null
 } {
   const id = useSessionFilePath(refId)
-  const deferRead = !isRemoteGateway() && deferNetworkPreview(id)
   // `blob:` joins the direct-URL set: the object URL is already renderer-local
   // (the whole point of the OS-drop preview path), so painting it is free of
   // the IPC read the path branch would issue.
   const isUrl = /^(?:https?|data|blob):/i.test(id)
-  const [src, setSrc] = useState<string | null>(isUrl ? id : null)
-  const [zoomSrc, setZoomSrc] = useState<string | null>(isUrl ? id : null)
-  // Which id failed: the ref of a message just sent is replaced by the gateway's own path for it.
-  const [failedId, setFailedId] = useState<string | null>(null)
+  // The picture of a message just sent: it stays until the gateway's own path for it has loaded.
+  const [sentUrl] = useState(isUrl ? id : null)
+  const { deferred, failure, value } = useSessionFile(isUrl ? '' : id, readPicture)
+  const url = isUrl ? id : sentUrl
 
-  useEffect(() => {
-    if (isUrl || !id || deferRead) {
-      return
-    }
-
-    let alive = true
-
-    // Remote gateway: the image lives on the gateway's disk, not ours — fetch
-    // it over the authenticated API. Local: read it straight off this disk.
-    const load =
-      window.hermesDesktop && isRemoteGateway()
-        ? gatewayMediaDataUrl(id)
-        : window.hermesDesktop?.readFileDataUrl(id, 'automatic')
-
-    void Promise.resolve(load)
-      .then(async url => {
-        if (!alive) {
-          return
-        }
-
-        // An unreadable file falls back to the chip rather than leaving the
-        // placeholder pulsing forever.
-        if (isReadFileErrorResult(url) || !url) {
-          setFailedId(id)
-
-          return
-        }
-
-        // Full resolution powers the click-to-zoom lightbox and Save; the inline
-        // <img> gets a bounded thumbnail so a turn full of screenshots does not
-        // hand Chromium multi-MB paint sources.
-        setZoomSrc(url)
-        const thumbnail = await downscaleDataUrlForPreview(url)
-
-        if (!alive) {
-          return
-        }
-
-        setSrc(thumbnail && thumbnail !== FALLBACK_PLACEHOLDER ? thumbnail : url)
-      })
-      .catch(() => alive && setFailedId(id))
-
-    return () => {
-      alive = false
-    }
-  }, [deferRead, id, isUrl])
-
-  return { deferred: deferRead, failed: failedId === id || deferRead, id, src, zoomSrc }
+  return {
+    failed: deferred || failure !== undefined,
+    gone: failure === 'gone',
+    id,
+    src: value?.src ?? url,
+    zoomSrc: value?.zoomSrc ?? url
+  }
 }
 
 /** Image refs render as a thumbnail rather than a chip — matches how persisted

@@ -443,4 +443,35 @@ describe('groupAppshotRefs', () => {
     // No appshot text: an ordinary picture and file.
     expect(groupAppshotRefs([upload, '@file:notes.txt'])).toEqual({ appshots: [], rest: [upload, '@file:notes.txt'] })
   })
+
+  it('never takes a picture under a gateway’s short name, and never calls the appshot’s own missing beside one', () => {
+    for (const path of [
+      '/home/me/.hermes/cache/documents/files/apple-river-stone.png',
+      '/home/me/.hermes/cache/documents/files/air-art-ash-back-ball-band-bank-bar.jpeg',
+      String.raw`C:\Users\Jo\.hermes\cache\documents\files\apple-river-stone.png`
+    ]) {
+      const short = `@image:${path}`
+
+      expect(groupAppshotRefs([short, textRef]), path).toMatchObject({
+        appshots: [{ id: '0a1b2c3d', pictureUnidentified: true }],
+        rest: [short]
+      })
+      expect(groupAppshotRefs([short, textRef]).appshots[0]!.imageSource).toBeUndefined()
+      expect(groupAppshotRefs([short, imageRef, textRef])).toMatchObject({ appshots: [{ imageRef }], rest: [short] })
+      // It could be the appshot's as well as the legacy upload could.
+      const upload = '@image:/home/me/.hermes/images/upload_k3x_9a0b.png'
+      expect(groupAppshotRefs([short, upload, textRef])).toMatchObject({
+        appshots: [{ pictureUnidentified: true }],
+        rest: [short, upload]
+      })
+    }
+
+    for (const path of [
+      '/home/me/pictures/apple-river-stone.png',
+      '/home/me/.hermes/cache/documents/files/apple-river.png',
+      '/home/me/.hermes/cache/documents/files/holiday_photo-one-two.png'
+    ]) {
+      expect(groupAppshotRefs([`@image:${path}`, textRef]).appshots[0]!.pictureUnidentified, path).toBeUndefined()
+    }
+  })
 })
