@@ -271,6 +271,73 @@ describe('updateComposerAttachment', () => {
     unlisten()
   })
 
+  describe('of an appshot whose text changed while the send was out', () => {
+    const id = '0a1b2c3d'
+    const read = { context: { app: 'Notepad', title: '' }, text: 'notes', truncated: false }
+
+    const picture = attachment({ id: 'image:shot', kind: 'image', occurrenceId: 'shot', appshot: { id, part: 'image' }, path: '/tmp/shot.png' })
+
+    const textIn = (path: string, appshotId = id) =>
+      attachment({
+        id: `file:${path}`,
+        path,
+        appshot: { id: appshotId, stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [], owned: true }
+      })
+
+    const bridge = () => {
+      const deletePastedText = vi.fn(async (_path: string) => true)
+      vi.stubGlobal('window', { hermesDesktop: { deletePastedText } })
+
+      return deletePastedText
+    }
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('leaves no text behind that would describe a picture the draft no longer has, nor its file', () => {
+      const deletePastedText = bridge()
+      const scope = createComposerAttachmentScope()
+      const other = textIn('/tmp/other.txt', 'ffffffff')
+      scope.add(picture)
+      scope.add(other)
+      const submitted = scope.$attachments.get()
+      // Read only now, too late for the message.
+      scope.add(textIn('/tmp/late.txt'))
+
+      scope.removeOccurrences(submitted.slice(0, 1))
+
+      expect(scope.$attachments.get()).toEqual([other])
+      expect(deletePastedText).toHaveBeenCalledExactlyOnceWith('/tmp/late.txt')
+    })
+
+    it('never deletes the file the message took', () => {
+      const deletePastedText = bridge()
+      const scope = createComposerAttachmentScope()
+      const sent = textIn('/tmp/sent.txt')
+      scope.add(picture)
+      scope.add(sent)
+      const submitted = scope.$attachments.get()
+      scope.setUploadState(sent.id, 'uploading')
+
+      scope.removeOccurrences(submitted)
+
+      expect(scope.$attachments.get()).toEqual([])
+      expect(deletePastedText).not.toHaveBeenCalled()
+    })
+
+    it('keeps the text while its picture stays', () => {
+      const deletePastedText = bridge()
+      const scope = createComposerAttachmentScope()
+      const text = textIn('/tmp/kept.txt')
+      scope.add(picture)
+      scope.add(text)
+
+      scope.removeOccurrences([])
+
+      expect(scope.$attachments.get()).toEqual([picture, text])
+      expect(deletePastedText).not.toHaveBeenCalled()
+    })
+  })
+
   it('removes the exact submitted legacy attachment', () => {
     const scope = createComposerAttachmentScope()
     const submitted = attachment({ id: 'url:https://example.com', kind: 'url' })

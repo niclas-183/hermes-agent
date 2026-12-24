@@ -12,7 +12,7 @@ import { DirectiveContent } from '@/components/assistant-ui/directive-content'
 import { I18nProvider } from '@/i18n/context'
 import { formatAppshotWithout, groupAppshotRefs } from '@/lib/appshot'
 import type { AppshotText } from '@/lib/appshot-context'
-import { formatAppshotText, parseAppshotText } from '@/lib/appshot-context'
+import { BARE_APPSHOT, formatAppshotText, parseAppshotText } from '@/lib/appshot-context'
 import { toChatMessages } from '@/lib/chat-messages'
 import { type ComposerAttachment, createComposerAttachmentScope } from '@/store/composer'
 import { setPortalDensity } from '@/store/portal-density'
@@ -364,9 +364,12 @@ describe('composer appshot chip', () => {
     expect(children.at(-2)!.contains(within(dialog).getByRole('region', { name: 'Links' }))).toBe(true)
   })
 
-  it('drops the text attachment and its file once text, URL and title are all gone, keeping the app on the chip', async () => {
+  it('is the picture alone once text, URL and title are all gone, still named for its app: the file left says nothing of the window', async () => {
     const savePastedText = vi.fn(async (_text: string, _name?: string, _id?: string) => NEW_PATH)
-    Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { savePastedText } })
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: { deletePastedText: vi.fn(async () => true), savePastedText }
+    })
     const onlyTitle: ComposerAttachment = {
       ...text,
       appshot: { id: ID, stamp: STAMP, part: 'text', read: { ...read, text: '', context: { ...read.context, url: undefined } }, removed: [] }
@@ -378,10 +381,13 @@ describe('composer appshot chip', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remove window title' }))
     })
 
-    expect(onRemove).toHaveBeenCalledExactlyOnceWith(onlyTitle.id)
-    expect(savePastedText).not.toHaveBeenCalled()
-    expect(scope.$attachments.get()).toEqual([{ ...image, appshot: { id: ID, part: 'image', app: 'Helium' } }])
+    await waitFor(() => expect(scope.$attachments.get()[1]!.path).toBe(NEW_PATH))
+    expect(savePastedText).toHaveBeenCalledExactlyOnceWith(formatAppshotText(BARE_APPSHOT), undefined, ID, STAMP)
+    expect(onRemove).not.toHaveBeenCalled()
     expect(chip().getAttribute('aria-label')).toBe('Appshot from Helium')
+    expect(chip().textContent).toBe('HeliumScreenshot only')
+    expect(extrasMark(chip())).toBeNull()
+    expect(within(dialog).getAllByRole('listitem').map(row => row.textContent)).toEqual(['Screenshot'])
   })
 
   it('puts a part back and says so when its rewrite fails', async () => {
@@ -675,6 +681,65 @@ describe('sent appshot chip', () => {
     fireEvent.click(within(detail).getByRole('button', { name: 'Open screenshot' }))
     expect(await screen.findByRole('img', { name: 'Screenshot' })).toBeDefined()
     expect(screen.queryByText('Screenshot only')).toBeNull()
+  })
+
+  describe('with a text file that only explains it', () => {
+    const file = (name: number) => `/home/me/.hermes/composer-pastes/appshot_${STAMP}_${ID}-${name}.txt`
+    const bare = (textPath: string) => ({ ...group, slug: undefined, textPath, textRef: `@file:${textPath}` })
+
+    it.each(['comfortable', 'compact'] as const)('claims nothing until that is read, then says it is the screenshot only (%s)', async density => {
+      setPortalDensity(density)
+      const answer = Promise.withResolvers<{ path: string; text: string }>()
+      Object.defineProperty(window, 'hermesDesktop', {
+        configurable: true,
+        value: { readFileDataUrl: vi.fn(async () => THUMB), readFileText: vi.fn(() => answer.promise) }
+      })
+      const textPath = file(density === 'compact' ? 21 : 22)
+      await act(async () => render(wrap(<AppshotRefChip group={bare(textPath)} />)))
+      expect(screen.getByRole('button', { name: 'Screenshot' }).textContent).toBe('Screenshot')
+
+      await act(async () => answer.resolve({ path: textPath, text: formatAppshotText(BARE_APPSHOT) }))
+      const sent = screen.getByRole('button', { name: 'Screenshot only' })
+      expect(sent.textContent).toBe('Screenshot only')
+      expect(extrasMark(sent)).toBeNull()
+
+      fireEvent.click(sent)
+      const detail = await screen.findByRole('dialog', { name: 'Screenshot only' })
+      expect(within(detail).getAllByRole('listitem').map(row => row.textContent)).toEqual(['Screenshot'])
+      expect(detail.textContent).not.toContain('The user captured')
+    })
+
+    it('says that its picture is not available, once that is known, over anything about what came with it', async () => {
+      Object.defineProperty(window, 'hermesDesktop', {
+        configurable: true,
+        value: {
+          readFileDataUrl: vi.fn(async () => THUMB),
+          readFileText: vi.fn(async (path: string) => ({ path, text: formatAppshotText(BARE_APPSHOT) }))
+        }
+      })
+      const { imageRef: _ref, imageSource: _source, ...gone } = bare(file(23))
+      await act(async () => render(wrap(<AppshotRefChip group={gone} />)))
+
+      const sent = await screen.findByRole('button', { name: 'Screenshot · Picture not available' })
+      expect(sent.textContent).toBe('ScreenshotPicture not available')
+      expect(screen.queryByText('Screenshot only')).toBeNull()
+    })
+  })
+
+  it('names the app by the file, but never says "Screenshot only" of a text it could not read', async () => {
+    Object.defineProperty(window, 'hermesDesktop', {
+      configurable: true,
+      value: {
+        readFileDataUrl: vi.fn(async () => THUMB),
+        readFileText: vi.fn(async () => {
+          throw new Error('gone')
+        })
+      }
+    })
+    const textPath = `${OLD_PATH.slice(0, -4)}-24.txt`
+    await act(async () => render(wrap(<AppshotRefChip group={{ ...group, textPath, textRef: `@file:${textPath}` }} />)))
+
+    expect(chip().textContent).toBe('Helium')
   })
 
   it('never reads a network share on render: its text and picture stay one action away', async () => {

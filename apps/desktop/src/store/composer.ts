@@ -8,6 +8,7 @@ import { triggerHaptic } from '@/lib/haptics'
 import { forgetSentImageSource } from '@/lib/sent-image-sources'
 import { persistString, storedString } from '@/lib/storage'
 
+import { deleteAppshotFile } from './appshot-files'
 import {
   adoptLegacyEdits,
   compactDraftStash,
@@ -178,7 +179,8 @@ export function createComposerAttachmentScope($attachments = atom<ComposerAttach
       const next = upsertAttachment(previous, attachment)
       $attachments.set(next)
 
-      if (next.length > previous.length && attachment.kind !== 'url') {
+      // An appshot's text joins its picture, which had the tap.
+      if (next.length > previous.length && attachment.kind !== 'url' && attachment.appshot?.part !== 'text') {
         triggerHaptic('selection')
       }
     },
@@ -208,11 +210,26 @@ export function createComposerAttachmentScope($attachments = atom<ComposerAttach
 
       const submittedLegacy = new Set(attachments.filter(attachment => attachment.occurrenceId === undefined))
 
-      const next = current.filter(attachment =>
+      const isSubmitted = (attachment: ComposerAttachment) =>
         attachment.occurrenceId === undefined
-          ? !submittedLegacy.has(attachment)
-          : !submittedOccurrences.has(`${attachment.id}\u0000${attachment.occurrenceId}`)
+          ? submittedLegacy.has(attachment)
+          : submittedOccurrences.has(`${attachment.id}\u0000${attachment.occurrenceId}`)
+
+      // An appshot's text never outlives its picture here: one that arrived, or was rewritten, while the
+      // send was out would tell the next message about a screenshot it does not have.
+      const sentPictures = new Set(
+        current.flatMap(item => (item.appshot?.part === 'image' && isSubmitted(item) ? [item.appshot.id] : []))
       )
+
+      const isOrphan = ({ appshot }: ComposerAttachment) => appshot?.part === 'text' && sentPictures.has(appshot.id)
+      const next = current.filter(attachment => !isSubmitted(attachment) && !isOrphan(attachment))
+
+      for (const { appshot, path } of current.filter(item => isOrphan(item) && !isSubmitted(item))) {
+        // Never the file the message itself took.
+        if (path && appshot?.part === 'text' && appshot.owned && !attachments.some(sent => sent.path === path)) {
+          deleteAppshotFile(path)
+        }
+      }
 
       // Preserve clear()'s notification semantics even when no captured
       // occurrence remains. Some composer consumers settle local state on the

@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
+import { BARE_APPSHOT } from '@/lib/appshot-context'
 import type { ComposerAttachment } from '@/store/composer'
 
 import { usePortalAnnouncements } from './use-portal-announcements'
@@ -94,6 +95,26 @@ describe('usePortalAnnouncements', () => {
     view.rerender(<Probe getDraftLength={getDraftLength} transcribingDraftLength={-1} voiceStatus="idle" />)
 
     expect(lastAnnouncement()).toBe('')
+  })
+
+  it('announces an added file once, and an appshot only for its picture', () => {
+    const id = '0a1b2c3d'
+    const picture: ComposerAttachment = { appshot: { id, part: 'image' }, id: 'image:shot', kind: 'image', label: 'shot.png' }
+    const text: ComposerAttachment = {
+      appshot: { id, stamp: '2026-12-22_11-12-28', part: 'text', read: BARE_APPSHOT, removed: [] },
+      id: 'file:shot',
+      kind: 'file',
+      label: 'shot.txt'
+    }
+    const view = mount()
+
+    view.rerender(<Probe attachments={[picture]} />)
+    const added = lastAnnouncement()
+    expect(added).toContain('shot.png')
+    view.rerender(<Probe attachments={[picture, text]} />)
+    expect(lastAnnouncement()).toBe(added)
+    view.rerender(<Probe attachments={[picture, text, { id: 'file:notes', kind: 'file', label: 'notes.md' }]} />)
+    expect(lastAnnouncement()).toContain('notes.md')
   })
 
   it('announces mute, unmute and the return from speaking to listening', () => {

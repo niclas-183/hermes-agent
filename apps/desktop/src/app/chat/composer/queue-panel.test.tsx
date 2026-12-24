@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n/context'
+import { BARE_APPSHOT } from '@/lib/appshot-context'
 import type { QueuedPromptEntry } from '@/store/composer-queue'
 
 import { QueuePanel } from './queue-panel'
@@ -57,6 +58,25 @@ describe('QueuePanel expandable previews', () => {
 
     // Exactly the two long/multiline entries get a toggle, not the short one.
     expect(screen.getAllByRole('button', { name: /expand/i })).toHaveLength(2)
+  })
+
+  it('counts an appshot, its picture and text, as the one attachment it is', async () => {
+    const id = '0a1b2c3d'
+    const picture = { appshot: { id, part: 'image' as const }, id: 'image:shot', kind: 'image' as const, label: 'shot.png' }
+    const text = {
+      appshot: { id, stamp: '2026-12-22_11-12-28', part: 'text' as const, read: BARE_APPSHOT, removed: [] },
+      id: 'file:shot',
+      kind: 'file' as const,
+      label: 'shot.txt'
+    }
+    const notes = { id: 'file:notes', kind: 'file' as const, label: 'notes.md' }
+    await renderExpandedPanel([
+      { ...entry('one', 'look'), attachments: [picture, text] },
+      { ...entry('two', 'and this'), attachments: [picture, text, notes] }
+    ])
+
+    expect(await screen.findByText('1 attachment')).toBeDefined()
+    expect(screen.getByText('2 attachments')).toBeDefined()
   })
 
   it('expands an entry to its full text and collapses it back', async () => {

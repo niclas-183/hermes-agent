@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { I18nProvider } from '@/i18n'
 import { en } from '@/i18n/en'
-import { parseAppshotText } from '@/lib/appshot-context'
+import { BARE_APPSHOT, formatAppshotText, parseAppshotText } from '@/lib/appshot-context'
 import { type ComposerAttachmentScope, createComposerAttachmentScope, takeSessionDraft } from '@/store/composer'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { $notifications } from '@/store/notifications'
@@ -854,7 +854,9 @@ describe('screenshot window text', () => {
     fire('gesture')
 
     await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
-    expect(onAttachText.mock.calls[0]![0]).toBe(`[Appshot]\nApp: ${app}\n---\n`)
+    const read = parseAppshotText(onAttachText.mock.calls[0]![0])
+    expect(read).toEqual({ context: { app, title: '' }, text: '', truncated: false })
+    expect(onAttachText.mock.calls[0]![0]).not.toContain('not available')
     await act(async () => undefined)
     expect($notifications.get()).toEqual([])
   })
@@ -870,7 +872,7 @@ describe('screenshot window text', () => {
     onAttachText.mockImplementation((_text, options) => attach(options))
     mount('main', 'primary')
     fire('minimal')
-    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    await waitFor(() => expect(parseAppshotText(onAttachText.mock.calls[0]![0])?.context.app).toBe('KeePassXC'))
     await act(async () => undefined)
     expect($notifications.get()).toEqual([])
 
@@ -982,7 +984,8 @@ describe('screenshot window text', () => {
 
     await act(async () => undefined)
     expect(messages()).toHaveLength(3)
-    expect(onAttachText).not.toHaveBeenCalled()
+    // Nothing of the window for any of them: each picture is only explained to the agent.
+    expect(attachedTexts()).toEqual([BARE_TEXT, BARE_TEXT, BARE_TEXT, BARE_TEXT])
   })
 
   it('says the window text is coming while main reads it, and stops saying so when the read fails', async () => {
@@ -1076,7 +1079,7 @@ describe('screenshot window text', () => {
           ? read.reject(new Error('IPC gone'))
           : read.resolve(reason ? { ok: false, reason } : { ok: true, context: notepad, text: '', truncated: false, redactions: 0, infoOnly: true })
       )
-      expect(onAttachText).not.toHaveBeenCalled()
+      expect(attachedTexts()).toEqual([BARE_TEXT])
       expect($notifications.get()).toEqual([])
       expect(scope.attachments.$attachments.get().map(({ appshot }) => appshot)).toEqual([{ id: expect.any(String), part: 'image', app: 'Notepad' }])
       expect($readingAppshots.get()).toEqual({})
@@ -1266,6 +1269,10 @@ const attachTextTo = (scope: ComposerAttachmentScope) => async (_text: string, o
   return true
 }
 
+/** What the agent reads of a picture without any window information. */
+const BARE_TEXT = formatAppshotText(BARE_APPSHOT)
+const attachedTexts = () => onAttachText.mock.calls.map(([text]) => text)
+
 const parts = (scope: ComposerAttachmentScope) => scope.$attachments.get().map(attachment => [attachment.appshot?.id, attachment.appshot?.part])
 
 /** An appshot whose window text is still being read, landing after `route`; resolves the read when asked. */
@@ -1279,6 +1286,134 @@ async function appshotWithPendingText(route: Parameters<Parameters<ScreenshotApi
 
   return { id: onAttach.mock.calls[0]![2]!.appshot!.id, answer: (result: TextResult) => act(async () => read.resolve(result)) }
 }
+
+describe('an appshot without any window information', () => {
+  const answers: Array<[string, () => void, string[]]> = [
+    ['main reads nothing at this level, or on macOS', () => captureText.mockResolvedValueOnce({ ok: false, reason: 'disabled' }), []],
+    ['its app is protected', () => captureText.mockResolvedValueOnce({ ok: false, reason: 'denied', app: 'KeePassXC' }), [copy.textDenied.replace('{app}', 'KeePassXC')]],
+    ['it looks like a sign-in page', () => captureText.mockResolvedValueOnce({ ok: false, reason: 'denied-name' }), [copy.textDeniedName]],
+    ['the window could not be read', () => captureText.mockResolvedValueOnce({ ok: false, reason: 'unavailable' }), [copy.textUnavailable]],
+    ['main gave no answer', () => captureText.mockRejectedValueOnce(new Error('IPC gone')), [copy.textUnavailable]]
+  ]
+
+  it.each(answers)('comes with one file that only explains the picture, and no word of it: %s', async (_case, arrange, notices) => {
+    bridge()
+    arrange()
+    const hook = mount('main', 'primary')
+    onAttachText.mockImplementation(attachTextTo(hook.scope.attachments))
+    capture.mockResolvedValueOnce({ ok: true, png, app: 'Helium' })
+    fire('gesture')
+
+    await waitFor(() => expect(hook.scope.attachments.$attachments.get()).toHaveLength(2))
+    await act(async () => undefined)
+    const [image, text] = hook.scope.attachments.$attachments.get()
+    expect(attachedTexts()).toEqual([BARE_TEXT])
+    // Neither the file nor its name says the app.
+    expect(onAttachText.mock.calls[0]![1]?.name).toBeUndefined()
+    expect(text!.appshot).toMatchObject({ id: image!.appshot!.id, part: 'text', read: BARE_APPSHOT })
+    expect(onAttach.mock.calls[0]![0]).toMatchObject({ name: `appshot_${onAttachText.mock.calls[0]![1]!.appshot!.stamp}_${image!.appshot!.id}.png` })
+
+    expect($notifications.get().map(({ message }) => message)).toEqual(notices)
+    const chip = screen.getByRole('button', { name: 'Appshot from Helium' })
+    expect(chip.textContent).toBe('HeliumScreenshot only')
+    expect(chip.querySelector('[data-slot="appshot-extras"]')).toBeNull()
+    expect(logLine).not.toHaveBeenCalled()
+  })
+
+  it('is explained even when its own window information could not be saved, which is what the person hears', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    onAttachText.mockResolvedValueOnce(false).mockImplementation(attachTextTo(hook.scope.attachments))
+    capture.mockResolvedValueOnce({ ok: true, png, text: true })
+    captureText.mockResolvedValueOnce(notes)
+    fire('gesture')
+
+    await waitFor(() => expect(parts(hook.scope.attachments).map(([, part]) => part)).toEqual(['image', 'text']))
+    expect(attachedTexts().at(-1)).toBe(BARE_TEXT)
+    expect($notifications.get().map(({ message }) => message)).toEqual([appshotCopy('en').textNotAttached])
+  })
+
+  it('gets no second file beside the window text it has', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    onAttachText.mockImplementation(attachTextTo(hook.scope.attachments))
+    capture.mockResolvedValueOnce({ ok: true, png, text: true })
+    captureText.mockResolvedValueOnce(notes)
+    fire('gesture')
+
+    await waitFor(() => expect(hook.scope.attachments.$attachments.get()).toHaveLength(2))
+    await act(async () => undefined)
+    expect(onAttachText).toHaveBeenCalledOnce()
+    expect(attachedTexts()).not.toContain(BARE_TEXT)
+  })
+
+  it.each([
+    ['its picture was removed', (hook: Mounted) => hook.scope.attachments.clear()],
+    ['the draft changed', (hook: Mounted) => hook.rerender({ sessionKey: 'draft-b' })]
+  ])('gets no file once %s, before it was written or while it is', async (_case, change) => {
+    bridge()
+    const before = mount('main', 'primary')
+    const read = Promise.withResolvers<TextResult>()
+    capture.mockResolvedValue({ ok: true, png })
+    captureText.mockReturnValueOnce(read.promise)
+    fire('before')
+    await waitFor(() => expect(captureText).toHaveBeenCalledOnce())
+    act(() => change(before))
+    await act(async () => read.resolve({ ok: false, reason: 'disabled' }))
+    expect(onAttachText).not.toHaveBeenCalled()
+    before.unmount()
+
+    // Asked again once the file is there: false deletes it.
+    const during = mount('main', 'primary')
+    const saved = Promise.withResolvers<void>()
+    onAttachText.mockImplementationOnce(async (_text, options) => {
+      await saved.promise
+
+      return options!.isCurrent!()
+    })
+    fire('during')
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    expect(onAttachText.mock.calls[0]![1]!.isCurrent!()).toBe(true)
+    act(() => change(during))
+    await act(async () => saved.resolve())
+    expect(await onAttachText.mock.results[0]!.value).toBe(false)
+    expect($notifications.get()).toEqual([])
+    expect(logLine).not.toHaveBeenCalled()
+  })
+
+  it('says nothing to a messaging chat, which takes no file', async () => {
+    bridge()
+    const hook = mount('main', 'primary')
+    onAttachText.mockImplementationOnce(async (_text, options) => {
+      options!.onMessagingChat!()
+
+      return true
+    })
+    capture.mockResolvedValueOnce({ ok: true, png })
+    fire('gesture')
+
+    await waitFor(() => expect(onAttachText).toHaveBeenCalledOnce())
+    await act(async () => undefined)
+    expect(parts(hook.scope.attachments).map(([, part]) => part)).toEqual(['image'])
+    expect($notifications.get()).toEqual([])
+    expect(logLine).not.toHaveBeenCalled()
+  })
+
+  it('only logs, by code, that the file could not be saved', async () => {
+    bridge()
+    mount('main', 'primary')
+    onAttachText.mockImplementationOnce(async (_text, options) => {
+      options!.onSaveError!(new Error("ENOSPC: no space left on device, open 'C:\\Users\\me\\x.txt'"))
+
+      return false
+    })
+    capture.mockResolvedValueOnce({ ok: true, png })
+    fire('gesture')
+
+    await waitFor(() => expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot explanation dropped: save-failed ENOSPC'))
+    expect($notifications.get()).toEqual([])
+  })
+})
 
 describe('an appshot after the composer it began in is hidden or gone', () => {
   it('says a picture that comes after the bound took too long, never that the draft changed', async () => {
@@ -1381,10 +1516,12 @@ describe('an appshot after the composer it began in is hidden or gone', () => {
 
     const { id, answer } = await appshotWithPendingText({ destination: 'auto', after: 'forward' })
     act(change)
+    onAttachText.mockImplementation(attachTextTo(revealed()!.scope.attachments))
     await answer(notes)
 
-    expect(onAttachText).not.toHaveBeenCalled()
-    expect(parts(revealed()!.scope.attachments)).toEqual([[id, 'image']])
+    // Not a word of the window: only what explains the picture, which no setting makes untrue.
+    expect(attachedTexts()).toEqual([BARE_TEXT])
+    expect(parts(revealed()!.scope.attachments)).toEqual([[id, 'image'], [id, 'text']])
     expect($notifications.get().map(({ message }) => message)).toEqual([appshotCopy('en').textContextChanged])
     expect(logLine).not.toHaveBeenCalled()
     off()
@@ -1452,7 +1589,7 @@ describe('an appshot after the composer it began in is hidden or gone', () => {
       expect(statusListeners.size).toBe(0)
 
       await act(async () => read.resolve(notes))
-      expect(onAttachText).not.toHaveBeenCalled()
+      expect(attachedTexts()).toEqual([BARE_TEXT])
       expect(logLine).toHaveBeenCalledExactlyOnceWith('[screenshot] appshot text dropped: stale')
       expect($notifications.get().map(({ message }) => message)).toEqual([appshotCopy('en').textTooLate])
     } finally {

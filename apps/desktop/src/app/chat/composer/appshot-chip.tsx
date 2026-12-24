@@ -80,8 +80,8 @@ interface AppshotModel {
   /** The exe, for the App row's tooltip only; never in a file written now. */
   process?: string
   parts: AppshotIncludedParts
-  /** Transcript only: its window text was sent too, whether or not `parts` could be read back from it. */
-  textSent?: boolean
+  /** Transcript only: a text file was sent too, and not (yet) read: what the window said is not known. */
+  textUnread?: boolean
   /** The chip's square. */
   thumbnail?: string
   /** The detail's picture: the full source when one is in hand. */
@@ -136,15 +136,15 @@ interface AppshotChipProps {
 
 /**
  * What the chip calls its appshot. Without an app (macOS, a window whose name is withheld as a sign-in
- * page's, or a sent one whose app was removed) it is a screenshot, "only" when no window text comes
- * with it; never the file's name.
+ * page's, or a sent one whose app was removed) it is a screenshot, "only" when nothing of the window is
+ * known to come with it; never the file's name.
  */
-function appshotNames(copy: AppshotCopy, c: ChipCopy, { app, parts, textSent }: AppshotModel) {
+function appshotNames(copy: AppshotCopy, c: ChipCopy, { app, parts, pictureMissing, textUnread }: AppshotModel) {
   if (app) {
     return { app, title: copy.title(app), remove: copy.removeAppshot(app) }
   }
 
-  const name = textSent || carriesAppshotRead(parts) ? copy.screenshot : c.image
+  const name = textUnread || pictureMissing || carriesAppshotRead(parts) ? copy.screenshot : c.image
 
   return { app: name, title: name, remove: `${c.remove}: ${name}` }
 }
@@ -192,9 +192,13 @@ function wideSummary(copy: AppshotCopy, c: ChipCopy, model: AppshotModel, locale
   const { parts } = model
 
   if (!carriesAppshotRead(parts)) {
-    // Sent, and no picture in hand (yet): never "Screenshot only".
-    if (model.textSent && !model.image) {
-      return model.pictureMissing ? [c.pictureUnavailable] : []
+    if (model.pictureMissing) {
+      return [c.pictureUnavailable]
+    }
+
+    // Sent with a text nobody could read (yet): never "Screenshot only".
+    if (model.textUnread) {
+      return []
     }
 
     return model.reading ? [c.readingText] : model.app ? [c.image] : []
@@ -903,7 +907,6 @@ export function ComposerAppshotChip({
         void removeAppshotTextPart(id, part, {
           cwd: cwd || '',
           onError: error => notifyError(error, t.desktop.pasteAttachFailed),
-          onRemove,
           scope: scope.attachments
         })
     : undefined
@@ -993,7 +996,7 @@ export function AppshotRefChip({ group }: { group: AppshotRefGroup }) {
     id: group.id,
     app: read?.context.app ?? appshotAppFromSlug(group.slug ?? ''),
     parts,
-    textSent: true,
+    textUnread: !read,
     thumbnail: picture.src,
     image: picture.zoomSrc ?? picture.src,
     imageIsFull: Boolean(picture.zoomSrc),

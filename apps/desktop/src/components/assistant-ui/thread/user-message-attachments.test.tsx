@@ -105,6 +105,16 @@ describe('sent appshot attachments', () => {
     expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).toBeNull()
   })
 
+  it('renders a screenshot whose file names no app as one appshot chip too', async () => {
+    const bareRef = '@file:attachments/appshot_2026-12-22_11-12-28_0a1b2c3d.txt'
+    const { container } = render(<Harness messages={[withRefs('bare', [bareRef, imageRef]), assistantMessage()]} />)
+
+    await waitFor(() => expect(container.querySelectorAll('[data-appshot-id="0a1b2c3d"]')).toHaveLength(1))
+    const attachments = container.querySelector<HTMLElement>('[data-slot="aui_user-message-attachments"]')!
+    expect(attachments.querySelector('[data-slot="aui_directive-chip"]')).toBeNull()
+    expect(attachments.querySelector('[data-slot="aui_embedded-images"]')).toBeNull()
+  })
+
   it('shows a text without its picture as an appshot, never a file, beside a picture that is not its own', async () => {
     const lone = '@file:attachments/appshot_helium_2026-12-22_11-12-28_ffffffff.txt'
     const { container } = render(<Harness messages={[withRefs('halves', [lone, imageRef]), assistantMessage()]} />)

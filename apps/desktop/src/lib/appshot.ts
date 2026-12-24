@@ -35,8 +35,8 @@ export type ComposerAppshot =
       id: string
       part: 'image'
       /**
-       * The app the chip names until the text says it: from main's capture (Windows), or kept from the
-       * text once that is gone. A label only: never part of what the model reads.
+       * The app the chip names until the text says it, or when that says nothing: from main's capture
+       * (Windows). A label only: never part of what the model reads.
        */
       app?: string
       /** Why it came without its window text, as the person was told: kept for whoever missed the notice. */
@@ -111,27 +111,45 @@ export function appshotIdFromPath(path: string): { id: string; part: 'image' | '
 // Parts and labels
 // ---------------------------------------------------------------------------
 
-/** What a read still includes, given what the person removed. Empty values count as absent. */
-export function appshotIncludedParts(read: AppshotText, removed: readonly AppshotTextPart[] = []) {
+/** What a read still includes. */
+export interface AppshotIncludedParts {
+  app?: string
+  text?: string
+  title?: string
+  url?: string
+  links?: AppshotText['links']
+}
+
+/**
+ * What a read still includes, given what the person removed. Empty values count as absent. With the
+ * last of text, links, title and URL removed the app's name goes too: alone it is no reason to say anything.
+ */
+export function appshotIncludedParts(
+  read: AppshotText,
+  removed: readonly AppshotTextPart[] = []
+): AppshotIncludedParts {
   const keep = (part: AppshotTextPart, value: string | undefined) =>
     !removed.includes(part) && value?.trim() ? value : undefined
 
-  return {
-    app: keep('app', read.context.app),
+  const parts = {
     text: keep('text', read.text),
     ...(!removed.includes('links') && read.links?.length ? { links: read.links } : {}),
     title: keep('title', read.context.title),
     url: keep('url', read.context.url)
   }
+
+  return { ...parts, app: removed.length && !hasAppshotParts(parts) ? undefined : keep('app', read.context.app) }
 }
 
-export type AppshotIncludedParts = ReturnType<typeof appshotIncludedParts>
-
-/** Whether a read still says more than the app: its name alone is no reason to send the file. */
+/** Whether a read still says more than the app. */
 export const hasAppshotParts = (parts: AppshotIncludedParts) => Boolean(parts.text || parts.title || parts.url || parts.links)
 
 /** Whether the model reads anything beside the picture, be it only the app's name (all a password manager gives). */
 export const carriesAppshotRead = (parts: AppshotIncludedParts) => Boolean(parts.app) || hasAppshotParts(parts)
+
+/** Whether an attachment is an appshot's text that holds nothing of the window: it only explains the picture to the agent. */
+export const isBareAppshotText = (appshot: ComposerAppshot | undefined) =>
+  appshot?.part === 'text' && !carriesAppshotRead(appshotIncludedParts(appshot.read, appshot.removed))
 
 /**
  * How many redacted values the parts a read still includes hold. Main counted them over the

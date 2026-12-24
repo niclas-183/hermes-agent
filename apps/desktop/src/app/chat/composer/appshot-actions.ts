@@ -4,9 +4,9 @@ import {
   appshotIncludedParts,
   type AppshotTextPart,
   type ComposerAppshot,
-  formatAppshotWithout,
-  hasAppshotParts
+  formatAppshotWithout
 } from '@/lib/appshot'
+import { appshotTitlePreview } from '@/lib/appshot-context'
 import { contextPath } from '@/lib/chat-runtime'
 import { deleteAppshotFile } from '@/store/appshot-files'
 import type { ComposerAttachment, ComposerAttachmentScope } from '@/store/composer'
@@ -15,8 +15,6 @@ type TextTag = Extract<ComposerAppshot, { part: 'text' }>
 
 export interface AppshotPartRemoval {
   scope: Pick<ComposerAttachmentScope, '$attachments' | 'update'>
-  /** The composer's remove: drops a chip and, for an appshot's text, its file. */
-  onRemove: (id: string) => void
   /** Turns a saved path into the chip's detail, as attaching did. */
   cwd: string
   /** A rewrite that failed: the part is back and the person is told. */
@@ -54,34 +52,19 @@ function settleRewrite(scope: AppshotPartRemoval['scope'], appshotId: string) {
  * text attachment waits as uploading (see `appshotRewritePending`); the text file is rewritten
  * without it, named after the same capture (and its app, unless that was removed), the chip
  * pointed at the new file and the old one deleted when this composer owns it. Removing the last
- * of text, URL and title removes the text attachment (and its file); the screenshot stays, still
- * named after its app.
+ * of text, links, URL and title leaves a file that only explains the screenshot to the agent; the
+ * chip is still named after its app.
  */
 export function removeAppshotTextPart(appshotId: string, part: AppshotTextPart, options: AppshotPartRemoval) {
-  const { scope, onRemove } = options
-  const attachments = scope.$attachments.get()
-  const text = findPart(attachments, appshotId, 'text')
+  const { scope } = options
+  const text = findPart(scope.$attachments.get(), appshotId, 'text')
   const tag = textTag(text)
 
   if (!text || !tag || tag.removed.includes(part)) {
     return Promise.resolve()
   }
 
-  const removed = [...tag.removed, part]
-
-  if (!hasAppshotParts(appshotIncludedParts(tag.read, removed))) {
-    const image = findPart(attachments, appshotId, 'image')
-
-    if (image?.appshot?.part === 'image') {
-      scope.update({ ...image, appshot: { ...image.appshot, app: tag.read.context.app } })
-    }
-
-    onRemove(text.id)
-
-    return Promise.resolve()
-  }
-
-  scope.update({ ...text, appshot: { ...tag, removed }, uploadState: 'uploading' })
+  scope.update({ ...text, appshot: { ...tag, removed: [...tag.removed, part] }, uploadState: 'uploading' })
 
   const next = (rewrites.get(appshotId) ?? Promise.resolve())
     .then(() => rewriteAppshotText(appshotId, part, options))
@@ -144,7 +127,7 @@ async function rewriteAppshotText(appshotId: string, part: AppshotTextPart, { sc
     label: `${latest.label.replace(/ \([^()]*\)$/, '')} (${pasteSizeLabel(content)})`,
     path: savedPath,
     refText: `@file:${formatRefValue(savedPath, 'file')}`,
-    titlePreview: content.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS)
+    titlePreview: appshotTitlePreview(content)?.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS)
   })
 
   // A queued or sent message may still send or show the old file.

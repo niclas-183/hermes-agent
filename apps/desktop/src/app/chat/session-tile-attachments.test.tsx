@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerScope } from '@/app/chat/composer/scope'
 import { useSessionTileActions } from '@/app/chat/session-tile-actions'
+import { type AppshotText, BARE_APPSHOT } from '@/lib/appshot-context'
 import { createClientSessionState } from '@/lib/chat-runtime'
 import {
   type ComposerAttachment,
@@ -324,5 +325,76 @@ describe('session tile attachment occurrence ownership', () => {
     })
 
     expect(scope.attachments.$attachments.get()).toEqual([])
+  })
+
+  describe('of an appshot whose text cannot be uploaded', () => {
+    const id = '0a1b2c3d'
+    const textPath = `/tmp/appshot_2026-12-22_11-12-28_${id}.txt`
+    const deletePastedText = vi.fn(async (_path: string) => true)
+    const logLine = vi.fn<(line: string) => void>()
+
+    const submitAppshot = async (read: AppshotText) => {
+      deletePastedText.mockClear()
+      logLine.mockClear()
+      Object.defineProperty(window, 'hermesDesktop', {
+        configurable: true,
+        value: { deletePastedText, logLine, readFileDataUrl: vi.fn(async () => FULL_SOURCE) }
+      })
+      requestGateway.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+        if (method === 'file.attach') {
+          throw new Error('session not found')
+        }
+
+        const answers: Record<string, unknown> = {
+          'image.attach_bytes': { attached: true, path: STAGED_PATH },
+          'prompt.submit': { submission_id: params.submission_id, status: 'started' },
+          'session.resume': { session_id: RUNTIME_ID }
+        }
+
+        return answers[method] ?? {}
+      })
+
+      const scope = createScope()
+      scope.attachments.add({ ...makeAttachment(), appshot: { id, part: 'image' } })
+      scope.attachments.add({
+        id: `file:${textPath}`,
+        kind: 'file',
+        label: 'Screenshot only',
+        path: textPath,
+        appshot: { id, stamp: '2026-12-22_11-12-28', part: 'text', read, removed: [], owned: true }
+      })
+
+      const { result } = renderHook(() =>
+        useSessionTileActions({ requestGateway, runtimeId: RUNTIME_ID, scope, storedSessionId: STORED_ID })
+      )
+
+      let accepted: boolean | undefined
+      await act(async () => {
+        accepted = await result.current.submitText('')
+      })
+
+      return {
+        accepted,
+        left: scope.attachments.$attachments.get(),
+        sent: requestGateway.mock.calls.flatMap(([method, params]) => (method === 'prompt.submit' ? [params.text] : []))
+      }
+    }
+
+    it('sends the picture when the text only explains it', async () => {
+      expect(await submitAppshot(BARE_APPSHOT)).toEqual({
+        accepted: true,
+        left: [],
+        sent: ['What do you see in this image?']
+      })
+      expect(logLine.mock.calls).toEqual([['[screenshot] appshot explanation dropped: upload-failed']])
+      expect(deletePastedText).toHaveBeenCalledExactlyOnceWith(textPath)
+    })
+
+    it('sends nothing when it holds anything of the window', async () => {
+      const { accepted, left, sent } = await submitAppshot({ context: { app: 'Notepad', title: '' }, text: '', truncated: false })
+
+      expect({ accepted, left: left.length, sent }).toEqual({ accepted: false, left: 2, sent: [] })
+      expect(logLine).not.toHaveBeenCalledWith(expect.stringContaining('explanation dropped'))
+    })
   })
 })

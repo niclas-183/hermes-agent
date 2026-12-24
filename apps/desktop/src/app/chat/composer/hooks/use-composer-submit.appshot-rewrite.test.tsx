@@ -127,7 +127,6 @@ describe('a send while an appshot part removal is rewriting its file', () => {
       removal = removeAppshotTextPart(ID, 'url', {
         cwd: '',
         onError: vi.fn(),
-        onRemove: vi.fn(),
         scope: mainComposerScope
       })
     })

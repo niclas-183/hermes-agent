@@ -47,7 +47,7 @@ import { clearSessionTodos } from '@/store/todos'
 import type { SessionInfo } from '@/types/hermes'
 
 import type { GatewayRequester } from '../contrib/types'
-import { uploadComposerAttachment } from '../session/hooks/use-prompt-actions'
+import { uploadAttachmentForSend } from '../session/hooks/use-prompt-actions'
 import { isStaleTargetError } from '../session/hooks/use-prompt-actions'
 import {
   applyBranchVisibility,
@@ -263,7 +263,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         }
 
         if (isGatewayStagedKind(attachment.kind)) {
-          const next = await uploadComposerAttachment(attachment, {
+          const next = await uploadAttachmentForSend(attachment, {
             backendCwd: readState()?.cwd,
             remote,
             requestGateway: requestSessionGateway,
@@ -271,6 +271,10 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
             storedSessionId: storedIdRef.current,
             onSessionRecovered
           })
+
+          if (!next) {
+            continue
+          }
 
           if (options.updateComposerAttachments ?? true) {
             if (attachment.occurrenceId) {

@@ -12,13 +12,14 @@ import {
   appshotRedactions,
   appshotStamp,
   appshotUrlHost,
+  carriesAppshotRead,
   formatAppshotWithout,
   groupAppshotRefs,
   groupComposerAttachments,
   isAppshotId,
   newAppshotId
 } from './appshot'
-import { type AppshotText, formatAppshotText, parseAppshotText } from './appshot-context'
+import { type AppshotText, BARE_APPSHOT, formatAppshotText, parseAppshotText } from './appshot-context'
 
 const STAMP = '2026-12-22_11-12-28'
 
@@ -149,7 +150,7 @@ describe('appshot parts', () => {
     })
 
     const withoutText = formatAppshotWithout(helium, ['text'])
-    expect(withoutText).not.toContain('Note:')
+    expect(withoutText).not.toContain('not available')
     expect(parseAppshotText(withoutText)).toEqual({
       context: { app: 'Helium', title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
       text: '',
@@ -166,7 +167,7 @@ describe('appshot parts', () => {
   it('drops only the App line when the app is removed', () => {
     const withoutApp = formatAppshotWithout(helium, ['app'])
 
-    expect(withoutApp.split('\n').slice(0, 3)).toEqual(['[Appshot]', 'Window: YouTube - Helium', 'URL: www.youtube.com/watch?v=abc'])
+    expect(withoutApp.split('\n').slice(2, 4)).toEqual(['Window: YouTube - Helium', 'URL: www.youtube.com/watch?v=abc'])
     expect(withoutApp).not.toMatch(/Helium \(|helium\.exe|^App:/m)
     expect(parseAppshotText(withoutApp)).toStrictEqual({
       context: { title: 'YouTube - Helium', url: 'www.youtube.com/watch?v=abc' },
@@ -174,6 +175,21 @@ describe('appshot parts', () => {
       truncated: true
     })
     expect(appshotIncludedParts(helium, ['app'])).toEqual({ ...appshotIncludedParts(helium), app: undefined })
+  })
+
+  it('keeps nothing of the window once the last part beside its app is removed, whatever the order', () => {
+    const bare = formatAppshotText(BARE_APPSHOT)
+    const redacted = { ...helium, redactions: 3 }
+
+    for (const removed of [['text', 'title', 'url'], ['url', 'app', 'text', 'title']] as const) {
+      expect(carriesAppshotRead(appshotIncludedParts(redacted, removed))).toBe(false)
+      expect(formatAppshotWithout(redacted, removed)).toBe(bare)
+    }
+
+    // All a password manager gives: kept while the person took nothing away.
+    const nameOnly: AppshotText = { context: { app: 'KeePassXC', title: '' }, text: '', truncated: false, infoOnly: true }
+    expect(appshotIncludedParts(nameOnly).app).toBe('KeePassXC')
+    expect(formatAppshotWithout(nameOnly, ['app'])).toBe(bare)
   })
 
   it('counts a redaction in the app name only while the app is included', () => {

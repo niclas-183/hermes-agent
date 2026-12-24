@@ -4,7 +4,7 @@ import { reconcileAuthoritativeMessages } from '@/app/session/hooks/use-session-
 import type { SessionMessage } from '@/types/hermes'
 
 import { groupAppshotRefs } from './appshot'
-import { formatAppshotText } from './appshot-context'
+import { BARE_APPSHOT, formatAppshotText } from './appshot-context'
 import { type ChatMessage, chatMessageText, textPart, toChatMessages } from './chat-messages'
 
 // An appshot sent to a gateway, in every form its history comes back in. The rows are what the
@@ -96,6 +96,18 @@ describe('a sent appshot in history', () => {
 
     expect(chatMessageText(message!)).toBe('')
     expect(groupAppshotRefs(message!.attachmentRefs!)).toMatchObject({ appshots: [pair], rest: [] })
+  })
+
+  it('is one appshot when its file only explains the picture, and shows none of that', () => {
+    const file = '.hermes/attachments/appshot_2026-12-22_14-52-24_dd81188e.txt'
+    const block = `📄 @file:${file} (52 tokens)\n\`\`\`\n${formatAppshotText(BARE_APPSHOT)}\n\`\`\``
+    const [message] = toChatMessages([user(`@file:${file}\n\n${CAPTION}\n\n--- Attached Context ---\n\n${block}\n\n${HINT}\n[screenshot]`)])
+
+    expect(chatMessageText(message!)).toBe(CAPTION)
+    expect(groupAppshotRefs(message!.attachmentRefs!)).toMatchObject({
+      appshots: [{ id: 'dd81188e', imageSource: IMAGE_PATH, slug: undefined, textPath: file }],
+      rest: []
+    })
   })
 
   it('is one appshot from a gateway on Windows: backslashes, and a space that needs quoting', () => {

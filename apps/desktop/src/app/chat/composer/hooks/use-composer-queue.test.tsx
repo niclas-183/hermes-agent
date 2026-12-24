@@ -1096,6 +1096,7 @@ describe('a queued appshot', () => {
     return {
       deletePastedText,
       file,
+      id,
       queueDraft: () => act(() => void result.current.queue.queueCurrentDraft()),
       removeChip: () => act(() => result.current.actions.removeAttachment(`file:${file}`)),
       removeUrl: () =>
@@ -1103,7 +1104,6 @@ describe('a queued appshot', () => {
           removeAppshotTextPart(id, 'url', {
             cwd: '',
             onError: vi.fn(),
-            onRemove: id => void result.current.actions.removeAttachment(id),
             scope: mainComposerScope
           })
         ),
@@ -1143,6 +1143,22 @@ describe('a queued appshot', () => {
     await composer.settle(0, false)
     expect(composer.deletePastedText).toHaveBeenCalledExactlyOnceWith(composer.file)
     expect(mainComposerScope.$attachments.get().map(item => item.path)).toEqual([REWRITTEN])
+  })
+
+  it('leaves nothing of an acknowledged appshot in the composer, however its text changed meanwhile', async () => {
+    const composer = renderCaptured('gateway')
+
+    act(() =>
+      mainComposerScope.add({ appshot: { id: composer.id, part: 'image' }, id: 'image:shot', kind: 'image', label: 'shot.png', occurrenceId: 'shot' })
+    )
+    composer.queueDraft()
+    expect(composer.sends[0]!.options?.attachments).toHaveLength(2)
+    await composer.removeUrl()
+    await composer.settle(0, true)
+
+    expect(mainComposerScope.$attachments.get()).toEqual([])
+    // The message still has the file it was sent with.
+    expect(composer.deletePastedText).toHaveBeenCalledExactlyOnceWith(REWRITTEN)
   })
 
   it('deletes the file once the gateway refused the message, if its chip is gone', async () => {
@@ -1246,7 +1262,6 @@ describe('a queued appshot', () => {
       await removeAppshotTextPart(ID, 'url', {
         cwd: '',
         onError: vi.fn(),
-        onRemove: id => void result.current.actions.removeAttachment(id),
         scope: mainComposerScope
       })
     })

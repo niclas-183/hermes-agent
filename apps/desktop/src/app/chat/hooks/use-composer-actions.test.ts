@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { BARE_APPSHOT, formatAppshotText } from '@/lib/appshot-context'
 import {
   $composerAttachments,
   type ComposerAttachment,
@@ -589,6 +590,19 @@ describe('useComposerActions appshot window text attachment', () => {
         path: TEXT_PATH
       })
     )
+  })
+
+  it('titles a chat after the window, never after what explains the appshot', async () => {
+    const { add, result } = render()
+    const appshot = { id: '0a1b2c3d', stamp: '2026-12-22_11-12-28' }
+
+    await result.current.attachPastedText(formatAppshotText(read), { appshot: { ...appshot, read } })
+    await result.current.attachPastedText(formatAppshotText(BARE_APPSHOT), { appshot: { ...appshot, read: BARE_APPSHOT } })
+
+    const [titled, bare] = add.mock.calls.map(([attachment]) => attachment.titlePreview)
+    expect(titled).toMatch(/^\[Appshot\]\nApp: Notepad\nWindow: notes\.txt\n/)
+    expect(titled).not.toContain('The user captured')
+    expect(bare).toBeUndefined()
   })
 
   it('saves a plain paste without a name, even when one is passed without an appshot', async () => {

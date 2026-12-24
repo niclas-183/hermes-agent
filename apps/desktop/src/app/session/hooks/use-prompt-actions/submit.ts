@@ -3,6 +3,7 @@ import { type MutableRefObject, useCallback } from 'react'
 
 import { getSession, PROMPT_SUBMIT_REQUEST_TIMEOUT_MS } from '@/hermes'
 import { translateNow, type Translations } from '@/i18n'
+import { isBareAppshotText } from '@/lib/appshot'
 import { type ChatMessage, finalizeInterruptedMessages, textPart } from '@/lib/chat-messages'
 import { sentAttachmentRefs } from '@/lib/chat-runtime'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
@@ -543,9 +544,18 @@ function noteAcceptedPromptSubmit(receiptSessionId: string): void {
   noteSentMessage(sentFrom?.workspaceMode ?? 'sessions')
 }
 
-/** The first large-paste preview among the attachments (titler input only). */
-function firstTitlePreview(attachments: ComposerAttachment[]): string | undefined {
-  return attachments.find(a => typeof a.titlePreview === 'string' && a.titlePreview.trim())?.titlePreview
+/** The prompt of a picture sent without a word. */
+const PICTURE_QUESTION = 'What do you see in this image?'
+
+/**
+ * Titler input only: the first large-paste preview among the attachments. A wordless appshot without any window
+ * information has none, and its prompt is just the file that explains it, so it keeps the title of a bare picture.
+ */
+function titlePreviewOf(attachments: ComposerAttachment[], visibleText: string): string | undefined {
+  return (
+    attachments.find(a => typeof a.titlePreview === 'string' && a.titlePreview.trim())?.titlePreview ??
+    (!visibleText && attachments.some(a => isBareAppshotText(a.appshot)) ? PICTURE_QUESTION : undefined)
+  )
 }
 
 // Mark ambiguous transport failures only at the prompt boundary, never during staging, and flush
@@ -603,8 +613,6 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
         Boolean(a)
       )
 
-      const titlePreview = firstTitlePreview(attachments)
-
       // Freeze `@terminal:` chips into transport text before send. Queue drains
       // already carry frozen transport (tokens stripped at enqueue) — never
       // re-resolve against the live selection map, or a later Cmd+L that reused
@@ -633,6 +641,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
       }
 
       const visibleText = sanitizeComposerInput(transportRaw).trim()
+      const titlePreview = titlePreviewOf(attachments, visibleText)
 
       // Refs are recomputed after sync (file.attach rewrites @file: refs to
       // workspace-relative paths the remote gateway can resolve). Seed the
@@ -656,7 +665,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           (present.some(a => a.kind === 'audio' || a.kind === 'video')
             ? "What's in this attachment?"
             : present.some(a => a.kind === 'image')
-              ? 'What do you see in this image?'
+              ? PICTURE_QUESTION
               : '')
         )
       }

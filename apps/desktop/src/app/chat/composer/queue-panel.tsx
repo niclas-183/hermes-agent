@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { type Translations, useI18n } from '@/i18n'
+import { groupComposerAttachments } from '@/lib/appshot'
 import { CornerDownLeft, iconSize, Pencil, SteeringWheel } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { isSteerableEntry, type QueuedPromptEntry } from '@/store/composer-queue'
@@ -74,7 +75,8 @@ export function QueuePanel({
 
   const renderRow = (entry: QueuedPromptEntry) => {
     const isEditing = editingId === entry.id
-    const attachmentsCount = entry.attachments.length
+    // As the composer shows them: an appshot's picture and text are one.
+    const attachmentsCount = groupComposerAttachments(entry.attachments).length
     const [icon, tone] = entry.automatic ? ['robot', 'text-muted-foreground/75'] : ['comment', 'text-foreground/92']
 
     // Steer only surfaces where it can actually deliver: a live turn to

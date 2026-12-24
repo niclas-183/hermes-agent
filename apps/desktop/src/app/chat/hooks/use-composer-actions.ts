@@ -5,7 +5,7 @@ import { droppedFileInlineRef } from '@/app/chat/composer/inline-refs'
 import { LARGE_PASTE_MAX_BYTES, LARGE_PASTE_TITLE_PREVIEW_CHARS, pasteSizeLabel } from '@/app/chat/composer/large-paste'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { useI18n } from '@/i18n'
-import type { AppshotText } from '@/lib/appshot-context'
+import { type AppshotText, appshotTitlePreview } from '@/lib/appshot-context'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { attachmentId, contextPath, pathLabel } from '@/lib/chat-runtime'
 import { readDesktopFileDataUrlLocalFirst, selectDesktopPaths } from '@/lib/desktop-fs'
@@ -919,7 +919,7 @@ export function useComposerActions({
           detail: contextPath(savedPath, currentCwd),
           refText: `@file:${formatRefValue(savedPath, 'file')}`,
           path: savedPath,
-          titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS),
+          titlePreview: (appshot ? appshotTitlePreview(text) : text)?.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS),
           ...(appshot
             ? { appshot: { ...appshot, part: 'text' as const, removed: [], owned: true as const } }
             : {})

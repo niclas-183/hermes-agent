@@ -6,7 +6,7 @@ import { type MutableRefObject, useCallback, useEffect, useRef } from 'react'
 
 import { type ResolvedOwner, transcribeAudio } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { appshotIdFromPath } from '@/lib/appshot'
+import { appshotIdFromPath, isBareAppshotText } from '@/lib/appshot'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { type ChatMessage, textPart } from '@/lib/chat-messages'
 import { isSlashCommandText, pathLabel } from '@/lib/chat-runtime'
@@ -331,6 +331,40 @@ export async function uploadComposerAttachment(
   return result
 }
 
+/**
+ * `uploadComposerAttachment` for a send. Null when the send goes on without the attachment: an appshot's text that
+ * only explains its picture could not be uploaded, and nothing of the window is lost with it. Whatever stops the
+ * send itself (a changed connection, a gone session) stops its next request too.
+ */
+export async function uploadAttachmentForSend(
+  attachment: ComposerAttachment,
+  opts: Parameters<typeof uploadComposerAttachment>[1]
+): Promise<ComposerAttachment | null> {
+  let recoveredId: string | undefined
+
+  const onRecovered = (sessionId: string) => {
+    recoveredId = sessionId
+    opts.onRecovered?.(sessionId)
+  }
+
+  try {
+    return await uploadComposerAttachment(attachment, { ...opts, onRecovered })
+  } catch (err) {
+    if (!isBareAppshotText(attachment.appshot)) {
+      throw err
+    }
+
+    // The upload failed in the recovered session, which the rest of the send still belongs in.
+    if (recoveredId) {
+      opts.onSessionRecovered?.(recoveredId)
+    }
+
+    window.hermesDesktop?.logLine?.('[screenshot] appshot explanation dropped: upload-failed')
+
+    return null
+  }
+}
+
 interface PromptActionsOptions {
   activeSessionId: string | null
   activeSessionIdRef: MutableRefObject<string | null>
@@ -539,7 +573,7 @@ export function usePromptActions({
         }
 
         if (isGatewayStagedKind(attachment.kind)) {
-          const nextAttachment = await uploadComposerAttachment(attachment, {
+          const nextAttachment = await uploadAttachmentForSend(attachment, {
             backendCwd,
             remote,
             requestGateway: uploadRequest,
@@ -549,6 +583,10 @@ export function usePromptActions({
             onSessionRecovered,
             terminalBackend
           })
+
+          if (!nextAttachment) {
+            continue
+          }
 
           // Update-only: never resurrect a chip the user removed mid-upload.
           if (updateComposerAttachments) {
@@ -592,6 +630,9 @@ export function usePromptActions({
   // another full-file read/IPC transfer immediately for every image in a batch.
   // Original bytes are still uploaded sequentially at submit via
   // image.attach_bytes.
+  //
+  // Nor is an appshot's text that only explains its picture: it is tiny, and the person never attached it, so a
+  // failure is no news to them. The send uploads it, or goes on without it (uploadAttachmentForSend).
   const eagerlyUploadAttachment = useCallback(
     async (sessionId: string, attachment: ComposerAttachment) => {
       const remote = isSessionRemote(sessionId)
@@ -634,6 +675,7 @@ export function usePromptActions({
         Boolean(attachment.path) &&
         !attachment.attachedSessionId &&
         !attachment.uploadState &&
+        !isBareAppshotText(attachment.appshot) &&
         !eagerUploadInFlight.current.has(attachment.id)
 
       if (!needsUpload) {

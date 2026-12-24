@@ -10,7 +10,7 @@ import {
   hasAppshotParts,
   newAppshotId
 } from '@/lib/appshot'
-import { formatAppshotText } from '@/lib/appshot-context'
+import { BARE_APPSHOT, formatAppshotText } from '@/lib/appshot-context'
 import { playShutterSound } from '@/lib/shutter-sound'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { diskFullNotice, type NotificationAction, notify } from '@/store/notifications'
@@ -193,18 +193,18 @@ export function useComposerScreenshot({
 
       const draftAttachments = () => destination?.attachments() ?? scope.attachments
 
-      const draftImage = () =>
+      const draftPart = (part: ComposerAppshot['part']) =>
         draftAttachments()
           .$attachments.get()
-          .find(attachment => attachment?.appshot?.id === appshotId && attachment.appshot.part === 'image')
+          .find(attachment => attachment?.appshot?.id === appshotId && attachment.appshot.part === part)
 
       // The text joins its screenshot only while that is still in this draft: removing the
       // screenshot removed the appshot, so text arriving after it is dropped (and its file deleted).
-      const imageInDraft = () => draftImage() !== undefined
+      const imageInDraft = () => draftPart('image') !== undefined
 
       // Kept on the picture's chip, for a person who comes back after the notice is gone.
       const noteOnChip = (note: Pick<Extract<ComposerAppshot, { part: 'image' }>, 'textMissing'>) => {
-        const image = draftImage()
+        const image = draftPart('image')
 
         if (image?.appshot?.part === 'image') {
           draftAttachments().updateIfCurrent(image, { appshot: { ...image.appshot, ...note } })
@@ -258,7 +258,8 @@ export function useComposerScreenshot({
       // Window text (main reads it in parallel) is attached after the image, outside busy and
       // without holding the landing: a slow read never holds the image, the chip or the next gesture.
       // `expected`: main said with the picture that it was reading the text; `infoOnly`: just app info.
-      const readText = async (expected: boolean, infoOnly: boolean) => {
+      // Answers whether the window's information was attached, or can never be (a messaging chat).
+      const readText = async (expected: boolean, infoOnly: boolean): Promise<boolean> => {
         let result: ScreenshotTextResult
 
         try {
@@ -273,13 +274,13 @@ export function useComposerScreenshot({
         if (!result.ok && infoOnly && result.reason !== 'denied' && result.reason !== 'denied-name') {
           dropText(true)
 
-          return
+          return false
         }
 
         if (!result.ok && result.reason === 'settings-changed') {
           if (expected && !dropText()) {tellTextMissing(appshotCopy(locale).textContextChanged)}
 
-          return
+          return false
         }
 
         if (!result.ok) {
@@ -292,7 +293,7 @@ export function useComposerScreenshot({
             tellTextMissing(copy.textUnavailable)
           }
 
-          return
+          return false
         }
 
         // Attached even with an empty body: the header still names the window (and its URL).
@@ -314,7 +315,7 @@ export function useComposerScreenshot({
         if (!isCurrent()) {
           dropText(read.infoOnly)
 
-          return
+          return false
         }
 
         let saveError: unknown
@@ -343,23 +344,62 @@ export function useComposerScreenshot({
         if (!saved) {
           if (!dropText(read.infoOnly)) {failText('save-failed', saveError, nameOnly)}
 
-          return
+          return false
         }
 
         // One notice per appshot: a messaging chat already said why no text came along.
         if (!told && isCurrent() && imageInDraft() && result.notice) {
           tellTextMissing(result.notice === 'elevated' ? appshotCopy(locale).elevated(result.context.app) : copy.textUnavailable)
         }
+
+        return true
+      }
+
+      // A picture without any window information still tells the agent what it is. That holds whatever the
+      // settings became meanwhile, so only the draft and its picture count, and the person hears nothing of it.
+      const attachBareText = async () => {
+        const attachPastedText = latest.current.onAttachPastedText
+        const wanted = () => draftLive() && imageInDraft() && !draftPart('text')
+
+        if (!attachPastedText || !wanted()) {return}
+
+        let saveError: unknown
+
+        const onSaveError = (error: unknown) => {
+          saveError = error
+
+          return false
+        }
+
+        const saved = await Promise.resolve(attachPastedText(formatAppshotText(BARE_APPSHOT), {
+          destination,
+          silent: true,
+          onSaveError,
+          appshot: { id: appshotId, stamp, read: BARE_APPSHOT },
+          label: appshotCopy(locale).image,
+          isCurrent: wanted,
+          // It takes no files, and nothing the person asked for is missing.
+          onMessagingChat: () => undefined
+        })).catch(onSaveError)
+
+        if (!saved && wanted()) {
+          window.hermesDesktop?.logLine?.(`[screenshot] appshot explanation dropped: ${withErrno('save-failed', saveError)}`)
+        }
       }
 
       // Whatever the read comes to, the chip stops saying the text is being read, and what it did not
       // foresee is about the text, never about the picture's presentation beside it.
-      const attachText = (expected: boolean, infoOnly: boolean) =>
-        readText(expected, infoOnly)
+      const attachText = async (expected: boolean, infoOnly: boolean) => {
+        const informed = await readText(expected, infoOnly)
           .catch(error => {
             if (!dropText(infoOnly)) {failText('error', error, infoOnly)}
+
+            return false
           })
           .finally(() => setAppshotReading(appshotId, false))
+
+        if (!informed) {await attachBareText()}
+      }
 
       // Asked once, before the capture: main plays the overlay as soon as the image is ready.
       const motion = appshotMotion()

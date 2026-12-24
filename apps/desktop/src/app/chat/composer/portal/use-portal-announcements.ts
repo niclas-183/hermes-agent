@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 import { useI18n } from '@/i18n'
+import { groupComposerAttachments } from '@/lib/appshot'
 import { pathLeaf } from '@/lib/display-path'
 import type { ComposerAttachment } from '@/store/composer'
 
@@ -40,8 +41,11 @@ export function usePortalAnnouncements({
 }: PortalAnnouncementsOptions) {
   const { t } = useI18n()
   const c = t.composer
+  // As the composer shows them: an appshot's text joining its picture adds nothing.
+  const attachmentCount = groupComposerAttachments(attachments).length
+
   const previous = useRef({
-    attachments: attachments.length,
+    attachments: attachmentCount,
     busy,
     conversationActive,
     conversationMuted,
@@ -129,16 +133,16 @@ export function usePortalAnnouncements({
 
   useEffect(() => {
     const before = previous.current.attachments
-    previous.current.attachments = attachments.length
+    previous.current.attachments = attachmentCount
 
-    if (attachments.length > before) {
+    if (attachmentCount > before) {
       const added = attachments[attachments.length - 1]
 
       if (added) {
         announce(c.fileAdded(pathLeaf(added.path || added.label)))
       }
     }
-  }, [announce, attachments, c])
+  }, [announce, attachmentCount, attachments, c])
 
   return { announce }
 }
