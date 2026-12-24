@@ -184,22 +184,25 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
       />
       {status?.chord && (
         <ListRow
-          action={
-            <SegmentedControl<ScreenshotTrigger>
-              className={WRAPPING_SEGMENTS}
-              disabled={busy}
-              onChange={chooseTrigger}
-              options={[
-                { id: 'alt', label: s.chordAlt },
-                { id: 'ctrl', label: s.chordCtrl },
-                { id: 'custom', label: appshotCopy(locale).customShortcut }
-              ]}
-              radioLabel={s.chordTitle}
-              value={customShown ? 'custom' : status.chord}
-            />
+          below={
+            <div className="mt-3">
+              <SegmentedControl<ScreenshotTrigger>
+                className={WRAPPING_SEGMENTS}
+                disabled={busy}
+                onChange={chooseTrigger}
+                options={[
+                  { id: 'alt', label: s.chordAlt },
+                  { id: 'ctrl', label: s.chordCtrl },
+                  { id: 'custom', label: appshotCopy(locale).customShortcut }
+                ]}
+                radioLabel={s.chordTitle}
+                value={customShown ? 'custom' : status.chord}
+              />
+            </div>
           }
           description={s.chordDesc}
           title={s.chordTitle}
+          wide
         />
       )}
       {status?.chord && customShown && <AppshotShortcutRow api={api} disabled={busy} shortcut={custom} status={status} />}

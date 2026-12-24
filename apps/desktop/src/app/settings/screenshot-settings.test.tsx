@@ -227,6 +227,20 @@ describe('ScreenshotSettings', () => {
     }
   })
 
+  it('gives the three shortcut choices the full row below their description, not a column beside it', async () => {
+    const { api } = installBridge()
+    api.getSettings.mockResolvedValueOnce({ enabled: true, state: 'ready', chord: 'alt' })
+    render(<ScreenshotSettings />)
+
+    const choices = await screen.findByRole('radiogroup', { name: copy.chordTitle })
+    expect(within(choices).getAllByRole('radio')).toHaveLength(3)
+    const row = choices.closest<HTMLElement>('[data-slot="settings-row"]')!
+    expect(row.hasAttribute('data-wide')).toBe(true)
+    // A wide row's own control slot is on the title's line: the choices come after the description.
+    const description = within(row).getByText(copy.chordDesc)
+    expect(description.compareDocumentPosition(choices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('keeps the macOS copy off Windows', async () => {
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
 
