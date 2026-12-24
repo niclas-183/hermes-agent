@@ -439,7 +439,7 @@ function LevelRow({ options, disabled, change }: OptionsProps) {
   return (
     <ListRow
       below={
-        <div className="mt-3 grid gap-2">
+        <div className="grid gap-2 pt-2">
           <div aria-label={c.level} role="group">
             <SegmentedControl
               className={WRAPPING_SEGMENTS}

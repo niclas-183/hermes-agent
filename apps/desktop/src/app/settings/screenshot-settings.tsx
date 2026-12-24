@@ -185,7 +185,8 @@ function ShortcutRows({ api, state }: { api: ScreenshotApi; state: StatusState }
       {status?.chord && (
         <ListRow
           below={
-            <div className="mt-3">
+            // Padding: the settings card sets the margin of a row's blocks itself.
+            <div className="pt-2">
               <SegmentedControl<ScreenshotTrigger>
                 className={WRAPPING_SEGMENTS}
                 disabled={busy}
