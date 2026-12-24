@@ -253,10 +253,10 @@ function codexMessageItemText(message: SessionMessage): { commentary: string[]; 
   return { commentary, reply: replies.join('') }
 }
 
-function displayContentForMessage(role: SessionMessage['role'], content: unknown): string {
+function displayContentForMessage(message: SessionMessage, content: unknown): string {
   const rawText = textFromUnknown(content)
 
-  if (role !== 'user') {
+  if (message.role !== 'user') {
     return rawText
   }
 
@@ -288,8 +288,11 @@ function displayContentForMessage(role: SessionMessage['role'], content: unknown
   // of the attached content. Re-listing an inline ref would chip twice.
   const stripped = headerRefs.some(ref => visibleText.includes(ref)) ? [] : headerRefs
 
-  // The gateway puts a picture's line behind the file it expanded, so it went with the block.
-  const missing = [...new Set([...stripped, ...trailingMediaRefs(textContent).filter(ref => !visibleText.includes(ref))])]
+  // The gateway puts a picture's line behind the file it expanded, so it went with the block. In a
+  // notice such a line is the delivered result's own text; a refused turn is still the user's message.
+  const isDelivered = isNoticeRow(message) && message.display_kind !== CONTENT_REFUSED_DISPLAY_KIND
+  const media = isDelivered ? [] : trailingMediaRefs(textContent).filter(ref => !visibleText.includes(ref))
+  const missing = [...new Set([...stripped, ...media])]
 
   // One leading block with the refs typed there: a blank line between would leave those in the prose.
   return [missing.join('\n'), visibleText].filter(Boolean).join(isAttachmentRef(visibleText) ? '\n' : '\n\n')
@@ -365,7 +368,7 @@ function legacyNoticeField(message: SessionMessage, content: unknown): Pick<Chat
   return message.role === 'user' &&
     declaredPresentation(message) === undefined &&
     !isMachineNotice(message.display_kind) &&
-    LEGACY_PROCESS_NOTICE_RE.test(displayContentForMessage(message.role, content).trim())
+    LEGACY_PROCESS_NOTICE_RE.test(displayContentForMessage(message, content).trim())
     ? { legacyProcessNotice: true }
     : {}
 }
@@ -655,7 +658,7 @@ function asyncResultField(message: SessionMessage, content: unknown): Pick<ChatM
     // The same text the title is parsed from; an empty body still marks the turn a notice started.
     return {
       asyncResult: internalNotificationNotice(
-        displayContentForMessage(message.role, content),
+        displayContentForMessage(message, content),
         timelineDisplayText(message.display_metadata)
       ).body,
       asyncResultKind: 'log'
@@ -664,7 +667,7 @@ function asyncResultField(message: SessionMessage, content: unknown): Pick<ChatM
 
   return message.display_kind === 'async_delegation_complete' || message.display_kind === 'process_complete'
     ? {
-        asyncResult: asyncResultBody(displayContentForMessage(message.role, message.content || content)),
+        asyncResult: asyncResultBody(displayContentForMessage(message, message.content || content)),
         asyncResultKind: message.display_kind === 'process_complete' ? ('process' as const) : ('delegation' as const)
       }
     : {}
@@ -921,7 +924,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const rawDisplayContent = transcriptContent(
       message.display_kind,
       message.role,
-      timelineDisplayContent(message, displayContentForMessage(message.role, content))
+      timelineDisplayContent(message, displayContentForMessage(message, content))
     )
 
     const displayRole = isNoticeRow(message) ? 'system' : message.role

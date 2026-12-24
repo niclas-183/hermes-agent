@@ -131,3 +131,34 @@ describe('refs of an attached-context block', () => {
     expect(hydrate(page(`${quoted}\nmore`)).refs).toBeUndefined()
   })
 })
+
+describe('media lines a delivered result ends with', () => {
+  const tail = `[Image attached at: ${SECOND}]\n[screenshot]`
+  const head = '[ASYNC DELEGATION COMPLETE — deleg_1]\n\n--- RESULT ---\ndone'
+
+  // The subagent read a page or a log that says these things: words of its result, not pictures of the user's.
+  const results = [
+    `${head}\n\n--- Context Warnings ---\n- quoted\n\n${tail}`,
+    `${head}\n\n${context()}\n@image:${SECOND}`
+  ]
+
+  const row = (content: string, extra: Partial<SessionMessage>) =>
+    toChatMessages([{ content, role: 'user', timestamp: 100, ...extra } as SessionMessage])[0]!
+
+  it.each(results)('never become the notice, its title or its result: %#', content => {
+    const notice = row(content, { display_kind: 'internal_notification', display_metadata: { presentation: 'notice' } })
+    const older = row(content, { display_kind: 'async_delegation_complete' })
+
+    expect(notice.role).toBe('system')
+    expect(chatMessageText(notice)).not.toContain('@image:')
+    expect(notice.asyncResult).not.toContain('@image:')
+    expect(chatMessageText(older)).not.toContain('@image:')
+    expect(older.asyncResult).not.toContain('@image:')
+  })
+
+  it('stay the pictures of a refused turn, which is still the message the user sent', () => {
+    const refused = row(`@file:notes.txt\n\nlook\n\n${context()}\n\n${tail}`, { display_kind: 'content_refused' })
+
+    expect(chatMessageText(refused)).toContain(`@image:${SECOND}`)
+  })
+})
