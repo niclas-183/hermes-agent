@@ -209,7 +209,10 @@ export interface ScreenshotWindowContext {
   process: string
   /** Window title, single-line, at most 512 chars; may be ''. */
   title: string
-  /** Browsers only: the address bar's value as shown (it may lack a scheme). */
+  /**
+   * Browsers only: the address bar's value as shown (it may lack a scheme). In a `ScreenshotTextResult`, where the
+   * bar showed only the host, the page's own address instead, cut down like a link target.
+   */
   url?: string
 }
 
@@ -223,9 +226,13 @@ export interface AppshotLink { name: string; url: string }
 export type ScreenshotTextResult =
   | {
       ok: true
-      /** Title, URL and text with every credential-like value replaced by `«redacted:<label>»`; the URL has no fragment. */
+      /**
+       * Title, URL and text with every credential-like value replaced by `«redacted:<label>»`. The URL has no
+       * fragment, nor any query the address bar did not show, except a YouTube video's id.
+       */
       context: ScreenshotWindowContext
       links?: AppshotLink[]
+      /** The model hears of no missing text: none was to come, or, with a `notice` for the person, it was withheld. */
       infoOnly?: true
       notice?: 'elevated' | 'unavailable'
       text: string

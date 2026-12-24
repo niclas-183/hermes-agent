@@ -1,10 +1,12 @@
 // A browser's address bar through managed UI Automation, compiled into both Windows
 // screenshot helpers: the per-gesture text helper (the URL in a read's context, and
 // --level site) and the resident monitor (GrabGate's sensitive-site check before an
-// early grab). Found structurally by the top-level window class: Chromium (Chrome,
+// early grab). The text helper also reads the page's own address where the bar shortens
+// it (Page). Found structurally by the top-level window class: Chromium (Chrome,
 // Edge, Brave, Helium, ...; an Electron app shares the class but has no omnibox) or
 // Firefox and its forks. Read-only: Current properties and ValuePattern.Current.Value.
 using System;
+using System.Text.RegularExpressions;
 using System.Windows.Automation;
 
 internal static class AddressBar
@@ -50,11 +52,38 @@ internal static class AddressBar
     // is rare: the browser puts the page's address back on Escape and on navigation.
     internal static string Value(AutomationElement bar)
     {
-        if (bar.Current.HasKeyboardFocus) return null;
+        return bar.Current.HasKeyboardFocus ? null : Address(bar);
+    }
+
+    // The address an element holds: the bar's, or a page's own in its document. Null for none.
+    internal static string Address(AutomationElement element)
+    {
         object pattern;
-        return bar.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)
+        return element != null && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)
             ? Url(((ValuePattern)pattern).Current.Value)
             : null;
+    }
+
+    // Whether the bar may have shortened the page's address to its host. Firefox never does.
+    internal static bool Shortened(string windowClass, string url)
+    {
+        return windowClass == ChromiumWindowClass && HostOnly(url);
+    }
+
+    // Whether the bar shows a host and no more. Hermes checks the same (HOST_ONLY in command-screenshot-text.ts).
+    internal static bool HostOnly(string url)
+    {
+        return url != null && Regex.IsMatch(url, @"^(?:https?://)?[^\s/?#\\@:]+(?::[0-9]{1,5})?/?\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    // The page's own address, from the first document on screen under root (one inside it comes later), or null.
+    internal static string Page(AutomationElement root)
+    {
+        return Address(root.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new PropertyCondition(AutomationElement.IsPasswordProperty, false))));
     }
 
     // The window's URL, or null: not a browser, no address bar, one being edited, or a password

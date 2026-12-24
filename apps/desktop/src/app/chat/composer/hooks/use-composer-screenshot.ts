@@ -308,12 +308,14 @@ export function useComposerScreenshot({
           redactions: result.redactions
         }
 
+        // No text was to come. Not so when main sent a notice: it withheld text the person expects (a sensitive site).
+        const noText = Boolean(read.infoOnly) && !result.notice
         // The app's name alone (all the person allowed, or a password manager): nobody tried to read text, so no notice may say it is missing.
-        const nameOnly = Boolean(read.infoOnly) && !hasAppshotParts(appshotIncludedParts(read))
+        const nameOnly = noText && !hasAppshotParts(appshotIncludedParts(read))
         let told = nameOnly
 
         if (!isCurrent()) {
-          dropText(read.infoOnly)
+          dropText(noText)
 
           return false
         }
@@ -342,7 +344,7 @@ export function useComposerScreenshot({
         })).catch(onSaveError)
 
         if (!saved) {
-          if (!dropText(read.infoOnly)) {failText('save-failed', saveError, nameOnly)}
+          if (!dropText(noText)) {failText('save-failed', saveError, nameOnly)}
 
           return false
         }

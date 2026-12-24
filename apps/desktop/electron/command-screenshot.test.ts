@@ -930,6 +930,82 @@ describe('Windows screenshot window text', () => {
     expect(log.mock.calls.flat().join('\n')).not.toContain(secret)
   })
 
+  describe('with a page address behind a shortened bar', () => {
+    const page = 'https://discord.com/channels/123/456?jump=secret-jump'
+    const discord = {
+      ...notepad,
+      context: { app: 'Helium', process: 'helium.exe', title: 'general - Discord', url: 'discord.com' },
+      page,
+      links: [{ name: 'Doc', url: 'https://example.com/a' }]
+    } as WindowTextResult
+    const appOnly = { ok: true, context: { app: 'Helium', process: 'helium.exe', title: '' }, text: '', truncated: false, redactions: 0 }
+
+    const take = async (saved: object, meanwhile?: (event: unknown) => Promise<unknown>) => {
+      primeImageCapture()
+      electron.readSiteUrl.mockResolvedValue('discord.com')
+      electron.extractWindowText.mockResolvedValue(discord)
+      installOnWindows({ enabled: true, sensitiveVersion: 2, sensitive: ['discord.com/channels'], ...saved })
+      const { event, sender } = subscribe()
+      const requestId = gesture(sender, 'helium.exe', { app: 'Helium' })
+      const captured = await invoke('capture', event, requestId)
+      expect(captured).toMatchObject({ ok: true })
+      await meanwhile?.(event)
+      const result = await invoke('text', event, requestId)
+      expect(log.mock.calls.flat().join('\n')).not.toMatch(/discord|secret-jump/)
+      expect(JSON.stringify([captured, result])).not.toContain('secret-jump')
+
+      return result
+    }
+
+    it.each([
+      // Text was promised, so the person hears that it is missing; at "info" there was none to miss. The model is
+      // told of none either way (`infoOnly`): it was withheld, not unavailable.
+      ['still asks', 'full', {}, { ...appOnly, infoOnly: true, notice: 'unavailable' }],
+      ['still asks', 'info', {}, { ...appOnly, infoOnly: true }],
+      ['gives the app name', 'full', { allowed: ['discord.com/channels'], minimal: ['discord.com/channels'] }, { ...appOnly, infoOnly: true, notice: 'unavailable' }]
+    ])('holds a sensitive site only the page shows to the app name: it %s (%s)', async (_case, level, saved, expected) => {
+      expect(await take({ level, ...saved })).toEqual(expected)
+      expect(confirm).not.toHaveBeenCalled()
+    })
+
+    it('gives title and address, and says the text is missing, for one allowed that far', async () => {
+      expect(await take({ level: 'full', allowed: ['discord.com/channels'], info: ['discord.com/channels'] })).toEqual({
+        ...appOnly,
+        context: { app: 'Helium', process: 'helium.exe', title: 'general - Discord', url: 'https://discord.com/channels/123/456' },
+        infoOnly: true,
+        notice: 'unavailable'
+      })
+    })
+
+    it('gives everything for one allowed that far, with the address of the page', async () => {
+      expect(await take({ level: 'full', allowed: ['discord.com/channels'] })).toMatchObject({
+        context: { title: 'general - Discord', url: 'https://discord.com/channels/123/456' },
+        links: [{ name: 'Doc', url: 'https://example.com/a' }],
+        text: 'meeting notes'
+      })
+    })
+
+    it('still drops the read when a setting changed before it was handed over', async () => {
+      expect(await take({ level: 'full' }, event => invoke('settings:options', event, { remove: 'discord.com/channels' }) as Promise<unknown>)).toEqual({
+        ok: false,
+        reason: 'settings-changed'
+      })
+    })
+
+    it('keeps an answered "everything" for a site the bar showed', async () => {
+      primeImageCapture()
+      electron.readSiteUrl.mockResolvedValue('discord.com/channels/123')
+      electron.extractWindowText.mockResolvedValue({ ...discord, context: { app: 'Helium', process: 'helium.exe', title: 'general', url: 'discord.com/channels/123' } } as WindowTextResult)
+      installOnWindows({ enabled: true, level: 'full' })
+      const { event, sender } = subscribe()
+      confirm.mockResolvedValueOnce(answered('once', 'level'))
+      const requestId = gesture(sender, 'helium.exe', { app: 'Helium' })
+      await invoke('capture', event, requestId)
+
+      expect(await invoke('text', event, requestId)).toMatchObject({ context: { url: 'discord.com/channels/123' }, text: 'meeting notes' })
+    })
+  })
+
   it('drops text nobody fetched after its TTL, without waiting for another gesture', async () => {
     primeImageCapture()
     electron.extractWindowText.mockResolvedValue(notepad)

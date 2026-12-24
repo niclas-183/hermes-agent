@@ -1,5 +1,5 @@
 // Checks command-screenshot-text-win.cs's JSON escaper, window-handle parser,
-// address-bar URL check, result line, what makes a read partial, deny checks and its refusal of a window that blocks screenshots. Built with /main:CommandScreenshotTextTest and run on
+// address-bar URL checks, result line, what makes a read partial, deny checks and its refusal of a window that blocks screenshots. Built with /main:CommandScreenshotTextTest and run on
 // Windows by command-screenshot-text-native.test.ts with the in-box csc, which passes the shared
 // denied-names.samples.tsv and WINDOW_TEXT_DENIED_NAME_RULES as its two arguments.
 using System;
@@ -28,6 +28,19 @@ internal static class CommandScreenshotTextTest
     {
         string url = AddressBar.Url(value);
         return url == null ? "omitted" : url;
+    }
+
+    private static void ExpectHostOnly()
+    {
+        foreach (string bar in new string[] { "youtube.com", "youtube.com/", "https://youtube.com", "http://youtube.com:8080/",
+            "localhost:5173", "m\u00fcller.de" })
+            Expect("only a host: " + bar, AddressBar.HostOnly(bar) ? "host" : "more", "host");
+        foreach (string bar in new string[] { null, "", "/", "youtube.com/watch", "youtube.com?v=abc", "youtube.com#top", "youtube.com//",
+            "user@youtube.com", "youtube.com\\", "youtube.com:", "youtube.com:123456", "youtube.com\n", "chrome://settings", "about:blank" })
+            Expect("no plain host: " + bar, AddressBar.HostOnly(bar) ? "host" : "more", "more");
+        Expect("Chromium shortens", AddressBar.Shortened(AddressBar.ChromiumWindowClass, "youtube.com") ? "yes" : "no", "yes");
+        Expect("Chromium shows all", AddressBar.Shortened(AddressBar.ChromiumWindowClass, "youtube.com/watch") ? "yes" : "no", "no");
+        Expect("Firefox never shortens", AddressBar.Shortened(AddressBar.FirefoxWindowClass, "youtube.com") ? "yes" : "no", "no");
     }
 
     // The same table command-screenshot-text.test.ts checks isWindowNameDenied against.
@@ -137,6 +150,7 @@ internal static class CommandScreenshotTextTest
         ExpectDenyChecks(names);
         ExpectProtectedChecks();
         ExpectPartialChecks();
+        ExpectHostOnly();
 
         Expect("plain", CommandScreenshotText.Quote("Notepad"), "\"Notepad\"");
         Expect("quote and backslash", CommandScreenshotText.Quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
@@ -175,6 +189,16 @@ internal static class CommandScreenshotTextTest
         Expect("url and a failed element", read.Result(context, false),
             "{\"status\":\"ok\",\"process\":\"helium.exe\",\"app\":\"Helium\",\"title\":\"YouTube \\u2013 Helium\"," +
             "\"url\":\"youtube.com/watch?v=abc\",\"text\":\"page\",\"truncated\":false,\"partial\":true,\"source\":\"tree\"}");
+
+        context.Url = "youtube.com";
+        context.Shortened = true;
+        context.ReadPage(delegate { return "devtools://devtools/bundled/devtools_app.html"; }, null);
+        Expect("developer tools are no page", context.Page == null ? "omitted" : context.Page, "omitted");
+        context.ReadPage(delegate { return "https://www.youtube.com/watch?v=abc"; }, null);
+        context.ReadPage(delegate { return "https://later.example/"; }, null);
+        Expect("the page's address beside the bar's", context.Json(),
+            "\"process\":\"helium.exe\",\"app\":\"Helium\",\"title\":\"YouTube \\u2013 Helium\"," +
+            "\"url\":\"youtube.com\",\"page\":\"https://www.youtube.com/watch?v=abc\"");
 
         read.AddLink("Doc", "https://example.test/a#one");
         read.AddLink("duplicate", "https://example.test/a#two");

@@ -691,18 +691,35 @@ function readablePathSegment(segment: string): boolean {
 // must be lower-case letters: `Xk3pQ9…:rest` could be a token, and is then checked as a segment.
 const BEFORE_PATH = /^(?:[A-Za-z][A-Za-z\d+.-]*:)?\/\/[^/]*|^[a-z]+:/
 
+// YouTube's public ids: without them a link does not say which video or channel it opens. Both are judged on
+// the link as written, never decoded or normalised, so only a plain one on exactly these hosts qualifies, with
+// nothing between host and path (userinfo, a port, a trailing dot). `/shorts/`, `/live/` and `youtu.be/` need
+// nothing here: an id of 11 characters is too short to look opaque.
+const YOUTUBE = String.raw`^https?:\/\/(?:(?:www|m|music)\.)?youtube\.com`
+const YOUTUBE_WATCH = new RegExp(String.raw`${YOUTUBE}\/watch\?([^#]*)`)
+const YOUTUBE_CHANNEL = new RegExp(String.raw`${YOUTUBE}\/channel\/UC[A-Za-z0-9_-]{22}(?=\/|$)`)
+
+/** The `?v=<id>` of a YouTube watch link, or ''. A second `v`, however written, leaves open which one counts: none. */
+function watchedVideo(url: string): string {
+  const videos = YOUTUBE_WATCH.exec(url)?.[1]!.split('&').filter(param => decoded(param.split('=', 1)[0]!) === 'v') ?? []
+
+  return videos.length === 1 && /^v=[A-Za-z0-9_-]{11}$/.test(videos[0]!) ? `?${videos[0]}` : ''
+}
+
 /**
- * A hyperlink target read from a page (an absolute http(s) URL) as the model may see it. Unlike
- * the address bar, which the user sees as typed, a page holds dozens of these, built by the
- * site, so they lose more:
+ * A hyperlink target read from a page (an absolute http(s) URL), or the page's own address where the
+ * address bar shows only its host, as the model may see it. Unlike what the bar shows, which the
+ * user sees too, these are built by the site and may be on nobody's screen, so they lose more:
  * - the query and the fragment, whole: any parameter can carry a token (`state`, `ticket`,
- *   `otp`, `#access_token`), and the path alone says which page a link opens;
+ *   `otp`, `#access_token`), and the path alone says which page a link opens. The one exception is
+ *   the video of a YouTube watch link (`watchedVideo`);
  * - each path segment that looks opaque (a 16+ hex run, or 12+ characters with a credential's
  *   shape: `/reset/9f86d0…`, `/invite/Xk3pQ9vLmN2r`), which becomes `«redacted:path-token»`,
  *   the path counterpart of `url-token`;
  * - and whatever `redactSecrets` finds in the rest (userinfo, vendor keys, JWTs).
- * A segment made only of readable words stays (`readablePathSegment`). A link with no `//` has no
- * host: everything after its scheme, if it has one, is path (`/<token>`, `token/rest`, `mailto:…`).
+ * A segment made only of readable words stays (`readablePathSegment`), and so does a YouTube
+ * channel's id. A link with no `//` has no host: everything after its scheme, if it has one, is
+ * path (`/<token>`, `token/rest`, `mailto:…`).
  * The count is only what `redactSecrets` found. A dropped query or fragment is not counted: it
  * goes whether or not it held a secret, so counting it would report secrets on every `?page=2`.
  * Nor, likewise, is a path token: an opaque segment is hidden because it might be a token, not
@@ -711,7 +728,8 @@ const BEFORE_PATH = /^(?:[A-Za-z][A-Za-z\d+.-]*:)?\/\/[^/]*|^[a-z]+:/
 export function redactLinkTarget(url: string): Redacted {
   const cut = url.search(/[?#]/)
   const { text, count } = redactSecrets(cut < 0 ? url : url.slice(0, cut))
-  const pathStart = BEFORE_PATH.exec(text)?.[0].length ?? 0
+  // A channel's id counts as what comes before the path. Redacting changed none of it: that would have left a sentinel.
+  const pathStart = (YOUTUBE_CHANNEL.exec(text) ?? BEFORE_PATH.exec(text))?.[0].length ?? 0
 
   const path = text
     .slice(pathStart)
@@ -722,5 +740,5 @@ export function redactLinkTarget(url: string): Redacted {
       return held(segment) || !looksOpaque(plain) || readablePathSegment(plain) ? segment : PATH_TOKEN
     })
 
-  return { text: text.slice(0, pathStart) + path.join('/'), count }
+  return { text: text.slice(0, pathStart) + path.join('/') + watchedVideo(url), count }
 }

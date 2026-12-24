@@ -209,31 +209,78 @@ export function urlHost(url: string): string {
   }
 }
 
+/** A host without its trailing dot and a leading `www.`, which Chrome's address bar hides. */
+export const bareHost = (host: string) => host.replace(/\.$/, '').replace(/^www\./, '')
+
+// Nothing but a host: an optional scheme before it, an optional port and slash behind it.
+const HOST_ONLY = /^(https?:\/\/)?[^\s/?#\\@:]+(?::\d{1,5})?\/?$/i
+
+/**
+ * The page's own address where it only completes what the bar shows, else null and the bar's value stands.
+ * Both must be plain web addresses of one origin (`bareHost`, port and, where the bar shows one, scheme; no
+ * userinfo), and the bar must show nothing but its host: a path or query there was seen by the person, and
+ * the link rule the page's address goes through would lose it. A home page has no more to say than the bar.
+ */
+export function pageBehindBar(bar: string, page: string | undefined): URL | null {
+  const shown = HOST_ONLY.exec(bar)
+
+  if (!shown || !page || !URL.canParse(page)) {
+    return null
+  }
+
+  const full = new URL(page)
+  const host = shown[1] ? bar : `${full.protocol}//${bar}`
+
+  if (!/^https?:$/.test(full.protocol) || full.pathname === '/' || full.username || full.password || !URL.canParse(host)) {
+    return null
+  }
+
+  const { hostname, port, protocol } = new URL(host)
+
+  return protocol === full.protocol && port === full.port && bareHost(hostname) === bareHost(full.hostname) ? full : null
+}
+
 /** Why a window is denied: its process is on the list, or a denied name is in its title, app name or URL host. */
 export type WindowDenial = 'process' | 'name'
 
-/** The process list wins: a password manager is named as itself even when its title matched too. */
-export function windowContextDenial(context: ScreenshotWindowContext): WindowDenial | null {
+/**
+ * The process list wins: a password manager is named as itself even when its title matched too. The page's own
+ * address (`page`) denies as the bar's does, also where the two differ.
+ */
+export function windowContextDenial(context: ScreenshotWindowContext, page = ''): WindowDenial | null {
   if (isWindowTextDenied(context.process)) {
     return 'process'
   }
 
-  return [context.title, context.app, context.url ? urlHost(context.url) : ''].some(isWindowNameDenied) ? 'name' : null
+  return [context.title, context.app, urlHost(context.url ?? ''), urlHost(page)].some(isWindowNameDenied) ? 'name' : null
 }
 
-/** `protected`: the app blocks screenshots of the window, so its text is not read either; it comes with no context. */
-export type WindowTextUnavailableReason = 'no-window' | 'elevated' | 'frame-host' | 'protected' | 'timeout' | 'helper-error'
+/**
+ * `protected`: the app blocks screenshots of the window, so its text is not read either; it comes with no context.
+ * `sensitive-site`: the text was read, but the page turned out to be on a site that gives less (`limitByPage`).
+ */
+export type WindowTextUnavailableReason =
+  | 'no-window'
+  | 'elevated'
+  | 'frame-host'
+  | 'protected'
+  | 'sensitive-site'
+  | 'timeout'
+  | 'helper-error'
 
 /**
  * `ok` once the helper identified the window, even with no text (a slow,
  * hung or text-less app, `partial` at its deadline). `unavailable` with a
  * context: the window is known but its text could not be read at all.
+ * `page`: the page's own address, which a browser may shorten to its host in the bar
+ * (`context.url`). It never leaves main as it is: `redactedRead` and `limitByPage` use it.
  */
 export type WindowTextResult =
   | {
       status: 'ok'
       links?: AppshotLink[]
       context: ScreenshotWindowContext
+      page?: string
       text: string
       truncated: boolean
       partial: boolean
@@ -242,7 +289,7 @@ export type WindowTextResult =
   /** Built by main (`minimalRead`), never by the helper: the app's name is all it knows. */
   | { status: 'minimal'; context: ScreenshotWindowContext }
   | { status: 'denied'; by: WindowDenial; process: string; app: string }
-  | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext }
+  | { status: 'unavailable'; reason: WindowTextUnavailableReason; context?: ScreenshotWindowContext; page?: string }
 
 const HELPER_REASONS: readonly WindowTextUnavailableReason[] = ['no-window', 'elevated', 'frame-host', 'protected']
 const SOURCES = ['text-pattern', 'tree', 'mixed', 'none'] as const
@@ -362,18 +409,22 @@ function dropIconPlaceholders(text: string): string {
 function parseKnown(message: Record<string, unknown>, maxChars: number): WindowTextResult | null {
   const { status, reason } = message
   const process = shortString(message.process) ? oneLine(message.process).toLowerCase() : null
+  const address = urlFor(message.page)
+  // As a browser opens it, so that every rule judges one address: `https:\\host\path` is `https://host/path`.
+  const page = address && URL.canParse(address) ? new URL(address).href : address
+  const known = process ? { context: contextFor(message, process), ...(page ? { page } : {}) } : null
 
   if (status === 'unavailable') {
     return HELPER_REASONS.includes(reason as WindowTextUnavailableReason)
       ? {
           status,
           reason: reason as WindowTextUnavailableReason,
-          ...(process ? { context: contextFor(message, process) } : {})
+          ...known
         }
       : null
   }
 
-  if (!process) {
+  if (!process || !known) {
     return null
   }
 
@@ -401,7 +452,7 @@ function parseKnown(message: Record<string, unknown>, maxChars: number): WindowT
 
   return {
     status,
-    context: contextFor(message, process),
+    ...known,
     ...(message.links ? { links: parseLinks(message.links) } : {}),
     // Whitespace-only text is no text.
     text: kept.trim() ? kept : '',
@@ -439,7 +490,7 @@ export function parseWindowTextResult(stdout: string, maxChars = SCREENSHOT_TEXT
     return result
   }
 
-  const by = windowContextDenial(result.context)
+  const by = windowContextDenial(result.context, 'page' in result ? result.page : undefined)
 
   return by ? { status: 'denied', by, process: result.context.process, app: result.context.app } : result
 }
@@ -622,12 +673,22 @@ export async function readSiteUrl({
  * A known window's read as the renderer gets it: title, URL and text redacted here, the one
  * choke point, so no credential the window showed crosses IPC. The URL also loses its fragment;
  * a link target loses its query, its fragment and every opaque path segment (`redactLinkTarget`).
+ * Where the bar shows only the host, the URL is the page's own address (`pageBehindBar`), and as the
+ * person did not see the rest of it, it loses what a link target does.
  */
-function redactedRead(context: ScreenshotWindowContext, text: string, truncated: boolean, targets: AppshotLink[] = []) {
+function redactedRead(
+  context: ScreenshotWindowContext,
+  page: string | undefined,
+  text: string,
+  truncated: boolean,
+  targets: AppshotLink[] = []
+) {
   const app = redactSecrets(context.app)
   const process = redactSecrets(context.process)
   const title = redactSecrets(context.title)
-  const url = context.url === undefined ? undefined : redactUrl(context.url)
+  const bar = context.url ?? ''
+  const full = pageBehindBar(bar, page)
+  const url = full ? redactLinkTarget(full.href) : redactUrl(bar)
   const body = redactSecrets(text)
   const links: AppshotLink[] = []
   const seen = new Set<string>()
@@ -644,23 +705,24 @@ function redactedRead(context: ScreenshotWindowContext, text: string, truncated:
 
   return {
     ok: true as const,
-    context: { app: app.text, process: process.text, title: title.text, ...(url?.text ? { url: url.text } : {}) },
+    context: { app: app.text, process: process.text, title: title.text, ...(url.text ? { url: url.text } : {}) },
     ...(links.length ? { links } : {}),
     text: body.text,
     truncated,
-    redactions: app.count + process.count + title.count + (url?.count ?? 0) + body.count + count
+    redactions: app.count + process.count + title.count + url.count + body.count + count
   }
 }
 
 /** What the renderer may learn: the window's context and text, or why there is none. Never the process path. */
 export function toScreenshotTextResult(result: WindowTextResult, level?: AppshotOptions['level']): ScreenshotTextResult {
   if (level === 'image') {return { ok: false, reason: 'disabled' }}
+  const page = 'page' in result ? result.page : undefined
   if (result.status === 'minimal' || (result.status !== 'denied' && result.context && level === 'info')) {
-    return { ...redactedRead(result.context!, '', false), infoOnly: true }
+    return { ...redactedRead(result.context!, page, '', false), infoOnly: true }
   }
   switch (result.status) {
     case 'ok':
-      return { ...redactedRead(result.context, result.text, result.truncated, result.links),
+      return { ...redactedRead(result.context, page, result.text, result.truncated, result.links),
         ...(result.partial && result.text ? { partial: true as const } : {}),
         ...(level && !result.text ? { notice: 'unavailable' as const } : {}) }
     case 'denied':
@@ -669,9 +731,16 @@ export function toScreenshotTextResult(result: WindowTextResult, level?: Appshot
         ? { ok: false, reason: 'denied-name' }
         : { ok: false, reason: 'denied', app: redactSecrets(result.app).text }
     case 'unavailable':
-      if (level && result.context) {return { ...redactedRead(result.context, '', false), notice: result.reason === 'elevated' ? 'elevated' : 'unavailable' }}
+      if (level && result.context) {
+        return {
+          ...redactedRead(result.context, page, '', false),
+          // Withheld, not unavailable: the person hears that it is missing, the model no hint to fetch it.
+          ...(result.reason === 'sensitive-site' ? { infoOnly: true as const } : {}),
+          notice: result.reason === 'elevated' ? 'elevated' : 'unavailable'
+        }
+      }
       // A known window still goes out with an empty body; only an unknown one is unavailable.
-      return result.context ? redactedRead(result.context, '', false) : { ok: false, reason: 'unavailable' }
+      return result.context ? redactedRead(result.context, page, '', false) : { ok: false, reason: 'unavailable' }
   }
 }
 

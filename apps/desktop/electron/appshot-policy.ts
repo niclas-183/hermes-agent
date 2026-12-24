@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process'
 
 import {
+  bareHost,
   isPasswordManagerName,
   isSystemWindowName,
   PASSWORD_MANAGER_PROCESSES,
   SYSTEM_WINDOW_PROCESSES,
   urlHost,
-  WINDOW_GUARD_ARGS
+  WINDOW_GUARD_ARGS,
+  type WindowTextResult
 } from './command-screenshot-text'
 import {
   type AppshotAnswer,
@@ -142,9 +144,6 @@ function firstSegment({ pathname }: URL): string | null {
   }
 }
 
-/** Chrome's address bar hides a leading `www.`, so an entry with one must match without it. */
-const bareHost = (host: string) => host.replace(/^www\./, '')
-
 /**
  * The site entry `url` is on, or null. `url` is an address bar's value, with or without a scheme
  * (`web.whatsapp.com/` as Chrome shows it). The host must equal the entry's (one trailing dot and one
@@ -155,7 +154,7 @@ const bareHost = (host: string) => host.replace(/^www\./, '')
 export function matchSite(url: string, entries: readonly string[]): string | null {
   const parsed = parseAddress(url)
   if (!parsed || !isWeb(parsed)) {return null}
-  const host = bareHost(parsed.hostname.toLowerCase().replace(/\.$/, ''))
+  const host = bareHost(parsed.hostname)
   const segment = firstSegment(parsed)
   return entries.find(item => {
     if (!site(item)) {return false}
@@ -360,6 +359,27 @@ export function windowGuard({ process = '', app = '', guard }: ScreenshotWindow)
   return guard || isPasswordManagerName(app) || PASSWORD_MANAGER_PROCESSES.includes(process) ? 'password' : null
 }
 
+/** The least of several scopes; everything when there is none. */
+const narrowest = (scopes: AppshotScope[]): AppshotScope =>
+  scopes.includes('minimal') ? 'minimal' : scopes.includes('info') ? 'info' : 'full'
+
+/**
+ * What of a read may go out once the page's own address (`page`) counts too. Consent goes by the address bar, which
+ * may show less: Helium shows `discord.com` for a page in `discord.com/channels`. So a site on the list that only the
+ * page's address is on narrows the approved `scope` to its own: the stored one, or `minimal` while it still asks, as
+ * nobody was asked about it. One the bar's address is on as well was decided before the capture and stays as
+ * answered. What is held back is `unavailable`, so whoever expected text hears that it is missing.
+ */
+export function limitByPage(read: WindowTextResult, scope: AppshotScope, options: AppshotOptions): WindowTextResult {
+  if ((read.status !== 'ok' && read.status !== 'unavailable') || !read.context || !read.page) {return read}
+  const { context, page } = read
+  const unseen = options.sensitive.filter(item => matchSite(page, [item]) !== null && matchSite(context.url ?? '', [item]) === null)
+  const limit = narrowest([scope, ...unseen.map(item => options.allowed.includes(item) ? entryScope(options, item) : 'minimal')])
+  if (limit === scope) {return read}
+  const { app, process } = context
+  return { status: 'unavailable', reason: 'sensitive-site', ...(limit === 'minimal' ? { context: { app, process, title: '' } } : { context, page }) }
+}
+
 /** What to ask about the target, if anything, and the entry an "always" stores. */
 interface AppshotQuestion {
   prompt: AppshotPrompt | null
@@ -389,8 +409,7 @@ function sensitiveQuestion(target: ScreenshotWindow, name: string, options: Apps
   const matched = url ? matchSite(url, pending) : null
   const unreadable = url !== undefined && !(url && isPlainAddress(url))
   const applying = limitedSites(options).filter(item => (unreadable && !matched) || (!!url && matchSite(url, [item]) !== null))
-  const scopes = [name, ...applying].map(item => entryScope(options, item))
-  const scope = scopes.includes('minimal') ? 'minimal' : scopes.includes('info') ? 'info' : 'full'
+  const scope = narrowest([name, ...applying].map(item => entryScope(options, item)))
   const level = scope === 'info' && options.level === 'full' ? 'info' : options.level
   const choice = scope !== 'minimal' && level !== 'image'
   if (unreadable && !matched && pending.length > 0)

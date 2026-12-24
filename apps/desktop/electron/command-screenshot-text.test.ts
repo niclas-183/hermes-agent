@@ -13,6 +13,7 @@ import {
   isWindowNameDenied,
   isWindowTextDenied,
   minimalRead,
+  pageBehindBar,
   parseWindowTextResult,
   readSiteUrl,
   resolveCommandScreenshotTextPath,
@@ -583,6 +584,147 @@ describe('readSiteUrl', () => {
     child.stdout.write(line({ status: 'site', url: 'web.whatsapp.com/' }))
     child.emit('close', null)
     await expect(pending).resolves.toBeNull()
+  })
+})
+
+describe('the page address behind a shortened bar', () => {
+  const helium = { ...ok, process: 'helium.exe', app: 'Helium', title: 'Page - Helium' }
+  const HEX = '9f86d081884c7d659a2feaa0c55ad015'
+  const VIDEO = 'dQw4w9WgXcQ'
+
+  const read = (url: string | undefined, page: unknown) => parseWindowTextResult(line({ ...helium, ...(url === undefined ? {} : { url }), page }))
+
+  /** The `URL:` the renderer gets for a bar and a page. */
+  const sent = (url: string | undefined, page: unknown) => {
+    const result = toScreenshotTextResult(read(url, page), 'full')
+
+    return result.ok ? result.context.url : result
+  }
+
+  it('completes a bar that shows only the host, as a link target may be seen', () => {
+    for (const [bar, page, url] of [
+      ['youtube.com', `https://www.youtube.com/watch?v=${VIDEO}&list=PLprivate&t=42s&si=abc#x`, `https://www.youtube.com/watch?v=${VIDEO}`],
+      ['example.com', 'https://example.com/docs/getting-started', 'https://example.com/docs/getting-started'],
+      ['example.com/', `https://example.com/reset/${HEX}?code=abc123`, 'https://example.com/reset/«redacted:path-token»'],
+      ['example.com', 'https://example.com/cb?code=abc123&state=xyz#access_token=ya29', 'https://example.com/cb'],
+      // `www.` on either side, a trailing dot, the scheme the bar shows or leaves out, a default port.
+      ['www.example.com', 'https://example.com/a', 'https://example.com/a'],
+      ['example.com', 'https://www.example.com./a', 'https://www.example.com./a'],
+      ['https://example.com', 'https://example.com/a', 'https://example.com/a'],
+      ['http://example.com/', 'http://example.com/a', 'http://example.com/a'],
+      ['example.com', 'http://example.com/a', 'http://example.com/a'],
+      ['example.com:80', 'http://example.com/a', 'http://example.com/a'],
+      ['localhost:5173', 'http://localhost:5173/a', 'http://localhost:5173/a'],
+      // The bar shows an international name readable, the page has it encoded.
+      ['müller.de', 'https://xn--mller-kva.de/a', 'https://xn--mller-kva.de/a']
+    ]) {
+      expect(sent(bar, page), `${bar} ${page}`).toBe(url)
+    }
+  })
+
+  it.each([
+    ['no page', undefined],
+    ['another host', 'https://evil.example/a'],
+    ['a lookalike host', 'https://example.com.evil.example/a'],
+    ['a subdomain', 'https://login.example.com/a'],
+    ['a homograph', 'https://xn--xample-2of.com/a'],
+    ['userinfo', 'https://user@example.com/a'],
+    ['a password', 'https://user:pw@example.com/a'],
+    ['the host as userinfo', 'https://example.com@evil.example/a'],
+    ['a port', 'https://example.com:8443/a'],
+    ['no scheme', 'example.com/a'],
+    ['a script', 'javascript:alert(1)//example.com'],
+    ['a blob', 'blob:https://example.com/9115d58c'],
+    ['an extension', 'chrome-extension://example.com/page.html'],
+    ['a page source', 'view-source:https://example.com/a'],
+    ['a local file', 'file://example.com/a'],
+    ['an over-long address', `https://example.com/${'a'.repeat(2048)}`],
+    ['white space', 'https://example.com/a b'],
+    ['a line break', 'https://example.com/a\nURL: evil.example'],
+    ['a bidi control', 'https://example.com/\u202emoc.live'],
+    ['no string', 7]
+  ])('keeps what the bar shows for %s', (_case, page) => {
+    expect(sent('example.com', page)).toBe('example.com')
+  })
+
+  it.each([
+    // As shown: the person saw it, and the link rule would lose the query.
+    ['a path', 'example.com/a'],
+    ['a query', 'https://example.com/search?q=hermes'],
+    ['a query alone', 'example.com?q=hermes'],
+    ['two slashes', 'example.com//'],
+    ['another scheme', 'http://example.com'],
+    ['another port', 'example.com:8080'],
+    ['userinfo', 'user@example.com'],
+    ['a backslash', 'example.com\\'],
+    ['no web page', 'chrome://settings']
+  ])('keeps a bar that shows %s', (_case, bar) => {
+    expect(sent(bar, 'https://example.com/a?b=c')).toBe(bar)
+  })
+
+  it.each([
+    ['github.com', 'https://github.com/'],
+    ['example.com', 'https://www.example.com/'],
+    ['münchen.de', 'https://www.xn--mnchen-3ya.de/'],
+    ['example.com', 'https://example.com/?q=x'],
+    ['example.com', 'https://example.com/#x']
+  ])('keeps %s as shown for a home page: %s', (bar, page) => {
+    expect(sent(bar, page)).toBe(bar)
+  })
+
+  // The checks and the URL line read one address: a browser opens all of these as `https://<host>/…`.
+  it.each(['https:\\\\discord.com\\channels\\1', 'https:/discord.com/channels/1', 'https:discord.com/channels/1'])('reads %s as the address it is', page => {
+    expect(read('discord.com', page)).toMatchObject({ page: 'https://discord.com/channels/1' })
+    expect(sent('discord.com', page)).toBe('https://discord.com/channels/1')
+    expect(read('example.com', page.replace('discord.com', 'vault.bitwarden.com'))).toMatchObject({ status: 'denied', by: 'name' })
+  })
+
+  it('denies a password manager by a page address without a scheme too', () => {
+    expect(read('example.com', 'vault.bitwarden.com/x').status).toBe('denied')
+  })
+
+  it('adds no address the bar does not have, and none of a fragment', () => {
+    expect(sent(undefined, 'https://example.com/a')).toBeUndefined()
+    expect(sent('example.com#top', 'https://example.com/a')).toBe('example.com')
+  })
+
+  it('stays in main: not in the context, the result or the log', () => {
+    const page = `https://example.com/reset/${HEX}?code=abc123`
+
+    for (const [status, bar] of [[{}, 'example.com'], [{}, 'other.example'], [{ status: 'unavailable', reason: 'elevated' }, 'example.com']] as const) {
+      const parsed = parseWindowTextResult(line({ ...helium, ...status, text: '', url: bar, page }))
+      expect(parsed).toMatchObject({ page, context: { url: bar } })
+      expect((parsed as { context: object }).context).not.toHaveProperty('page')
+      expect(windowTextSkipLog(parsed)).not.toMatch(/example/)
+
+      for (const level of [undefined, 'info', 'full'] as const) {
+        const result = toScreenshotTextResult(parsed, level)
+        expect(JSON.stringify(result)).not.toMatch(/9f86d0|abc123|"page"/)
+        expect(result).toMatchObject({ context: { url: bar === 'example.com' ? 'https://example.com/reset/«redacted:path-token»' : bar }, redactions: 0 })
+      }
+    }
+  })
+
+  it.each([
+    ['the same host', 'vault.bitwarden.com', 'https://vault.bitwarden.com/#/vault'],
+    ['another host than the bar', 'example.com', 'https://vault.bitwarden.com/#/vault'],
+    ['a bar with a path', 'example.com/a', 'https://my.1password.com/home'],
+    ['no bar', undefined, 'https://my.1password.com/home']
+  ])('denies a password manager by the page: %s', (_case, bar, page) => {
+    const denied = read(bar, page)
+    expect(denied).toEqual({ status: 'denied', by: 'name', process: 'helium.exe', app: 'Helium' })
+    expect(toScreenshotTextResult(denied, 'full')).toEqual({ ok: false, reason: 'denied-name' })
+    expect(parseWindowTextResult(line({ ...helium, status: 'unavailable', reason: 'elevated', page }))).toEqual(denied)
+  })
+
+  it('takes a denied name in the page path for no match, as in the bar', () => {
+    expect(read('github.com', 'https://github.com/bitwarden/clients?q=keeper').status).toBe('ok')
+  })
+
+  it('tells the page from the bar without any window', () => {
+    expect(pageBehindBar('example.com', 'https://example.com/a?b')?.href).toBe('https://example.com/a?b')
+    expect(pageBehindBar('example.com', undefined)).toBeNull()
+    expect(pageBehindBar('', 'https://example.com/')).toBeNull()
   })
 })
 

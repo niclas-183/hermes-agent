@@ -370,6 +370,146 @@ describe('redactLinkTarget', () => {
   })
 })
 
+// The public ids of YouTube: a link without them does not say which video or channel it opens.
+describe('redactLinkTarget on YouTube', () => {
+  const VIDEO = 'dQw4w9WgXcQ'
+  const CHANNEL = 'UCuAXFkgsw1L7' + 'xaCfnd5JJOw'
+  const INVITE_ID = 'Xk3pQ9vLmN2r' + 'T7wB'
+  const TOKEN = s('path-token')
+
+  // Twice: what is kept must still be kept, and nothing counted, when the output is redacted again.
+  const expectLink = (url: string, text: string) => {
+    expect(redactLinkTarget(url), url).toEqual({ text, count: 0 })
+    expect(redactLinkTarget(text), text).toEqual({ text, count: 0 })
+  }
+
+  it('keeps the video of a watch link and nothing else of its query', () => {
+    for (const host of ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']) {
+      for (const scheme of ['https', 'http']) {
+        const video = `${scheme}://${host}/watch?v=${VIDEO}`
+
+        for (const rest of ['', '&list=PLprivate0123456789&si=AbCdEf012345&t=42s&pp=ygUEdGVzdA', '&', '#t=42', '&x=1#v=AAAAAAAAAAA', '&V=other']) {
+          expectLink(video + rest, video)
+        }
+
+        expectLink(`${scheme}://${host}/watch?app=desktop&list=RDMM&v=${VIDEO}&index=2`, video)
+      }
+    }
+
+    for (const id of ['-_-_-_-_-_-', '00000000000', 'abcdefghijk']) {
+      expectLink(`https://www.youtube.com/watch?v=${id}&t=1`, `https://www.youtube.com/watch?v=${id}`)
+    }
+  })
+
+  it('keeps a channel, and hides what looks like a token behind it', () => {
+    for (const host of ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']) {
+      const channel = `https://${host}/channel/${CHANNEL}`
+
+      expectLink(channel, channel)
+      expectLink(`${channel}/videos?si=AbCdEf012345#x`, `${channel}/videos`)
+      expectLink(`${channel}?sub_confirmation=1`, channel)
+      expectLink(`${channel}/${INVITE_ID}/x`, `${channel}/${TOKEN}/x`)
+      expectLink(`${channel}/${CHANNEL}`, `${channel}/${TOKEN}`)
+    }
+
+    expect(redactLinkTarget(`https://www.youtube.com/channel/${CHANNEL}/${GITHUB}`)).toEqual({
+      text: `https://www.youtube.com/channel/${CHANNEL}/${s('github-token')}`,
+      count: 1
+    })
+  })
+
+  // Eleven characters are no opaque segment (`looksOpaque`), so these need no allowance.
+  it.each(['https://www.youtube.com/shorts/', 'https://www.youtube.com/live/', 'https://youtu.be/'])('keeps the video of %s', base => {
+    expectLink(`${base}${VIDEO}?si=AbCdEf012345&t=3#x`, `${base}${VIDEO}`)
+    expectLink(`${base}${VIDEO}q9`, `${base}${TOKEN}`)
+  })
+
+  it.each([
+    // Not one of the hosts, or not only a host before the path.
+    [`https://youtube.com.evil.example/watch?v=${VIDEO}`, 'https://youtube.com.evil.example/watch'],
+    [`https://notyoutube.com/watch?v=${VIDEO}`, 'https://notyoutube.com/watch'],
+    [`https://accounts.youtube.com/watch?v=${VIDEO}`, 'https://accounts.youtube.com/watch'],
+    [`https://youtu.be/watch?v=${VIDEO}`, 'https://youtu.be/watch'],
+    [`https://youtube.com./watch?v=${VIDEO}`, 'https://youtube.com./watch'],
+    [`https://youtube.com:443/watch?v=${VIDEO}`, 'https://youtube.com:443/watch'],
+    [`https://youtube.com@evil.example/watch?v=${VIDEO}`, 'https://youtube.com@evil.example/watch'],
+    [`https://u@youtube.com/watch?v=${VIDEO}`, 'https://u@youtube.com/watch'],
+    [`https://evil.example\\@youtube.com/watch?v=${VIDEO}`, 'https://evil.example\\@youtube.com/watch'],
+    [`https://youtube.com\\@evil.example/watch?v=${VIDEO}`, 'https://youtube.com\\@evil.example/watch'],
+    [`https:\\\\youtube.com/watch?v=${VIDEO}`, 'https:\\\\youtube.com/watch'],
+    [`https://youtube.com\\watch?v=${VIDEO}`, 'https://youtube.com\\watch'],
+    [`https://evil.example/https://youtube.com/watch?v=${VIDEO}`, 'https://evil.example/https://youtube.com/watch'],
+    [`https://evil.example/?u=https://youtube.com/watch?v=${VIDEO}`, 'https://evil.example/'],
+    [`https://youtube%2ecom/watch?v=${VIDEO}`, 'https://youtube%2ecom/watch'],
+    [`//youtube.com/watch?v=${VIDEO}`, '//youtube.com/watch'],
+    [`youtube.com/watch?v=${VIDEO}`, 'youtube.com/watch'],
+    [`ftp://youtube.com/watch?v=${VIDEO}`, 'ftp://youtube.com/watch'],
+    [` https://youtube.com/watch?v=${VIDEO}`, ' https://youtube.com/watch'],
+    // Not the watch page.
+    [`https://youtube.com/watch/?v=${VIDEO}`, 'https://youtube.com/watch/'],
+    [`https://youtube.com//watch?v=${VIDEO}`, 'https://youtube.com//watch'],
+    [`https://youtube.com/WATCH?v=${VIDEO}`, 'https://youtube.com/WATCH'],
+    [`https://youtube.com/%77atch?v=${VIDEO}`, 'https://youtube.com/%77atch'],
+    [`https://youtube.com/x/../watch?v=${VIDEO}`, 'https://youtube.com/x/../watch'],
+    [`https://youtube.com/watch;a?v=${VIDEO}`, 'https://youtube.com/watch;a'],
+    [`https://youtube.com/watch_videos?v=${VIDEO}`, 'https://youtube.com/watch_videos'],
+    [`https://youtube.com/?v=${VIDEO}`, 'https://youtube.com/'],
+    [`https://youtube.com?v=${VIDEO}`, 'https://youtube.com'],
+    [`https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com&v=${VIDEO}`, 'https://www.youtube.com/redirect'],
+    [`https://youtube.com/watch#?v=${VIDEO}`, 'https://youtube.com/watch'],
+    // No single, plain id.
+    ['https://youtube.com/watch', 'https://youtube.com/watch'],
+    ['https://youtube.com/watch?v=', 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO.slice(1)}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}a`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}%20`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}\n`, 'https://youtube.com/watch'],
+    ['https://youtube.com/watch?v=dQw4w9WgXc%51', 'https://youtube.com/watch'],
+    ['https://youtube.com/watch?v=dQw4w9Wg%51', 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?%76=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?V=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v[]=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO};list=x`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?list=x;v=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?list=x?v=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}&v=${VIDEO}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}&%76=AAAAAAAAAAA`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}&v`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${GITHUB}`, 'https://youtube.com/watch'],
+    [`https://youtube.com/watch?v=${VIDEO}=${GITHUB}`, 'https://youtube.com/watch'],
+    // No channel id, or no channel page.
+    [`https://youtube.com/channel/${CHANNEL}a`, `https://youtube.com/channel/${TOKEN}`],
+    [`https://youtube.com/channel/${CHANNEL.slice(0, -1)}`, `https://youtube.com/channel/${TOKEN}`],
+    [`https://youtube.com/channel/HC${CHANNEL.slice(2)}`, `https://youtube.com/channel/${TOKEN}`],
+    [`https://youtube.com/channel/%55C${CHANNEL.slice(2)}`, `https://youtube.com/channel/${TOKEN}`],
+    [`https://youtube.com/channel/${CHANNEL};x`, `https://youtube.com/channel/${TOKEN}`],
+    [`https://youtube.com//channel/${CHANNEL}`, `https://youtube.com//channel/${TOKEN}`],
+    [`https://youtube.com/x/channel/${CHANNEL}`, `https://youtube.com/x/channel/${TOKEN}`],
+    [`https://youtu.be/channel/${CHANNEL}`, `https://youtu.be/channel/${TOKEN}`],
+    [`https://youtube.com:443/channel/${CHANNEL}`, `https://youtube.com:443/channel/${TOKEN}`],
+    [`https://youtube.com.evil.example/channel/${CHANNEL}`, `https://youtube.com.evil.example/channel/${TOKEN}`],
+    [`https://evil.example/https://youtube.com/channel/${CHANNEL}`, `https://evil.example/https://youtube.com/channel/${TOKEN}`]
+  ])('gives %j no allowance', (url, text) => {
+    expectLink(url, text)
+  })
+
+  it('hides a password before a YouTube host as before any other', () => {
+    expect(redactLinkTarget(`https://u:p@youtube.com/watch?v=${VIDEO}`)).toEqual({
+      text: `https://u:${s('url-password')}@youtube.com/watch`,
+      count: 1
+    })
+  })
+
+  it('stays linear on a hostile query and path', () => {
+    const inputs = ['v=&', '%76=&', '&', 'v', '%', ';v=', '?v='].map(unit => `https://youtube.com/watch?${unit.repeat(200_000 / unit.length)}`)
+    inputs.push(`https://youtube.com/channel/${'UC'.repeat(100_000)}`, `https://youtube.com/channel/${CHANNEL}${'/a'.repeat(100_000)}`)
+    const start = performance.now()
+    inputs.forEach(url => redactLinkTarget(url))
+
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Properties over generated inputs (seeded, so a failure reproduces)
 // ---------------------------------------------------------------------------

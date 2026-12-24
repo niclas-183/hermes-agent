@@ -13,6 +13,7 @@ import {
   approveAppshot,
   changeOptions,
   grabPolicy,
+  limitByPage,
   protectedFailure,
   readOptions,
   savedOptions,
@@ -996,7 +997,7 @@ export function installCommandScreenshot({
     }
 
     // A level change drops every job, so a job's scope is never above the level.
-    return toScreenshotTextResult(result, job.scope === 'info' ? 'info' : options.level)
+    return toScreenshotTextResult(limitByPage(result, job.scope, options), job.scope === 'info' ? 'info' : options.level)
   })
   handle('permission', async (_event, kind) => {
     if (!mac) {

@@ -861,6 +861,41 @@ describe('screenshot window text', () => {
     expect($notifications.get()).toEqual([])
   })
 
+  // A sensitive site only the page's own address showed: the text was promised, then withheld.
+  it.each([
+    ['only the app name', { app: 'Helium', process: 'helium.exe', title: '' }],
+    ['title and address', { app: 'Helium', process: 'helium.exe', title: 'general', url: 'https://discord.com/channels/1' }]
+  ])('tells the person, not the model, that text was withheld and %s is left', async (_case, context) => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app: 'Helium', text: true })
+    captureText.mockResolvedValue({ ok: true, context, text: '', truncated: false, redactions: 0, infoOnly: true, notice: 'unavailable' })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]).toMatchObject({ kind: 'info', message: copy.textUnavailable })
+    expect(onAttachText).toHaveBeenCalledOnce()
+    expect(onAttachText.mock.calls[0]![0]).toContain('App: Helium')
+    expect(onAttachText.mock.calls[0]![0]).not.toMatch(/not available|fetched/)
+  })
+
+  it('says why withheld text is missing when the settings changed meanwhile', async () => {
+    bridge()
+    capture.mockResolvedValue({ ok: true, png: new Uint8Array([1]), app: 'Helium', text: true })
+    const context = { app: 'Helium', process: 'helium.exe', title: '' }
+    onAttachText.mockImplementationOnce(async () => {
+      statusListeners.forEach(listener => listener({ enabled: false } as ScreenshotStatus))
+
+      return false
+    })
+    captureText.mockResolvedValue({ ok: true, context, text: '', truncated: false, redactions: 0, infoOnly: true, notice: 'unavailable' })
+    mount('main', 'primary')
+    fire('gesture')
+
+    await waitFor(() => expect($notifications.get()).toHaveLength(1))
+    expect($notifications.get()[0]!.message).toBe(appshotCopy('en').textContextChanged)
+  })
+
   it.each([
     ['a messaging chat takes no file', async (options?: { onMessagingChat?: () => void }) => (options?.onMessagingChat?.(), true)],
     ['its file could not be saved', async () => false]

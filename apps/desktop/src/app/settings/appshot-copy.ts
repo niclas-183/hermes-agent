@@ -71,7 +71,7 @@ const en = {
   full: 'Full context',
   pictureOnly: 'Just the picture, like a normal screenshot.',
   metadata:
-    'The picture plus app name, window title and, in browsers, the web address. Hermes reads only the title and address bar.',
+    'The picture plus app name, window title and, in browsers, the web address. Hermes reads only the window title and the web address.',
   content:
     'Everything Hermes can read in the window: its text, including messages outside the visible area, and where its links lead.',
   includes: 'Includes',
@@ -255,7 +255,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'Voller Kontext',
     pictureOnly: 'Nur das Bild, wie ein normaler Screenshot.',
     metadata:
-      'Das Bild plus App-Name, Fenstertitel und im Browser die Webadresse. Hermes liest nur Titel- und Adressleiste.',
+      'Das Bild plus App-Name, Fenstertitel und im Browser die Webadresse. Hermes liest nur den Fenstertitel und die Webadresse.',
     content:
       'Alles, was Hermes im Fenster lesen kann: den Text, auch Nachrichten außerhalb des sichtbaren Bereichs, und wohin die Links führen.',
     includes: 'Enthält',
@@ -433,7 +433,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'Contexto completo',
     pictureOnly: 'Solo la imagen, como una captura normal.',
     metadata:
-      'La imagen más el nombre de la app, el título de la ventana y, en navegadores, la dirección web. Hermes solo lee la barra de título y la de direcciones.',
+      'La imagen más el nombre de la app, el título de la ventana y, en navegadores, la dirección web. Hermes solo lee el título de la ventana y la dirección web.',
     content:
       'Todo lo que Hermes puede leer en la ventana: su texto, incluso mensajes fuera de la zona visible, y adónde llevan sus enlaces.',
     includes: 'Incluye',
@@ -610,7 +610,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'Contexte complet',
     pictureOnly: 'Seulement l’image, comme une capture normale.',
     metadata:
-      'L’image, plus le nom de l’appli, le titre de la fenêtre et, dans un navigateur, l’adresse web. Hermes ne lit que la barre de titre et la barre d’adresse.',
+      'L’image, plus le nom de l’appli, le titre de la fenêtre et, dans un navigateur, l’adresse web. Hermes ne lit que le titre de la fenêtre et l’adresse web.',
     content:
       'Tout ce que Hermes peut lire dans la fenêtre : son texte, même les messages hors de la zone visible, et la destination de ses liens.',
     includes: 'Comprend',
@@ -788,7 +788,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'Весь контекст',
     pictureOnly: 'Только изображение, как обычный снимок экрана.',
     metadata:
-      'Изображение, а также название приложения, заголовок окна и в браузере веб-адрес. Hermes читает только строку заголовка и адресную строку.',
+      'Изображение, а также название приложения, заголовок окна и в браузере веб-адрес. Hermes читает только заголовок окна и веб-адрес.',
     content:
       'Всё, что Hermes может прочитать в окне: текст, включая сообщения за пределами видимой области, и куда ведут ссылки.',
     includes: 'Включает',
@@ -965,7 +965,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'すべての情報',
     pictureOnly: '通常のスクリーンショットと同じく、画像のみです。',
     metadata:
-      '画像に加えて、アプリ名、ウィンドウのタイトル、ブラウザーでは Web アドレス。読み取るのはタイトルバーとアドレスバーだけです。',
+      '画像に加えて、アプリ名、ウィンドウのタイトル、ブラウザーでは Web アドレス。読み取るのはウィンドウのタイトルと Web アドレスだけです。',
     content: 'Hermes がウィンドウから読み取れるすべて：表示範囲外のメッセージも含むテキストと、リンク先。',
     includes: '含まれるもの',
     after: '撮影後',
@@ -1138,7 +1138,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     info: '截图和应用信息',
     full: '完整上下文',
     pictureOnly: '仅图片，和普通截图一样。',
-    metadata: '图片，外加应用名称、窗口标题，以及浏览器中的网址。Hermes 只读取标题栏和地址栏。',
+    metadata: '图片，外加应用名称、窗口标题，以及浏览器中的网址。Hermes 只读取窗口标题和网址。',
     content: 'Hermes 能在窗口中读取的一切：文本（包括可视区域外的消息）以及链接指向的地址。',
     includes: '包含',
     after: '截图后',
@@ -1309,7 +1309,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     info: '截圖和應用程式資訊',
     full: '完整情境',
     pictureOnly: '只有圖片，和一般截圖相同。',
-    metadata: '圖片，加上應用程式名稱、視窗標題，以及瀏覽器中的網址。Hermes 只讀取標題列和網址列。',
+    metadata: '圖片，加上應用程式名稱、視窗標題，以及瀏覽器中的網址。Hermes 只讀取視窗標題和網址。',
     content: 'Hermes 能在視窗中讀取的一切：文字（包括可見區域外的訊息）以及連結指向的網址。',
     includes: '包含',
     after: '截圖後',
@@ -1482,7 +1482,7 @@ const COPY: Record<BundledLocale, typeof en> = {
     full: 'السياق الكامل',
     pictureOnly: 'الصورة فقط، مثل لقطة شاشة عادية.',
     metadata:
-      'الصورة مع اسم التطبيق وعنوان النافذة، وعنوان الويب في المتصفحات. لا يقرأ Hermes إلا شريط العنوان وشريط الرابط.',
+      'الصورة مع اسم التطبيق وعنوان النافذة، وعنوان الويب في المتصفحات. لا يقرأ Hermes إلا عنوان النافذة وعنوان الويب.',
     content: 'كل ما يستطيع Hermes قراءته في النافذة: نصها، بما فيه الرسائل خارج المنطقة الظاهرة، ووجهات روابطها.',
     includes: 'يتضمن',
     after: 'بعد الالتقاط',

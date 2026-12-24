@@ -2,7 +2,8 @@
 // screenshot gesture, only when the user opted in to window text: it reads the
 // text one window exposes through UI Automation and prints ONE JSON line,
 // with the window's context: process, app name, title and, for a browser, the
-// address bar's value. With --level site (a browser, before the sensitive-site
+// address bar's value and, where that is only a host, the page's own address.
+// With --level site (a browser, before the sensitive-site
 // question, at every level) it prints only the address bar's value. A window whose
 // app blocks screenshots of it gives neither (Unprotected). Passive
 // and read-only: no window, no focus change, no scrolling, no input, and no
@@ -28,6 +29,10 @@ internal sealed class WindowContext
     private readonly object gate = new object();
     private readonly string process, app, title;
     private string url;
+    // The page's own address, beside a Url that is only a host. Set and read across threads as Url is.
+    internal volatile string Page;
+    // Whether Url may be such a host (AddressBar.Shortened). The worker thread's alone.
+    internal bool Shortened;
 
     internal WindowContext(string process, string app, string title)
     {
@@ -43,13 +48,29 @@ internal sealed class WindowContext
         set { lock (gate) url = value; }
     }
 
+    // Reads Page from an element, once and only where Url needs it. An error costs that address, never the text.
+    // Only a web address counts: docked developer tools are a document too, and may come before the page.
+    internal void ReadPage(Func<AutomationElement, string> read, AutomationElement from)
+    {
+        if (!Shortened || Page != null) return;
+        try
+        {
+            string page = read(from);
+            if (page != null && (page.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                page.StartsWith("http://", StringComparison.OrdinalIgnoreCase))) Page = page;
+        }
+        catch (Exception) { }
+    }
+
     internal string Json()
     {
         string address = Url;
+        string page = Page;
         return "\"process\":" + CommandScreenshotText.Quote(process) +
             ",\"app\":" + CommandScreenshotText.Quote(app) +
             ",\"title\":" + CommandScreenshotText.Quote(title) +
-            (address == null ? "" : ",\"url\":" + CommandScreenshotText.Quote(address));
+            (address == null ? "" : ",\"url\":" + CommandScreenshotText.Quote(address)) +
+            (page == null ? "" : ",\"page\":" + CommandScreenshotText.Quote(page));
     }
 }
 
@@ -162,6 +183,7 @@ internal sealed class WindowTextWalker
         new PropertyCondition(AutomationElement.IsPasswordProperty, true);
 
     private readonly WindowTextCollector collector;
+    private readonly WindowContext context;
     private readonly Stopwatch clock;
     private readonly long deadline;
     private readonly TreeWalker walker = TreeWalker.ControlViewWalker;
@@ -169,9 +191,10 @@ internal sealed class WindowTextWalker
     private readonly List<AutomationElement> whole = new List<AutomationElement>();
     private int nodes;
 
-    internal WindowTextWalker(WindowTextCollector collector, Stopwatch clock, long deadline)
+    internal WindowTextWalker(WindowTextCollector collector, WindowContext context, Stopwatch clock, long deadline)
     {
         this.collector = collector;
+        this.context = context;
         this.clock = clock;
         this.deadline = deadline;
     }
@@ -230,6 +253,8 @@ internal sealed class WindowTextWalker
             ControlType type = current.ControlType;
             if (type == ControlType.TabItem || (depth > 0 && type == ControlType.Window)) return true;
             if (!collect && type == ControlType.Document && current.IsOffscreen) return true;
+            // A browser's page. Its address before any of its text, so none goes out before that was tried.
+            if (!collect && type == ControlType.Document) context.ReadPage(AddressBar.Address, element);
             if (type == ControlType.Document) collect = true;
             collector.Reading = collect && !linksOnly;
             object pattern;
@@ -352,13 +377,25 @@ internal static class CommandScreenshotText
                 {
                     browser = true;
                     context.Url = AddressBar.Value(bar);
+                    context.Shortened = AddressBar.Shortened(windowClass, context.Url);
                 }
             }
             catch (Exception)
             {
                 // Only the URL is lost; the window is still read as a whole.
             }
-            if (infoOnly) return;
+            if (infoOnly)
+            {
+                // No walk comes past the page. Chromium may only build its tree from here on, so a page still
+                // missing is looked for once more, while the deadline lasts.
+                context.ReadPage(AddressBar.Page, root);
+                if (context.Shortened && context.Page == null)
+                {
+                    Thread.Sleep(ChromiumSettleMs);
+                    context.ReadPage(AddressBar.Page, root);
+                }
+                return;
+            }
             walker.Walk(root, browser);
             if (collector.Length < ChromiumNearlyEmpty && !walker.Expired &&
                 windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal))
@@ -458,7 +495,7 @@ internal static class CommandScreenshotText
         string windowClass = WindowIdentity.ClassName(window);
         if (siteOnly) return SiteUrl(window, windowClass, budget - clock.ElapsedMilliseconds);
         WindowTextCollector collector = new WindowTextCollector(maxChars);
-        WindowTextWalker walker = new WindowTextWalker(collector, clock, budget);
+        WindowTextWalker walker = new WindowTextWalker(collector, context, clock, budget);
         Thread worker = new Thread(delegate() { Extract(window, windowClass, context, collector, walker, infoOnly); });
         worker.SetApartmentState(ApartmentState.MTA);
         worker.IsBackground = true;

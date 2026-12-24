@@ -4,9 +4,9 @@ import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { alwaysAllow, approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
-import { PASSWORD_MANAGER_PROCESSES, WINDOW_GUARD_ARGS } from './command-screenshot-text'
-import type { AppshotAnswer, AppshotDecision, AppshotOptions, AppshotPick, ScreenshotWindow } from './command-screenshot-types'
+import { alwaysAllow, approveAppshot, BROWSERS, changeOptions, grabPolicy, isPlainAddress, limitByPage, matchSite, readOptions, savedOptions, verifyForeground, windowGuard } from './appshot-policy'
+import { PASSWORD_MANAGER_PROCESSES, WINDOW_GUARD_ARGS, type WindowTextResult } from './command-screenshot-text'
+import type { AppshotAnswer, AppshotDecision, AppshotOptions, AppshotPick, AppshotScope, ScreenshotWindow } from './command-screenshot-types'
 
 const execFile = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', async importOriginal => ({ ...(await importOriginal<typeof ChildProcess>()), execFile }))
@@ -187,6 +187,73 @@ describe('grabPolicy', () => {
     expect(pending).toContain('web.whatsapp.com')
     expect(pending).not.toContain('slack.exe')
     expect(pending).not.toContain('mail.google.com')
+  })
+})
+
+// The bar shows `discord.com`, which is no sensitive site; the page's own address says which one it is.
+describe('limitByPage', () => {
+  const SITE = 'discord.com/channels'
+  const page = 'https://discord.com/channels/123/456?jump=1'
+  const context = { app: 'Helium', process: 'helium.exe', title: 'general - Discord', url: 'discord.com' }
+  const read = {
+    status: 'ok', context, page, text: 'see you at 8', links: [{ name: 'Doc', url: 'https://example.com/a' }],
+    truncated: false, partial: false, source: 'text-pattern'
+  } as const satisfies WindowTextResult
+  const appOnly = { status: 'unavailable', reason: 'sensitive-site', context: { app: 'Helium', process: 'helium.exe', title: '' } }
+  const noText = { status: 'unavailable', reason: 'sensitive-site', context, page }
+  const allowed = (scope: AppshotScope) => alwaysAllow(readOptions(), SITE, scope)
+
+  it.each([
+    ['still asks', readOptions(), 'full', appOnly],
+    ['still asks', readOptions(), 'info', appOnly],
+    ['gives the app name', allowed('minimal'), 'full', appOnly],
+    ['gives the app name', allowed('minimal'), 'info', appOnly],
+    ['gives title and address', allowed('info'), 'full', noText],
+    ['gives title and address', allowed('info'), 'info', read],
+    ['gives everything', allowed('full'), 'full', read],
+    ['gives everything', allowed('full'), 'info', read],
+    ['is on the list no more', changeOptions(readOptions(), { remove: SITE }), 'full', read]
+  ] as const)('narrows a read to what the site gives: it %s (%#)', (_case, options, scope, limited) => {
+    expect(limitByPage(read, scope, options)).toEqual(limited)
+  })
+
+  it('takes the narrowest of several sites the page is on', () => {
+    const both = alwaysAllow(alwaysAllow(changeOptions(readOptions(), { add: 'www.discord.com/channels' }), SITE, 'info'), 'www.discord.com/channels', 'minimal')
+
+    expect(limitByPage(read, 'full', both)).toEqual(appOnly)
+  })
+
+  it('leaves a site the bar already showed to its answered question', () => {
+    for (const url of ['discord.com/channels/123', 'https://www.discord.com/channels/9']) {
+      const shown = { ...read, context: { ...context, url } }
+      for (const options of [readOptions(), allowed('minimal')]) {
+        expect(limitByPage(shown, 'full', options)).toBe(shown)
+      }
+    }
+    // The whole host was asked about, so its answer does not cover the narrower entry.
+    expect(limitByPage(read, 'full', changeOptions(readOptions(), { add: 'discord.com' }))).toEqual(appOnly)
+  })
+
+  it('judges the page whatever the bar shows', () => {
+    for (const url of ['example.com', 'chrome://newtab', undefined]) {
+      expect(limitByPage({ ...read, context: { ...context, url }, page: 'https://web.whatsapp.com/' }, 'full', readOptions())).toEqual(appOnly)
+    }
+    expect(limitByPage({ status: 'unavailable', reason: 'elevated', context, page }, 'full', readOptions())).toEqual(appOnly)
+  })
+
+  it('leaves every other read alone', () => {
+    const { page: _page, ...noPage } = read
+    for (const other of [
+      noPage,
+      { ...read, page: 'https://discord.com/blog' },
+      { ...read, page: 'https://discord.com.evil.example/channels/1' },
+      { ...read, page: 'view-source:https://discord.com/channels/1' },
+      { status: 'minimal', context: appOnly.context },
+      { status: 'denied', by: 'name', process: 'helium.exe', app: 'Helium' },
+      { status: 'unavailable', reason: 'timeout' }
+    ] satisfies WindowTextResult[]) {
+      expect(limitByPage(other, 'full', readOptions())).toBe(other)
+    }
   })
 })
 
