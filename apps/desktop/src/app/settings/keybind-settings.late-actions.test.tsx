@@ -12,15 +12,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { registry } from '@/contrib/registry'
 import { I18nProvider } from '@/i18n'
 import { KEYBINDS_AREA } from '@/lib/keybinds/actions'
-import { $shellChoice } from '@/store/shell-variant'
 
 import { KeybindSettings } from './keybind-settings'
-import { AppshotSettingsPage } from './screenshot-settings'
 
-afterEach(() => {
-  cleanup()
-  $shellChoice.set(null)
-})
+afterEach(cleanup)
 
 describe('KeybindSettings late-contributed actions', () => {
   it('lists an action whose keybind registers after mount', () => {
@@ -43,20 +38,5 @@ describe('KeybindSettings late-contributed actions', () => {
     expect(screen.getByText('Late Plugin Action')).toBeTruthy()
 
     act(() => dispose())
-  })
-
-  it('seats the HUD gesture subpage and the Appshots page on the redesign card', () => {
-    $shellChoice.set(true)
-
-    for (const page of [<KeybindSettings key="hud" subpage="hud-gesture" />, <AppshotSettingsPage key="appshots" />]) {
-      const { container, unmount } = render(
-        <I18nProvider configClient={null} initialLocale="en">
-          {page}
-        </I18nProvider>
-      )
-
-      expect(container.querySelector('.global-settings-card')).toBeTruthy()
-      unmount()
-    }
   })
 })

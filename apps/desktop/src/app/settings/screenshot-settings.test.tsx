@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { en } from '@/i18n/en'
 import { $appshotShutterSound } from '@/store/appshot-sound'
 import { $routeRequest } from '@/store/recovery-requests'
+import { $shellChoice } from '@/store/shell-variant'
 
 import type { ScreenshotStatus } from '../../../electron/command-screenshot-types'
 
 import { appshotCopy } from './appshot-copy'
-import { AppshotShortcutLink, ScreenshotSettings } from './screenshot-settings'
+import { AppshotSettingsPage, AppshotShortcutLink, ScreenshotSettings } from './screenshot-settings'
 
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: en, locale: 'en' }) }))
 
@@ -84,6 +85,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   $appshotShutterSound.set(true)
+  $shellChoice.set(null)
 })
 
 describe('ScreenshotSettings', () => {
@@ -342,6 +344,13 @@ async function renderWindows(status: ScreenshotStatus = WINDOWS) {
 
 describe('Appshots page', () => {
   const c = appshotCopy('en')
+
+  it('seats the page on the redesign card', () => {
+    $shellChoice.set(true)
+    const { container } = render(<AppshotSettingsPage />)
+
+    expect(container.querySelector('.global-settings-card')).toBeTruthy()
+  })
 
   it('explains the confirmed level in the explainer and follows a new one', async () => {
     const { api } = await renderWindows()
