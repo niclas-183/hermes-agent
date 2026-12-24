@@ -11,8 +11,6 @@ import {
   newAppshotId
 } from '@/lib/appshot'
 import { formatAppshotText } from '@/lib/appshot-context'
-import { looksBlackedOut } from '@/lib/black-area'
-import { samplePicture } from '@/lib/picture-sample'
 import { playShutterSound } from '@/lib/shutter-sound'
 import { $activeGatewayRoute } from '@/store/gateway'
 import { diskFullNotice, type NotificationAction, notify } from '@/store/notifications'
@@ -35,7 +33,7 @@ import {
   settleAppshot
 } from '../appshot-motion'
 import { appshotCodeNotice, appshotFailureNotice, type AppshotNotice, type ComposerFailure, withErrno } from '../appshot-notices'
-import { setAppshotReading, whenAppshotShown } from '../appshot-presence'
+import { setAppshotReading } from '../appshot-presence'
 import { getActiveComposer, getVisibleComposerSurfaceId, requestComposerFocus } from '../focus'
 import { useComposerScope, useComposerSurfaceId } from '../scope'
 import type { ChatBarProps } from '../types'
@@ -187,8 +185,7 @@ export function useComposerScreenshot({
       }
 
       // The picture is attached; this is about what did not come with it.
-      const tell = (message: string, durationMs?: number) =>
-        notify({ kind: 'info', title: latest.current.copy.enabledTitle, message, durationMs })
+      const tell = (message: string) => notify({ kind: 'info', title: latest.current.copy.enabledTitle, message })
       // One id per gesture tags both halves from the start; the chip is found by it (`data-appshot-id`).
       const appshotId = newAppshotId()
       // The capture's time, once: both files, and any rewrite of the text, are named after it.
@@ -206,7 +203,7 @@ export function useComposerScreenshot({
       const imageInDraft = () => draftImage() !== undefined
 
       // Kept on the picture's chip, for a person who comes back after the notice is gone.
-      const noteOnChip = (note: Pick<Extract<ComposerAppshot, { part: 'image' }>, 'blackArea' | 'textMissing'>) => {
+      const noteOnChip = (note: Pick<Extract<ComposerAppshot, { part: 'image' }>, 'textMissing'>) => {
         const image = draftImage()
 
         if (image?.appshot?.part === 'image') {
@@ -455,20 +452,6 @@ export function useComposerScreenshot({
         }
       }
 
-      // Copy-protected video comes out black in a browser's picture. Only once the chip has landed, and only a
-      // guess from the pixels, so a hint: the picture stays, and one that cannot be checked says nothing.
-      const hintBlackArea = async (png: Uint8Array) => {
-        const inDraft = () => isCurrent() && imageInDraft()
-        await whenAppshotShown(appshotId)
-        const sample = inDraft() ? await samplePicture(png).catch(() => null) : null
-
-        if (sample && inDraft() && looksBlackedOut(sample.data, sample.width, sample.height)) {
-          // Up longer than an ordinary info notice: three sentences, for a person who may just be coming back.
-          tell(appshotCopy(locale).blackArea, 8_000)
-          noteOnChip({ blackArea: true })
-        }
-      }
-
       void (async () => {
         let captured: CapturedAppshot | undefined
 
@@ -498,7 +481,6 @@ export function useComposerScreenshot({
             window.hermesDesktop?.logLine?.('[screenshot] appshot presentation failed')
             if (isCurrent() && imageInDraft()) {tellAttached()}
           })
-          if (captured.browser) {await hintBlackArea(captured.png)}
         } else {
           busy.current = false
         }

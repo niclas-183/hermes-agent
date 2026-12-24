@@ -182,8 +182,6 @@ export type ScreenshotResult =
        * for a `minimal` capture: `captureText` still names its app, but nothing is being read.
        */
       text?: true
-      /** Windows only: the window belongs to a browser Hermes knows. Its title and address stay here. */
-      browser?: true
     }
   /**
    * `expired`: the request is no longer the pending one, came too late, or was dropped by a settings change or

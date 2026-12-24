@@ -11,7 +11,6 @@ import { APPSHOT_OVERLAY_CAP_MS, type AppshotOverlayDeps, createAppshotOverlay }
 import {
   alwaysAllow,
   approveAppshot,
-  BROWSERS,
   changeOptions,
   grabPolicy,
   protectedFailure,
@@ -136,7 +135,6 @@ interface ChordSeen {
   /** The subscribed Hermes window the request went to: the only one `capture` accepts this id from. */
   recipient: BrowserWindow
   bounds: unknown
-  browser: boolean
   app?: string
   /** The app's name, once its capture was approved for the picture and that name alone. */
   minimalApp?: string
@@ -641,7 +639,7 @@ export function installCommandScreenshot({
           presentation = undefined
           stillLogged = false
           overlay?.cancel()
-          chordSeen = { id: requestId, at: Date.now(), trigger: window.chord, recipient, bounds: window.bounds, browser: BROWSERS.has(window.process ?? ''), app: window.app }
+          chordSeen = { id: requestId, at: Date.now(), trigger: window.chord, recipient, bounds: window.bounds, app: window.app }
 
           if (windows) {
             beginAppshot(requestId, window, recipient)
@@ -944,8 +942,7 @@ export function installCommandScreenshot({
           ...result,
           ...(app ? { app } : {}),
           ...(job?.scope === 'info' ? { infoOnly: true as const } : {}),
-          ...(job && job.scope !== 'minimal' ? { text: true as const } : {}),
-          ...(seen?.browser ? { browser: true as const } : {})
+          ...(job && job.scope !== 'minimal' ? { text: true as const } : {})
         }
         timing?.mark(requestId, 'image')
         startPresentation(requestId, owner, win, result.png, motion === true, seen)

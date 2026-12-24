@@ -387,9 +387,6 @@ function gesture(
   return requestId
 }
 
-// What a picture of the browser these tests use says beside its app.
-const inBrowser = (name: string) => (name === 'chrome.exe' ? { browser: true } : {})
-
 const invoke = (name: string, event: unknown, ...values: unknown[]) =>
   electron.handlers.get(`hermes:screenshot:${name}`)!(event, ...values)
 
@@ -450,7 +447,7 @@ describe('Windows screenshot gesture', () => {
       // A text read started at info and full: the result says one is coming.
       const plain = level === 'image' ? { ok: true, png } : { ok: true, png, text: true, ...(level === 'info' ? { infoOnly: true } : {}) }
       // Screenshot only offered no choice, so the site is allowed for the picture and the app's name.
-      const captured = { ...plain, ...inBrowser('chrome.exe'), ...(level === 'image' ? { app: 'chrome' } : {}) }
+      const captured = level === 'image' ? { ...plain, app: 'chrome' } : plain
       expect(await invoke('capture', event, gesture(sender, 'chrome.exe'))).toEqual(captured)
       expect(electron.readSiteUrl).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ target: expect.objectContaining({ windowId: 42, process: 'chrome.exe' }) })
@@ -546,7 +543,7 @@ describe('Windows screenshot gesture', () => {
 
       choice.resolve(answered('once'))
       // The chip names the app; nothing is being read, so it does not say so.
-      expect(await captured).toEqual({ ok: true, png, app: window.app, ...inBrowser(name) })
+      expect(await captured).toEqual({ ok: true, png, app: window.app })
       expect(await invoke('text', event, requestId)).toEqual(level === 'image' ? { ok: false, reason: 'disabled' } : minimalRead(window.app, name))
       expect(await invoke('text', event, requestId)).toEqual({ ok: false, reason: 'disabled' })
 
@@ -641,7 +638,7 @@ describe('Windows screenshot gesture', () => {
 
       confirm.mockResolvedValueOnce(answered('once', 'minimal'))
       const small = gesture(sender, name, window)
-      expect(await invoke('capture', event, small)).toEqual({ ok: true, png, app: window.app, ...inBrowser(name) })
+      expect(await invoke('capture', event, small)).toEqual({ ok: true, png, app: window.app })
       expect(await invoke('text', event, small)).toEqual(minimalRead(window.app, name))
       expect(electron.extractWindowText).not.toHaveBeenCalled()
 
@@ -649,7 +646,7 @@ describe('Windows screenshot gesture', () => {
       electron.extractWindowText.mockResolvedValue(read)
       confirm.mockResolvedValueOnce(answered('once', 'level'))
       const everything = gesture(sender, name, window)
-      expect(await invoke('capture', event, everything)).toEqual({ ok: true, png, app: window.app, text: true, ...(level === 'info' ? { infoOnly: true } : {}), ...inBrowser(name) })
+      expect(await invoke('capture', event, everything)).toEqual({ ok: true, png, app: window.app, text: true, ...(level === 'info' ? { infoOnly: true } : {}) })
       expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ windowId: 42, level }))
       expect(await invoke('text', event, everything)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: level === 'full' ? 'see you at 8' : '' })
       // Allow once remembers neither.
@@ -675,7 +672,7 @@ describe('Windows screenshot gesture', () => {
       installOnWindows(saved)
       const { event, sender } = subscribe()
       const requestId = gesture(sender, name, window)
-      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, ...(scope === 'level' ? { text: true } : {}), ...inBrowser(name) })
+      expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, ...(scope === 'level' ? { text: true } : {}) })
       expect(confirm).toHaveBeenCalledOnce()
       expect(electron.extractWindowText).toHaveBeenCalledTimes(scope === 'level' ? 1 : 0)
 
@@ -698,7 +695,7 @@ describe('Windows screenshot gesture', () => {
     await invoke('settings:options', event, { level: 'full' })
     electron.extractWindowText.mockClear()
     const requestId = gesture(sender, name, window)
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, text: true, infoOnly: true, ...inBrowser(name) })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: window.app, text: true, infoOnly: true })
     expect(electron.extractWindowText).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ level: 'info' }))
     // Even a helper that sent more: only the title goes out.
     expect(await invoke('text', event, requestId)).toMatchObject({ ok: true, context: { title: 'Anna' }, text: '', infoOnly: true })
@@ -718,7 +715,7 @@ describe('Windows screenshot gesture', () => {
     const { event, sender } = subscribe()
     const requestId = gesture(sender, 'chrome.exe', { app: 'Google Chrome' })
 
-    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: 'Google Chrome', browser: true })
+    expect(await invoke('capture', event, requestId)).toEqual({ ok: true, png, app: 'Google Chrome' })
     expect(await invoke('text', event, requestId)).toEqual(minimalRead('Google Chrome', 'chrome.exe'))
     expect(electron.extractWindowText).not.toHaveBeenCalled()
     expect(confirm).not.toHaveBeenCalled()
@@ -837,7 +834,7 @@ describe('Windows screenshot window text', () => {
     // Any other denied name stays withheld, as on the text path: nobody was asked about this window.
     electron.onCapture!({ type: 'capture', windowId: 42, width: 800, height: 600, chord: 'alt', pid: process.pid + 1, ...identity, process: 'chrome.exe', app: 'Windows Security' })
     electron.readSiteUrl.mockResolvedValue('example.com')
-    expect(await invoke('capture', event, sender.send.mock.calls.at(-1)![1])).toEqual({ ok: true, png, browser: true })
+    expect(await invoke('capture', event, sender.send.mock.calls.at(-1)![1])).toEqual({ ok: true, png })
     // Without a name from the helper (macOS, an unidentified owner), none.
     expect(await invoke('capture', event, gesture(sender))).toEqual({ ok: true, png })
   })
@@ -1848,27 +1845,6 @@ describe('Windows early grab', () => {
     }
     // The early path knew its gate at the chord, and the helper's own times were plausible.
     expect(timingLines()[0]).toMatch(/ detect=\d+ main=\d+ policy=\d+ image=\d+ text=- overlay=- painted=- slot=- landed=-$/)
-  })
-})
-
-describe('Windows picture of a browser window', () => {
-  it('says that it is one, on both capture paths, and nothing about the site', async () => {
-    primeImageCapture()
-    installOnWindows({ enabled: true, chord: 'alt', level: 'image', sensitive: [], sensitiveVersion: 2 })
-    ready()
-    const { event, sender } = subscribe()
-
-    expect(await invoke('capture', event, gesture(sender, 'chrome.exe', { app: 'Google Chrome' }))).toEqual({
-      ok: true,
-      png,
-      app: 'Google Chrome',
-      browser: true
-    })
-    const captured = invoke('capture', event, chord(sender, { name: 'firefox.exe', app: 'Firefox', seq: 1 }))
-    electron.onGrab!({ type: 'grab', seq: 1, file: writeGrab() })
-    expect(await captured).toMatchObject({ ok: true, app: 'Firefox', browser: true })
-
-    expect(await invoke('capture', event, gesture(sender, 'notepad.exe', { app: 'Notepad' }))).toEqual({ ok: true, png, app: 'Notepad' })
   })
 })
 

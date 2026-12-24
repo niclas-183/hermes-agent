@@ -41,8 +41,6 @@ export type ComposerAppshot =
       app?: string
       /** Why it came without its window text, as the person was told: kept for whoever missed the notice. */
       textMissing?: string
-      /** A browser's picture that is largely pure black: possibly a video the website blocks, never known to be one. */
-      blackArea?: true
     }
   | {
       id: string

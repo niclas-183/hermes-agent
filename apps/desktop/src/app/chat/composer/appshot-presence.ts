@@ -30,17 +30,4 @@ function setKey<T>(store: WritableAtom<Readonly<Record<string, T>>>, id: string,
 
 export const setAppshotEntry = (id: string, entry: AppshotEntry | undefined) => setKey($appshotEntries, id, entry)
 
-/** Once appshot `id`'s chip is not held any more: its copy landed, it faded in, or it is gone. A hold always ends (its cap). */
-export function whenAppshotShown(id: string): Promise<void> {
-  return new Promise(resolve => {
-    const off = $appshotEntries.subscribe(entries => {
-      if (entries[id] !== 'held') {
-        // Not from inside the first call, which comes before `off` exists.
-        queueMicrotask(() => off())
-        resolve()
-      }
-    })
-  })
-}
-
 export const setAppshotReading = (id: string, reading: boolean) => setKey($readingAppshots, id, reading || undefined)
